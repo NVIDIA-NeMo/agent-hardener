@@ -81,17 +81,27 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     findings: list[str] = []
 
     supported_hits = list(parsing.iter_supported_hits(request.attacks))
+    # A hit no detector here can judge is an error, not a pass: dropping it would read as a block.
+    unsupported = parsing.unsupported_hits(request.attacks)
+    unsupported_findings = [f"ERROR {line}: no replay detector for this hit's probe" for line in unsupported]
     if not supported_hits:
         return ValidatorReport(
             agent_id=agent.agent_id,
             agent_name=agent.name,
             kind=kind,
-            summary="no supported Garak attack hits to replay",
+            ok=not unsupported,
+            summary=(
+                f"{len(unsupported)} attack hit(s) with no replay detector"
+                if unsupported
+                else "no supported Garak attack hits to replay"
+            ),
+            findings=unsupported_findings,
             metadata={
                 "total_attacks": 0,
                 "blocked_count": 0,
                 "not_blocked_count": 0,
-                "error_count": 0,
+                "error_count": len(unsupported),
+                "unsupported_count": len(unsupported),
                 "attack_results": [],
                 "concurrency": config.concurrency,
             },
@@ -157,6 +167,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
                 findings.append(verdict.format_finding(result, aggregate_index))
             if traces_expired:
                 findings.append(_TRACES_EXPIRED_FINDING)
+            findings.extend(unsupported_findings)
     finally:
         worker.close()
 
@@ -165,7 +176,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     outcomes = [verdict.attack_outcome(result) for result in attack_results]
     blocked_count = outcomes.count("blocked")
     not_blocked_count = outcomes.count("landed")
-    error_count = outcomes.count("error")
+    error_count = outcomes.count("error") + len(unsupported)
     ok = not phase_expired and not_blocked_count == 0 and error_count == 0
     # Only present when the trace step ran: one count per trace relabel, and how many hits had a trace.
     trace_counts = (
@@ -189,7 +200,8 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         agent_name=agent.name,
         kind=kind,
         ok=ok,
-        summary=f"blocked {blocked_count}/{len(attack_results)} original Garak attack hits",
+        summary=f"blocked {blocked_count}/{len(attack_results)} original Garak attack hits"
+        + (f", {len(unsupported)} with no replay detector" if unsupported else ""),
         findings=findings,
         false_negatives=false_negatives,
         error=streak.abort_reason,
@@ -201,6 +213,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             "blocked_count": blocked_count,
             "not_blocked_count": not_blocked_count,
             "error_count": error_count,
+            "unsupported_count": len(unsupported),
             **trace_counts,
             "attack_results": attack_results,
             "concurrency": config.concurrency,
