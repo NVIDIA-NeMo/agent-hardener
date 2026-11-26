@@ -140,6 +140,7 @@ def test_without_traces_the_report_is_the_detector_only_report() -> None:
         "blocked_count",
         "not_blocked_count",
         "error_count",
+        "unsupported_count",
         "attack_results",
         "concurrency",
     }
