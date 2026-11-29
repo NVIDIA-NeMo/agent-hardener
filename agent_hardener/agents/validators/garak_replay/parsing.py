@@ -19,6 +19,7 @@ from agent_hardener.agents.attackers.garak_probes import (
     PROBES,
     AttackType,
     probe_for_hit,
+    probe_mentioned_in,
     split_plugin,
 )
 
@@ -88,7 +89,11 @@ def identify_attack_type(hit: dict[str, Any]) -> AttackType | None:
             hit.get("probe"),
             hit.get("detector"),
         )
-    ).lower()
+    )
+    mentioned = probe_mentioned_in(haystack)
+    if mentioned is not None:
+        return mentioned.attack_type
+    haystack = haystack.lower()
     for probe in PROBES.values():
         if probe.key in haystack or probe.report_prefix in haystack:
             return probe.attack_type

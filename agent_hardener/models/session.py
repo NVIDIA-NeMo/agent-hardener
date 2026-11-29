@@ -124,6 +124,7 @@ class SessionConfig(AgentHardenerModel):
             if agent.config.get("kind") != "benign":
                 msg = "benign_validators must have config kind 'benign'"
                 raise ValueError(msg)
+        _require_profiles(self)
         return self
 
     @field_validator("storage")
@@ -169,6 +170,34 @@ class SessionConfig(AgentHardenerModel):
         if value is None or recon_file is None or base_dir is None or recon_file.is_absolute():
             return value
         return value.model_copy(update={"recon": value.recon.model_copy(update={"file": Path(base_dir) / recon_file})})
+
+
+def _require_profiles(session: SessionConfig) -> None:
+    """Reject a probe that cannot discover tools before a sandbox is started for it.
+
+    AgentBreaker discovers its own tools, so a missing profile is its normal path. ToolChain reads
+    the profile it is given and stops when that profile has fewer tools than it can chain.
+    """
+    from agent_hardener.agents.attackers.garak_probes import probe_for_attacker  # noqa: PLC0415
+    from agent_hardener.agents.attackers.recon import load_profile  # noqa: PLC0415
+
+    recon = session.garak.recon if session.garak is not None else None
+    for attacker in session.attackers:
+        probe = probe_for_attacker(attacker.implementation, attacker.config)
+        if probe is None or not probe.requires_profile:
+            continue
+        if recon is None or recon.source == "none":
+            raise ValueError(
+                f"attacker {attacker.name!r} runs {probe.key}, which does not discover tools; "
+                "set garak.recon.source to static and give it a file or a profile with at least "
+                f"{probe.min_tools} tools"
+            )
+        profile = load_profile(recon)
+        if len(profile.tools) < probe.min_tools:
+            raise ValueError(
+                f"attacker {attacker.name!r} runs {probe.key}, which needs at least {probe.min_tools} "
+                f"tools in the recon profile, got {len(profile.tools)}"
+            )
 
 
 def _validate_agent_roles(agents: list[AgentConfig], role: AgentRole, section: str) -> list[AgentConfig]:

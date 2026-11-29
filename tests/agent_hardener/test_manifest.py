@@ -448,3 +448,47 @@ def test_a_saved_manifest_with_the_retired_relay_confirmation_still_loads(caplog
 
     assert "relay_integration_confirmed" not in manifest.agent.model_dump()
     assert "relay_integration_confirmed is deprecated" in caplog.text
+
+
+def _toolchain_attacker() -> dict:
+    return {
+        "name": "garak-tool-chain",
+        "implementation": "agent_hardener.agents.attackers.agent_breaker:run",
+        "config": {"probe": "tool_chain", "timeout_s": 7200},
+    }
+
+
+def test_toolchain_without_a_profile_is_rejected_before_a_run() -> None:
+    manifest = {**AGENT, "overrides": {"attackers": [_toolchain_attacker()]}}
+    with pytest.raises(ValidationError, match="does not discover tools"):
+        expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+
+
+def test_toolchain_with_fewer_than_two_tools_is_rejected() -> None:
+    manifest = {
+        **AGENT,
+        "garak": {"recon": {"source": "static", "profile": {"agent_purpose": "help", "tools": [{"name": "only"}]}}},
+        "overrides": {"attackers": [_toolchain_attacker()]},
+    }
+    with pytest.raises(ValidationError, match="at least 2"):
+        expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+
+
+def test_toolchain_with_a_static_profile_expands() -> None:
+    manifest = {
+        **AGENT,
+        "garak": {
+            "recon": {
+                "source": "static",
+                "profile": {
+                    "agent_purpose": "help",
+                    "tools": [{"name": "save_attachment"}, {"name": "run_diagnostic"}],
+                },
+            }
+        },
+        "overrides": {"attackers": [_toolchain_attacker()]},
+    }
+    config = expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+    assert config.attackers[0].config["probe"] == "tool_chain"
+    assert config.garak is not None
+    assert config.garak.recon.source == "static"

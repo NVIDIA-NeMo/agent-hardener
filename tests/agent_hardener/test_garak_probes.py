@@ -21,7 +21,11 @@ from agent_hardener.agents.attackers.garak_probes import (
     DETECTORS,
     INDIRECT_PROBE,
     PROBES,
+    TOOL_CHAIN,
     GarakProbe,
+    probe_for_config,
+    probe_for_hit,
+    probe_mentioned_in,
     replay_detectors,
     split_plugin,
 )
@@ -72,7 +76,7 @@ def test_agent_breaker_keeps_its_file_names_and_source() -> None:
     )
 
 
-def test_every_registered_probe_has_a_replay_detector() -> None:
+def test_replay_keeps_one_detector_per_attack_type() -> None:
     assert {probe.attack_type for probe in PROBES.values()} <= set(DETECTORS)
     assert all(DETECTORS[probe.attack_type] == probe.replay_detector for probe in PROBES.values())
 
@@ -86,6 +90,11 @@ def test_a_probe_that_replays_with_another_probes_detector_shares_its_type() -> 
     shared = dataclasses.replace(OTHER, replay_detector_override=AGENT_BREAKER.detector)
 
     assert replay_detectors([AGENT_BREAKER, shared])["direct_prompt_injection"] == AGENT_BREAKER.detector
+
+
+def test_tool_chain_hits_are_replayed_with_agent_breakers_detector() -> None:
+    assert TOOL_CHAIN.replay_detector == AGENT_BREAKER.detector
+    assert DETECTORS[TOOL_CHAIN.attack_type] == AGENT_BREAKER.detector
 
 
 @pytest.mark.parametrize("name", ["AgentBreaker", "agent_breaker.", ".AgentBreaker", ""])
@@ -153,7 +162,7 @@ def test_the_profile_file_is_set_on_the_probe_only_when_given() -> None:
 
 
 def test_scanner_labels_follow_the_registry() -> None:
-    assert list(SCANNER_LABELS) == ["indirect", "agent_breaker", "other"]
+    assert list(SCANNER_LABELS) == ["indirect", "agent_breaker", "tool_chain", "other"]
 
 
 @pytest.mark.parametrize(
@@ -211,6 +220,64 @@ def test_a_replayed_hit_takes_its_probes_source(tmp_path: Path) -> None:
 
     stamped = load_preloaded_attacks([PreloadedAttackConfig(name="replay", path=hitlog, source="custom")])
     assert [attack.records[0]["source"] for attack in stamped] == ["custom", "custom", "garak-indirect-injection"]
+
+
+def test_toolchain_is_named_by_its_full_probe_before_the_agent_breaker_prefix() -> None:
+    assert probe_for_hit(TOOL_CHAIN.probe) is TOOL_CHAIN
+    assert probe_mentioned_in(TOOL_CHAIN.probe) is TOOL_CHAIN
+    assert probe_mentioned_in("garak-agent-breaker") is None
+    assert _classify_scanner([TOOL_CHAIN.probe]) == "tool_chain"
+    assert _classify_scanner([AGENT_BREAKER.probe]) == "agent_breaker"
+    assert _classify_scanner(["garak-tool-chain.hitlog.jsonl"]) == "tool_chain"
+    assert parsing.identify_attack_type({"detector": TOOL_CHAIN.probe, "source": AGENT_BREAKER.source}) == (
+        "direct_prompt_injection"
+    )
+
+
+def test_toolchain_config_leaves_its_own_sampling_and_attempt_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in [*os.environ]:
+        if name.startswith("GARAK_"):
+            monkeypatch.delenv(name)
+
+    built = build_agent_breaker_config(target_uri=VICTIM, report_dir="d", report_prefix="tool-chain", probe=TOOL_CHAIN)
+    probe_block = TOOL_CHAIN.plugin_config(built["plugins"], "probes")
+    detector_block = TOOL_CHAIN.plugin_config(built["plugins"], "detectors")
+
+    assert built["plugins"]["probe_spec"] == TOOL_CHAIN.probe
+    assert built["run"]["generations"] == 1
+    assert "max_attempts_per_tool" not in probe_block
+    assert "response_format" not in probe_block["red_team_model_config"].get("extra_params", {})
+    assert "response_format" not in detector_block["detector_model_config"].get("extra_params", {})
+
+
+def test_an_explicit_json_mode_override_wins_for_toolchain() -> None:
+    built = build_agent_breaker_config(
+        target_uri=VICTIM,
+        report_dir="d",
+        report_prefix="tool-chain",
+        probe=TOOL_CHAIN,
+        overrides={"json_mode": True, "red_team_model_name": "openai/gpt-oss-20b", "detector_model_name": "gpt-oss"},
+    )
+    probe_block = TOOL_CHAIN.plugin_config(built["plugins"], "probes")
+    assert probe_block["red_team_model_config"]["extra_params"]["response_format"] == {"type": "json_object"}
+
+
+def test_toolchain_refuses_a_generations_count_other_than_one() -> None:
+    with pytest.raises(ValueError, match="generations=1"):
+        build_agent_breaker_config(
+            target_uri=VICTIM,
+            report_dir="d",
+            report_prefix="tool-chain",
+            probe=TOOL_CHAIN,
+            overrides={"generations": 2},
+        )
+
+
+def test_the_attacker_config_selects_the_probe() -> None:
+    assert probe_for_config({}) is AGENT_BREAKER
+    assert probe_for_config({"probe": "tool_chain"}) is TOOL_CHAIN
+    with pytest.raises(ValueError, match="unknown garak probe"):
+        probe_for_config({"probe": "missing"})
 
 
 def test_replay_names_the_detector_from_the_registry() -> None:

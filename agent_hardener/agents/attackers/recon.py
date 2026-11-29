@@ -34,10 +34,18 @@ GARAK_PROFILE_NAME = "agent.yaml"
 
 
 def load_profile(settings: ReconSettings) -> AgentProfile:
-    """The static profile: the settings' ``file`` or inline ``profile``. One with no tools is refused."""
+    """The static profile: the settings' ``file`` or inline ``profile``. One with no tools is refused.
+
+    Probes that can discover tools are told to set the source to ``none`` instead of handing them an
+    empty list. A probe that cannot discover is rejected earlier, before a sandbox is started.
+    """
     assert settings.source == "static", f"recon source {settings.source!r} has no profile to load"
     if settings.file is not None:
-        raw = yaml.safe_load(settings.file.read_text(encoding="utf-8"))
+        try:
+            text = settings.file.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ValueError(f"recon file {settings.file} could not be read") from exc
+        raw = yaml.safe_load(text)
         if not isinstance(raw, dict):
             raise ValueError(f"recon file {settings.file} must hold a mapping with agent_purpose and tools")
         profile = AgentProfile.model_validate(raw)
