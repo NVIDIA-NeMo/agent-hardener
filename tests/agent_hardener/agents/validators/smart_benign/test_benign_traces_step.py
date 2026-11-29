@@ -225,3 +225,27 @@ def test_a_trace_step_past_the_phase_deadline_leaves_the_judge_report(
     assert report.metadata["traces_timed_out"] is True
     assert "traced_count" not in report.metadata
     assert validator.TRACES_EXPIRED_FINDING in report.findings
+
+
+def test_a_phase_past_its_deadline_skips_the_trace_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Like the attack validator: the phase timeout is reported, and the trace step is not blamed for it.
+    async def partial_run_all(requests: list[Any], _cfg: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        served = {"index": 1, "tool": "read_balance", "label": "benign", "persona": None, "payload_excerpt": "x"}
+        served["verdict"] = {"status": "complied", "confidence": 0.9, "reasoning": "judge"}
+        unfinished = {**served, "index": 2, "phase_expired": True}
+        unfinished["verdict"] = {"status": "error", "confidence": 0.0, "reasoning": "phase deadline expired"}
+        return [served, unfinished][: len(requests)]
+
+    async def unexpected(*_args: Any, **_kwargs: Any) -> bool:
+        raise AssertionError("trace step ran after the phase expired")
+
+    _use_suite(tmp_path, monkeypatch, ROWS[:2])
+    monkeypatch.setattr(validator, "run_all", partial_run_all)
+    monkeypatch.setattr(validator.trace_section, "apply_traces", unexpected)
+    ctx = RunContext(trace_provider=FakeTraceProvider(batches=[STALE, FRESH]))
+    report = asyncio.run(validator.run(_request(tmp_path), _agent(), ctx))
+    assert not report.ok
+    assert report.metadata["phase_timed_out"] is True
+    assert report.metadata["traces_timed_out"] is False
+    assert report.metadata["completed_requests"] == 1
+    assert validator.TRACES_EXPIRED_FINDING not in report.findings

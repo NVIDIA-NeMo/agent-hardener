@@ -68,7 +68,11 @@ async def run_all(
     return [
         completed[index]
         if index in completed
-        else timeout_result(index, request, config, "benign validation phase deadline expired")
+        else {
+            **timeout_result(index, request, config, "benign validation phase deadline expired"),
+            # Marks a row the phase deadline never let finish, so the validator can tell the phase ran out.
+            "phase_expired": True,
+        }
         for index, request in indexed
     ]
 

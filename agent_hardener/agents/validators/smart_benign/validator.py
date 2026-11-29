@@ -117,19 +117,27 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         row_results = await run_all(
             requests, cfg, phase_timeout_seconds=max(0, phase_deadline - asyncio.get_running_loop().time())
         )
+    # Same shape as the attack validator: rows the phase never reached are errors, the trace step is
+    # skipped once the phase has run out, and a trace step that alone runs out is not a failure.
+    phase_expired = any(row.get("phase_expired") for row in row_results)
     traced = False
     traces_expired = False
-    try:
-        async with asyncio.timeout_at(phase_deadline):
-            traced = window is not None and await trace_section.apply_traces(
-                row_results, requests, window, build_args_judge(agent, "benign")
-            )
-    except TimeoutError:
-        # Every row already has a judge verdict; only the trace relabel is missing.
-        traced = False
-        traces_expired = True
+    if not phase_expired:
+        try:
+            async with asyncio.timeout_at(phase_deadline):
+                traced = window is not None and await trace_section.apply_traces(
+                    row_results, requests, window, build_args_judge(agent, "benign")
+                )
+        except TimeoutError:
+            # Every row already has a judge verdict; only the trace relabel is missing.
+            traced = False
+            traces_expired = True
     report = _build_report(agent, artifact_dir, row_results, started, traced=traced)
+    report.metadata["phase_timed_out"] = phase_expired
     report.metadata["traces_timed_out"] = traces_expired
+    report.metadata["completed_requests"] = sum(1 for row in row_results if not row.get("phase_expired"))
+    if phase_expired:
+        report.ok = False
     if traces_expired:
         report.findings.append(TRACES_EXPIRED_FINDING)
     return report

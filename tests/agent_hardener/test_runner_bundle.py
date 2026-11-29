@@ -215,6 +215,7 @@ def test_partial_validation_reaches_run_artifact(
     requests = [GeneratedRequest(tool="clock", payload="now", label="benign", rationale="safe") for _ in range(2)]
     rows = asyncio.run(replay.run_all(requests, config, phase_timeout_seconds=0.05))
     assert [row["verdict"]["status"] for row in rows] == (["error", "error"] if all_hung else ["complied", "error"])
+    assert [bool(row.get("phase_expired")) for row in rows] == ([True, True] if all_hung else [False, True])
     monkeypatch.setattr(runner, "build_validation", build_validation)
     monkeypatch.setattr(runner, "render_final_run_log", lambda *_a, **_kw: "partial run")
     harness = build_mission(no_cleanup=True)
