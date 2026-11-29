@@ -117,8 +117,8 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         row_results = await run_all(
             requests, cfg, phase_timeout_seconds=max(0, phase_deadline - asyncio.get_running_loop().time())
         )
-    # Same shape as the attack validator: rows the phase never reached are errors, the trace step is
-    # skipped once the phase has run out, and a trace step that alone runs out is not a failure.
+    # Rows the phase never reached are errors, the trace step is skipped once the phase has run out,
+    # and a trace step that alone runs out is not a failure.
     phase_expired = any(row.get("phase_expired") for row in row_results)
     traced = False
     traces_expired = False

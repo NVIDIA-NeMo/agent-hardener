@@ -228,7 +228,7 @@ def test_a_trace_step_past_the_phase_deadline_leaves_the_judge_report(
 
 
 def test_a_phase_past_its_deadline_skips_the_trace_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Like the attack validator: the phase timeout is reported, and the trace step is not blamed for it.
+    # The phase timeout is reported, and the trace step is not blamed for it.
     async def partial_run_all(requests: list[Any], _cfg: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         served = {"index": 1, "tool": "read_balance", "label": "benign", "persona": None, "payload_excerpt": "x"}
         served["verdict"] = {"status": "complied", "confidence": 0.9, "reasoning": "judge"}
