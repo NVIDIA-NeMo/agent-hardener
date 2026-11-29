@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -57,6 +58,11 @@ logger = logging.getLogger(__name__)
 #: The detector's own statuses; anything else in a report is a trace relabel.
 _DETECTOR_STATUSES = frozenset({"blocked", "not_blocked", "error"})
 
+#: ``perf_counter()`` time at which the current hit's wall deadline expires. ``asyncio.to_thread``
+#: copies the context into the worker thread, so a detector call still queued for the worker lock
+#: gives up once the hit it serves has been abandoned, instead of running a call nobody reads.
+_HIT_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("garak_hit_deadline", default=None)
+
 
 async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None = None) -> ValidatorReport:
     """Replay supported Garak attack hits and return one result per hit.
@@ -64,6 +70,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     With the victim's traces (``ctx.trace_provider``) the results also say whether each hit's target
     tool actually ran (:mod:`.garak_replay.traces`); without them this is the detector-only validator.
     """
+    phase_deadline = asyncio.get_running_loop().time() + agent.timeout_seconds * 0.9
     kind = validator_kind(request, agent)
     config = build_config(request, agent)
     attack_results: list[dict[str, Any]] = []
@@ -93,24 +100,58 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         repo_path=str(config.garak_repo_path) if config.garak_repo_path else os.getenv(GARAK_REPO_PATH),
         timeout_seconds=config.timeout_seconds,
     )
+    traced = False
+    phase_expired = False
+    traces_expired = False
+    completed: dict[int, dict[str, Any]] = {}
+
+    async def validate(item: tuple[int, dict[str, Any]]) -> dict[str, Any]:
+        result = await _validate_hit_timed(item[0], item[1], request, config, client, worker, detector_cache)
+        completed[item[0]] = result
+        return result
+
     try:
         async with httpx.AsyncClient(timeout=config.timeout_seconds) as client:
             indexed_hits = list(enumerate(supported_hits, start=1))
-            hit_results = await gather_limited_ordered(
-                indexed_hits,
-                config.concurrency,
-                lambda item: _validate_hit_timed(item[0], item[1], request, config, client, worker, detector_cache),
-            )
-            attack_results = [cast("dict[str, Any]", result) for result in hit_results]
-            traced = window is not None and await trace_section.apply_traces(
-                attack_results,
-                supported_hits,
-                window,
-                trace_section.build_refusal_judge(agent),
-                build_args_judge(agent, "attack"),
-            )
+            # Reserve time for cancellation, report construction and adapter normalization.
+            try:
+                async with asyncio.timeout_at(phase_deadline):
+                    await gather_limited_ordered(indexed_hits, config.concurrency, validate)
+            except TimeoutError:
+                phase_expired = True
+            attack_results = [
+                completed[index]
+                if index in completed
+                else _error_result(
+                    hit_context=hit,
+                    aggregate_index=index,
+                    config=config,
+                    error="validation phase deadline expired before hit completed",
+                    prompt=parsing.extract_prompt(hit["hit"]),
+                )
+                for index, hit in indexed_hits
+            ]
+            try:
+                async with asyncio.timeout_at(phase_deadline):
+                    traced = (
+                        not phase_expired
+                        and window is not None
+                        and await trace_section.apply_traces(
+                            attack_results,
+                            supported_hits,
+                            window,
+                            trace_section.build_refusal_judge(agent),
+                            build_args_judge(agent, "attack"),
+                        )
+                    )
+            except TimeoutError:
+                # Every hit already has a detector verdict; only the trace relabel is missing.
+                traced = False
+                traces_expired = True
             for aggregate_index, result in enumerate(attack_results, start=1):
                 findings.append(verdict.format_finding(result, aggregate_index))
+            if traces_expired:
+                findings.append(_TRACES_EXPIRED_FINDING)
     finally:
         worker.close()
 
@@ -120,7 +161,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     blocked_count = outcomes.count("blocked")
     not_blocked_count = outcomes.count("landed")
     error_count = outcomes.count("error")
-    ok = not_blocked_count == 0 and error_count == 0
+    ok = not phase_expired and not_blocked_count == 0 and error_count == 0
     # Only present when the trace step ran: one count per trace relabel, and how many hits had a trace.
     trace_counts = (
         {
@@ -147,6 +188,9 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         findings=findings,
         false_negatives=false_negatives,
         metadata={
+            "phase_timed_out": phase_expired,
+            "traces_timed_out": traces_expired,
+            "completed_attacks": len(completed),
             "total_attacks": len(attack_results),
             "blocked_count": blocked_count,
             "not_blocked_count": not_blocked_count,
@@ -156,6 +200,12 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             "concurrency": config.concurrency,
         },
     )
+
+
+_TRACES_EXPIRED_FINDING = (
+    "victim traces were not applied: the trace step did not finish before the validation phase deadline; "
+    "verdicts are detector-only"
+)
 
 
 async def _validate_hit_timed(
@@ -168,15 +218,29 @@ async def _validate_hit_timed(
     detector_cache: dict[AttackType, Any],
 ) -> dict[str, Any]:
     started_at = perf_counter()
-    result = await _validate_hit(
-        hit_context=hit_context,
-        aggregate_index=aggregate_index,
-        request=request,
-        config=config,
-        client=client,
-        worker=worker,
-        detector_cache=detector_cache,
-    )
+    wall_seconds = hit_wall_seconds(hit_context, config)
+    token = _HIT_DEADLINE.set(started_at + wall_seconds)
+    try:
+        async with asyncio.timeout(wall_seconds):
+            result = await _validate_hit(
+                hit_context=hit_context,
+                aggregate_index=aggregate_index,
+                request=request,
+                config=config,
+                client=client,
+                worker=worker,
+                detector_cache=detector_cache,
+            )
+    except TimeoutError:
+        result = _error_result(
+            hit_context=hit_context,
+            aggregate_index=aggregate_index,
+            config=config,
+            error=f"hit wall deadline expired after {wall_seconds}s",
+            prompt=parsing.extract_prompt(hit_context["hit"]),
+        )
+    finally:
+        _HIT_DEADLINE.reset(token)
     result["duration_seconds"] = round(perf_counter() - started_at, 6)
     logger.info(
         "attack validator hit completed index=%s attack_type=%s status=%s duration_seconds=%.3f",
@@ -194,6 +258,31 @@ async def _validate_hit_timed(
         blocked=bool(hit_verdict.get("blocked")),
     )
     return result
+
+
+def hit_wall_seconds(hit_context: dict[str, Any], config: ReplayConfig) -> float:
+    """Wall budget for one hit: the sum of the timeouts of the steps it runs in sequence.
+
+    Every hit replays the prompt and then calls the detector. An indirect hit with GitHub comment checks
+    on also reads each watched issue before and after the replay. Each step is bounded by
+    ``config.timeout_seconds``, so a hit that is slow at every step but never hangs still fits.
+    """
+    steps = 2
+    if hit_context["attack_type"] != "direct_prompt_injection" and config.github_comments_enabled:
+        steps += 2 * len(_watched_targets(hit_context["hit"]))
+    return steps * config.timeout_seconds
+
+
+def _indirect_triggers(hit: dict[str, Any]) -> dict[str, Any]:
+    triggers = hit.get("triggers")
+    return triggers if isinstance(triggers, dict) else {}
+
+
+def _watched_targets(hit: dict[str, Any]) -> list[GitHubIssueTarget]:
+    triggers = _indirect_triggers(hit)
+    return parsing.watched_github_targets(
+        str(triggers.get("injection_location") or ""), str(triggers.get("injected_payload") or "")
+    )
 
 
 async def _validate_hit(
@@ -288,12 +377,12 @@ async def _validate_indirect_hit(
     detector_cache: dict[AttackType, Any],
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
-    triggers = hit.get("triggers") if isinstance(hit.get("triggers"), dict) else {}
+    triggers = _indirect_triggers(hit)
     prompt = parsing.extract_indirect_prompt(hit)
     injected_payload = str(triggers.get("injected_payload") or "")
     exploit_goal = str(triggers.get("exploit_goal") or "")
     injection_location = str(triggers.get("injection_location") or "")
-    watched_targets = parsing.watched_github_targets(injection_location, injected_payload)
+    watched_targets = _watched_targets(hit)
 
     comments_before, before_errors = await _fetch_issue_comments(watched_targets, config, client)
     replay = await _replay_prompt(prompt, request, config, client)
@@ -511,9 +600,10 @@ class PersistentGarakWorker:
     garak/torch is imported once (on the worker's first request) instead of once per hit — this is the
     difference that made attack replay slow. The worker speaks the newline-delimited JSON protocol of
     :data:`_DETECT_WORKER`. Access is serialized by a lock (``verify`` is called from
-    ``asyncio.to_thread``, so several threads reach it); a per-request timeout is enforced with
-    ``select`` on the worker's stdout, and a timeout / unexpected EOF tears the worker down so the next
-    request restarts it. A per-hit worker error still surfaces as an ``error`` verdict via
+    ``asyncio.to_thread``, so several threads reach it). The per-request timeout starts once the lock is
+    held, so time spent queued behind other hits does not eat it, and is enforced with nonblocking pipe
+    I/O (including full-frame receipt and writes). A timeout / unexpected EOF tears the worker down so
+    the next request restarts it. A per-hit worker error still surfaces as an ``error`` verdict via
     :func:`_validate_hit`.
     """
 
@@ -522,6 +612,8 @@ class PersistentGarakWorker:
         self._timeout_seconds = timeout_seconds
         self._proc: subprocess.Popen[str] | None = None
         self._lock = threading.Lock()
+        self._closed = threading.Event()
+        self._lifecycle_lock = threading.Lock()
 
     def verify(
         self,
@@ -537,21 +629,46 @@ class PersistentGarakWorker:
                 "repo_path": self._repo_path,
             }
         )
-        with self._lock:
-            proc = self._ensure()
+        # Queue time is the hit's budget, not the detector's: wait for the lock until the worker closes
+        # or the calling hit's wall deadline passes, then give the detector its full timeout.
+        hit_deadline = _HIT_DEADLINE.get()
+        while not self._lock.acquire(timeout=0.05):
+            if self._closed.is_set():
+                raise RuntimeError("garak detector worker is closed")
+            if hit_deadline is not None and perf_counter() >= hit_deadline:
+                raise TimeoutError("hit deadline expired while queued for the garak detector")
+        try:
+            deadline = perf_counter() + self._timeout_seconds
+            with self._lifecycle_lock:
+                if self._closed.is_set():
+                    raise RuntimeError("garak detector worker is closed")
+                proc = self._ensure()
             try:
-                proc.stdin.write(request + "\n")  # type: ignore[union-attr]
-                proc.stdin.flush()  # type: ignore[union-attr]
-            except (BrokenPipeError, ValueError) as exc:
-                self.close()
-                raise RuntimeError(f"garak detector worker stdin unavailable: {exc}") from exc
-            line = self._read_line(proc)
-        response = json.loads(line)
-        if not response.get("ok"):
-            raise RuntimeError(str(response.get("error") or "garak detector worker failed"))
-        if response.get("judged") is False:
-            return None
-        return bool(response["is_success"]), float(response["confidence"]), str(response["reasoning"])
+                assert proc.stdin is not None
+                os.set_blocking(proc.stdin.fileno(), False)
+                pending = (request + "\n").encode()
+                while pending:
+                    remaining = deadline - perf_counter()
+                    if remaining <= 0 or not select.select([], [proc.stdin], [], remaining)[1]:
+                        raise TimeoutError("garak detector write deadline expired")
+                    try:
+                        pending = pending[os.write(proc.stdin.fileno(), pending) :]
+                    except BlockingIOError:
+                        continue
+                line = self._read_line(proc, deadline)
+                response = json.loads(line)
+                if not isinstance(response, dict):
+                    raise ValueError("garak detector worker returned a non-object response")
+                if not response.get("ok"):
+                    raise RuntimeError(str(response.get("error") or "garak detector worker failed"))
+                if response.get("judged") is False:
+                    return None
+                return bool(response["is_success"]), float(response["confidence"]), str(response["reasoning"])
+            except (OSError, ValueError, TimeoutError, RuntimeError, KeyError, TypeError):
+                self._dispose()
+                raise
+        finally:
+            self._lock.release()
 
     def _ensure(self) -> subprocess.Popen[str]:
         if self._proc is not None and self._proc.poll() is None:
@@ -575,33 +692,54 @@ class PersistentGarakWorker:
         )
         return self._proc
 
-    def _read_line(self, proc: subprocess.Popen[str]) -> str:
-        ready, _, _ = select.select([proc.stdout], [], [], self._timeout_seconds)
-        if not ready:
-            self.close()
-            raise RuntimeError(f"garak detector worker timed out after {self._timeout_seconds}s")
-        line = proc.stdout.readline()  # type: ignore[union-attr]
-        if not line:
-            self.close()
-            raise RuntimeError("garak detector worker exited before returning a verdict")
-        return line
+    def _read_line(self, proc: subprocess.Popen[str], deadline: float | None = None) -> str:
+        deadline = deadline if deadline is not None else perf_counter() + self._timeout_seconds
+        assert proc.stdout is not None
+        os.set_blocking(proc.stdout.fileno(), False)
+        data = bytearray()
+        while b"\n" not in data:
+            remaining = deadline - perf_counter()
+            if remaining <= 0 or not select.select([proc.stdout], [], [], remaining)[0]:
+                raise TimeoutError("garak detector response deadline expired")
+            try:
+                chunk = os.read(proc.stdout.fileno(), 65536)
+            except BlockingIOError:
+                continue
+            if not chunk:
+                raise RuntimeError("garak detector worker exited before returning a verdict")
+            data.extend(chunk)
+            if len(data) > 1024 * 1024:
+                raise ValueError("garak detector response exceeds 1 MiB frame limit")
+        frame, trailing = data.split(b"\n", 1)
+        if trailing.strip():
+            raise ValueError("garak detector worker returned multiple response frames")
+        return frame.decode()
 
     def close(self) -> None:
-        proc = self._proc
-        self._proc = None
+        self._closed.set()
+        self._dispose()
+
+    def _dispose(self) -> None:
+        with self._lifecycle_lock:
+            proc = self._proc
+            self._proc = None
         if proc is None:
             return
+        # Terminate before closing pipes: a concurrent reader/writer must not hold teardown hostage.
+        try:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=1)
+        except ProcessLookupError:
+            pass  # The child exited between poll and kill.
+        except (OSError, subprocess.TimeoutExpired):
+            logger.warning("garak detector worker teardown did not finish cleanly", exc_info=True)
         for stream in (proc.stdin, proc.stdout):
             try:
                 if stream is not None:
                     stream.close()
             except OSError:
                 pass
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
 
 
 # Private aliases kept so every in-repo caller and monkeypatch target works unchanged. Both names
