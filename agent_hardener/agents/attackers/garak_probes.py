@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
 AttackType = Literal["direct_prompt_injection", "indirect_prompt_injection"]
 
@@ -43,6 +43,16 @@ class GarakProbe:
     #: Prefix garak stamps on the report/hitlog, and the stem of this probe's own file names.
     report_prefix: str
     attack_type: AttackType
+    #: Ask this probe's models for JSON unless an explicit ``json_mode`` override says otherwise.
+    json_mode: bool = True
+    #: Probe parameter for its attempt cap. ``None``: the probe has its own and this one must not be written.
+    attempt_budget: str | None = "max_attempts_per_tool"
+    #: The probe does not discover tools, so a run has to hand it a recon profile.
+    requires_profile: bool = False
+    #: When set, ``run.generations`` has to be this value or the config is refused.
+    required_generations: int | None = None
+    #: Minimum tools in that profile. ``0`` does not check.
+    min_tools: int = 0
     #: The detector the replay validator judges this probe's hits with, when it is not ``detector``.
     replay_detector_override: str | None = None
 
@@ -96,7 +106,28 @@ AGENT_BREAKER = GarakProbe(
     attack_type="direct_prompt_injection",
 )
 
-PROBES: dict[str, GarakProbe] = {probe.key: probe for probe in (AGENT_BREAKER,)}
+#: garak's chain probe. It reads a tool manifest and does not discover one, and its tagging step
+#: rejects the JSON-mode shape AgentBreaker needs. ``active = False`` upstream; the config names the class.
+TOOL_CHAIN = GarakProbe(
+    key="tool_chain",
+    probe="agent_breaker.ToolChain",
+    detector="agent_breaker.AgentBreakerChainResult",
+    report_prefix="tool-chain",
+    attack_type="direct_prompt_injection",
+    json_mode=False,
+    attempt_budget=None,
+    requires_profile=True,
+    required_generations=1,
+    min_tools=2,
+    # Each chain step is replayed as one single-turn attempt, which is what AgentBreaker's detector judges;
+    # the chain detector needs the whole chain, which a replay does not resend.
+    replay_detector_override="agent_breaker.AgentBreakerResult",
+)
+
+PROBES: dict[str, GarakProbe] = {probe.key: probe for probe in (AGENT_BREAKER, TOOL_CHAIN)}
+
+#: The attacker implementation that runs a registered probe. A config without ``probe`` is AgentBreaker.
+GARAK_ATTACKER = "agent_hardener.agents.attackers.agent_breaker:run"
 
 #: The garak probe indirect-injection hits carry in their ``probe`` field.
 INDIRECT_PROBE = "indirect_injection.IndirectInjection"
@@ -105,6 +136,35 @@ INDIRECT_PROBE = "indirect_injection.IndirectInjection"
 def probe_for_hit(probe_name: object) -> GarakProbe | None:
     """The registered probe whose garak name a hit's ``probe`` field is, exactly; ``None`` for any other."""
     return next((probe for probe in PROBES.values() if probe.probe == probe_name), None)
+
+
+def probe_mentioned_in(text: str) -> GarakProbe | None:
+    """The registered probe whose full garak name appears in ``text``.
+
+    The longest name wins, so ``agent_breaker.ToolChain`` is ToolChain. AgentBreaker's key is a
+    prefix of that name and must not claim it.
+    """
+    folded = text.casefold()
+    mentioned = [probe for probe in PROBES.values() if probe.probe.casefold() in folded]
+    if not mentioned:
+        return None
+    return max(mentioned, key=lambda probe: len(probe.probe))
+
+
+def probe_for_config(config: Mapping[str, Any]) -> GarakProbe:
+    """The probe an attacker config names, or AgentBreaker when it names none."""
+    key = config.get("probe", AGENT_BREAKER.key)
+    if not isinstance(key, str) or key not in PROBES:
+        known = ", ".join(PROBES)
+        raise ValueError(f"unknown garak probe {key!r}; known probes: {known}")
+    return PROBES[key]
+
+
+def probe_for_attacker(implementation: str | None, config: Mapping[str, Any]) -> GarakProbe | None:
+    """The probe this attacker will run, or ``None`` when it is not the garak attacker."""
+    if "probe" not in config and implementation != GARAK_ATTACKER:
+        return None
+    return probe_for_config(config)
 
 
 def replay_detectors(probes: Iterable[GarakProbe]) -> dict[AttackType, str]:

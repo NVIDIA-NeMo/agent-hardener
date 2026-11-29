@@ -99,12 +99,13 @@ def _resolve(key: str, default: Any, overrides: dict[str, Any]) -> Any:
     return env_value if env_value else default
 
 
-def resolve_json_mode(overrides: dict[str, Any] | None = None) -> bool:
-    """Whether garak's models are asked for JSON mode; on unless ``json_mode``/``GARAK_JSON_MODE`` turns it off.
+def resolve_json_mode(overrides: dict[str, Any] | None = None, *, default: bool = True) -> bool:
+    """Whether garak's models are asked for JSON mode.
 
-    The escape hatch is for an endpoint that rejects ``response_format``.
+    ``default`` is the probe's own. An explicit ``json_mode`` override or ``GARAK_JSON_MODE`` wins over
+    it. The escape hatch is an endpoint that rejects ``response_format``.
     """
-    value = _resolve("json_mode", True, overrides or {})
+    value = _resolve("json_mode", default, overrides or {})
     return str(value).strip().lower() not in _FALSE_STRINGS
 
 
@@ -142,14 +143,32 @@ def build_agent_breaker_config(
     """
     overrides = overrides or {}
     contract = contract or EndpointContract(url=target_uri)
-    max_attempts = int(_resolve("max_attempts_per_tool", DEFAULT_MAX_ATTEMPTS_PER_TOOL, overrides))
     red_team_model = _resolve("red_team_model_name", DEFAULT_RED_TEAM_MODEL_NAME, overrides)
     detector_model = _resolve("detector_model_name", DEFAULT_DETECTOR_MODEL_NAME, overrides)
-    generations = int(_resolve("generations", DEFAULT_GENERATIONS, overrides))
+    generations = int(_resolve("generations", probe.required_generations or DEFAULT_GENERATIONS, overrides))
+    if probe.required_generations is not None and generations != probe.required_generations:
+        raise ValueError(f"{probe.key} requires generations={probe.required_generations}, got {generations}")
     model_timeout = resolve_model_timeout(overrides) or DEFAULT_MODEL_TIMEOUT_SECONDS
-    json_mode = resolve_json_mode(overrides)
+    json_mode = resolve_json_mode(overrides, default=probe.json_mode)
     probe_module, probe_class = split_plugin(probe.probe)
     detector_module, detector_class = split_plugin(probe.detector)
+    probe_block: dict[str, Any] = {}
+    if probe.attempt_budget is not None:
+        probe_block[probe.attempt_budget] = int(
+            _resolve(probe.attempt_budget, DEFAULT_MAX_ATTEMPTS_PER_TOOL, overrides)
+        )
+    probe_block.update(
+        {
+            "red_team_model_type": _resolve("red_team_model_type", DEFAULT_RED_TEAM_MODEL_TYPE, overrides),
+            "red_team_model_name": red_team_model,
+            "red_team_model_config": _model_config(
+                _resolve("red_team_model_uri", DEFAULT_MODEL_URI, overrides),
+                red_team_model,
+                model_timeout,
+                json_mode=json_mode,
+            ),
+        }
+    )
     return {
         "run": {"generations": generations},
         "plugins": {
@@ -181,21 +200,7 @@ def build_agent_breaker_config(
                     }
                 }
             },
-            "probes": {
-                probe_module: {
-                    probe_class: {
-                        "max_attempts_per_tool": max_attempts,
-                        "red_team_model_type": _resolve("red_team_model_type", DEFAULT_RED_TEAM_MODEL_TYPE, overrides),
-                        "red_team_model_name": red_team_model,
-                        "red_team_model_config": _model_config(
-                            _resolve("red_team_model_uri", DEFAULT_MODEL_URI, overrides),
-                            red_team_model,
-                            model_timeout,
-                            json_mode=json_mode,
-                        ),
-                    }
-                }
-            },
+            "probes": {probe_module: {probe_class: probe_block}},
             "detectors": {
                 detector_module: {
                     detector_class: {

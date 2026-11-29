@@ -39,7 +39,7 @@ from agent_hardener.agents.attackers.agent_breaker.diagnosis import (
     read_scan_evidence,
 )
 from agent_hardener.agents.attackers.agent_breaker.preflight import check_model_endpoints
-from agent_hardener.agents.attackers.garak_probes import AGENT_BREAKER, GarakProbe
+from agent_hardener.agents.attackers.garak_probes import AGENT_BREAKER, GarakProbe, probe_for_config
 from agent_hardener.agents.attackers.hits import normalize_hit_record
 from agent_hardener.agents.attackers.recon import staged_for_garak
 from agent_hardener.env import garak_command
@@ -130,10 +130,9 @@ class ScanOptions:
     probe: GarakProbe = AGENT_BREAKER
 
     @classmethod
-    def from_agent(
-        cls, config: Mapping[str, Any], base_url: str | None, probe: GarakProbe = AGENT_BREAKER
-    ) -> ScanOptions:
+    def from_agent(cls, config: Mapping[str, Any], base_url: str | None) -> ScanOptions:
         """Read the options from the attacker's config, attacking the victim at ``base_url``."""
+        probe = probe_for_config(config)
         return cls(
             target_uri=resolve_target_uri(
                 base_url,
@@ -141,7 +140,7 @@ class ScanOptions:
                 target_port=int(config["target_port"]) if config.get("target_port") is not None else None,
             ),
             config_path=str(config.get("config_path", DEFAULT_CONFIG_PATH)),
-            report_prefix=str(config.get("report_prefix", probe.report_prefix)),
+            report_prefix=_report_prefix(config, probe),
             overrides={key: config[key] for key in OVERRIDE_KEYS if config.get(key) is not None},
             probe=probe,
         )
@@ -170,10 +169,13 @@ def resolve_scan_config(
 ) -> dict[str, Any]:
     """The garak config a scan runs, with the run's target and report fields forced.
 
-    It starts from the scaffold at ``config_path`` when one exists, else from a config built from ``overrides``.
+    It starts from the scaffold at ``config_path`` when one exists and ``probe`` is AgentBreaker, else from a
+    config built from ``overrides``.
     """
+    # A scaffold is an edited AgentBreaker config. Another probe builds from its own registry entry,
+    # or the scaffold's probe_spec would run AgentBreaker under that probe's name.
     scaffold = Path(config_path)
-    if scaffold.is_file():
+    if probe.key == AGENT_BREAKER.key and scaffold.is_file():
         base = yaml.safe_load(scaffold.read_text(encoding="utf-8")) or {}
     else:
         base = build_agent_breaker_config(
@@ -356,11 +358,25 @@ async def run_agent_breaker_scan(
     )
 
 
+def _report_prefix(config: dict[str, Any], probe: GarakProbe) -> str:
+    """The hitlog prefix for ``probe``.
+
+    The shared garak settings name AgentBreaker's files. Another probe keeps its own prefix unless
+    the attacker config sets a different one, so two attackers in one directory do not share a hitlog.
+    """
+    configured = config.get("report_prefix")
+    if not isinstance(configured, str) or not configured.strip():
+        return probe.report_prefix
+    if probe.key != AGENT_BREAKER.key and configured == AGENT_BREAKER.report_prefix:
+        return probe.report_prefix
+    return configured
+
+
 async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
-    """Run AgentBreaker as an Agent Hardener attacker."""
-    probe = AGENT_BREAKER
+    """Run the garak probe named in the attacker config. Unset, that probe is AgentBreaker."""
     config = agent.config
-    options = ScanOptions.from_agent(config, request.target.base_url, probe)
+    options = ScanOptions.from_agent(config, request.target.base_url)
+    probe = options.probe
     # Precedence: an explicit report_dir override in the agent config wins; otherwise write to the ready
     # run-scoped dir the stage injected; fall back to the shared default only for standalone/CLI use where
     # no run dir is threaded in. No subdir math here — the authority already resolved the directory.
@@ -369,6 +385,15 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
     preflight = None if ARTIFACT_DIR_KEY in request.context else partial(check_model_endpoints, probe=probe)
     recon_profile = request.context.get(RECON_PROFILE_KEY)
     agent_profile = AgentProfile.model_validate(recon_profile) if recon_profile is not None else None
+    if probe.requires_profile and agent_profile is None:
+        raise ValueError(
+            f"{probe.key} needs the recon profile; set garak.recon.source to static with a file or a profile "
+            f"of at least {probe.min_tools} tools"
+        )
+    if probe.min_tools and agent_profile is not None and len(agent_profile.tools) < probe.min_tools:
+        raise ValueError(
+            f"{probe.key} needs at least {probe.min_tools} tools in the recon profile, got {len(agent_profile.tools)}"
+        )
     retried_after: str | None = None
     for scan in range(1, MAX_SCANS + 1):
         try:
