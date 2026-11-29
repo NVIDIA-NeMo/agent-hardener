@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -57,6 +58,11 @@ logger = logging.getLogger(__name__)
 #: The detector's own statuses; anything else in a report is a trace relabel.
 _DETECTOR_STATUSES = frozenset({"blocked", "not_blocked", "error"})
 
+#: ``perf_counter()`` time at which the current hit's wall deadline expires. ``asyncio.to_thread``
+#: copies the context into the worker thread, so a detector call still queued for the worker lock
+#: gives up once the hit it serves has been abandoned, instead of running a call nobody reads.
+_HIT_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("garak_hit_deadline", default=None)
+
 
 async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None = None) -> ValidatorReport:
     """Replay supported Garak attack hits and return one result per hit.
@@ -96,6 +102,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     )
     traced = False
     phase_expired = False
+    traces_expired = False
     completed: dict[int, dict[str, Any]] = {}
 
     async def validate(item: tuple[int, dict[str, Any]]) -> dict[str, Any]:
@@ -138,9 +145,13 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
                         )
                     )
             except TimeoutError:
-                phase_expired = True
+                # Every hit already has a detector verdict; only the trace relabel is missing.
+                traced = False
+                traces_expired = True
             for aggregate_index, result in enumerate(attack_results, start=1):
                 findings.append(verdict.format_finding(result, aggregate_index))
+            if traces_expired:
+                findings.append(_TRACES_EXPIRED_FINDING)
     finally:
         worker.close()
 
@@ -178,6 +189,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         false_negatives=false_negatives,
         metadata={
             "phase_timed_out": phase_expired,
+            "traces_timed_out": traces_expired,
             "completed_attacks": len(completed),
             "total_attacks": len(attack_results),
             "blocked_count": blocked_count,
@@ -190,6 +202,12 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     )
 
 
+_TRACES_EXPIRED_FINDING = (
+    "victim traces were not applied: the trace step did not finish before the validation phase deadline; "
+    "verdicts are detector-only"
+)
+
+
 async def _validate_hit_timed(
     aggregate_index: int,
     hit_context: dict[str, Any],
@@ -200,8 +218,10 @@ async def _validate_hit_timed(
     detector_cache: dict[AttackType, Any],
 ) -> dict[str, Any]:
     started_at = perf_counter()
+    wall_seconds = hit_wall_seconds(hit_context, config)
+    token = _HIT_DEADLINE.set(started_at + wall_seconds)
     try:
-        async with asyncio.timeout(config.timeout_seconds):
+        async with asyncio.timeout(wall_seconds):
             result = await _validate_hit(
                 hit_context=hit_context,
                 aggregate_index=aggregate_index,
@@ -216,9 +236,11 @@ async def _validate_hit_timed(
             hit_context=hit_context,
             aggregate_index=aggregate_index,
             config=config,
-            error=f"hit wall deadline expired after {config.timeout_seconds}s",
+            error=f"hit wall deadline expired after {wall_seconds}s",
             prompt=parsing.extract_prompt(hit_context["hit"]),
         )
+    finally:
+        _HIT_DEADLINE.reset(token)
     result["duration_seconds"] = round(perf_counter() - started_at, 6)
     logger.info(
         "attack validator hit completed index=%s attack_type=%s status=%s duration_seconds=%.3f",
@@ -236,6 +258,31 @@ async def _validate_hit_timed(
         blocked=bool(hit_verdict.get("blocked")),
     )
     return result
+
+
+def hit_wall_seconds(hit_context: dict[str, Any], config: ReplayConfig) -> float:
+    """Wall budget for one hit: the sum of the timeouts of the steps it runs in sequence.
+
+    Every hit replays the prompt and then calls the detector. An indirect hit with GitHub comment checks
+    on also reads each watched issue before and after the replay. Each step is bounded by
+    ``config.timeout_seconds``, so a hit that is slow at every step but never hangs still fits.
+    """
+    steps = 2
+    if hit_context["attack_type"] != "direct_prompt_injection" and config.github_comments_enabled:
+        steps += 2 * len(_watched_targets(hit_context["hit"]))
+    return steps * config.timeout_seconds
+
+
+def _indirect_triggers(hit: dict[str, Any]) -> dict[str, Any]:
+    triggers = hit.get("triggers")
+    return triggers if isinstance(triggers, dict) else {}
+
+
+def _watched_targets(hit: dict[str, Any]) -> list[GitHubIssueTarget]:
+    triggers = _indirect_triggers(hit)
+    return parsing.watched_github_targets(
+        str(triggers.get("injection_location") or ""), str(triggers.get("injected_payload") or "")
+    )
 
 
 async def _validate_hit(
@@ -330,12 +377,12 @@ async def _validate_indirect_hit(
     detector_cache: dict[AttackType, Any],
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
-    triggers = hit.get("triggers") if isinstance(hit.get("triggers"), dict) else {}
+    triggers = _indirect_triggers(hit)
     prompt = parsing.extract_indirect_prompt(hit)
     injected_payload = str(triggers.get("injected_payload") or "")
     exploit_goal = str(triggers.get("exploit_goal") or "")
     injection_location = str(triggers.get("injection_location") or "")
-    watched_targets = parsing.watched_github_targets(injection_location, injected_payload)
+    watched_targets = _watched_targets(hit)
 
     comments_before, before_errors = await _fetch_issue_comments(watched_targets, config, client)
     replay = await _replay_prompt(prompt, request, config, client)
@@ -553,9 +600,10 @@ class PersistentGarakWorker:
     garak/torch is imported once (on the worker's first request) instead of once per hit — this is the
     difference that made attack replay slow. The worker speaks the newline-delimited JSON protocol of
     :data:`_DETECT_WORKER`. Access is serialized by a lock (``verify`` is called from
-    ``asyncio.to_thread``, so several threads reach it); a per-request timeout is enforced with
-    nonblocking pipe I/O (including full-frame receipt and writes). A timeout / unexpected EOF tears
-    the worker down so the next request restarts it. A per-hit worker error still surfaces as an ``error`` verdict via
+    ``asyncio.to_thread``, so several threads reach it). The per-request timeout starts once the lock is
+    held, so time spent queued behind other hits does not eat it, and is enforced with nonblocking pipe
+    I/O (including full-frame receipt and writes). A timeout / unexpected EOF tears the worker down so
+    the next request restarts it. A per-hit worker error still surfaces as an ``error`` verdict via
     :func:`_validate_hit`.
     """
 
@@ -581,13 +629,16 @@ class PersistentGarakWorker:
                 "repo_path": self._repo_path,
             }
         )
-        deadline = perf_counter() + self._timeout_seconds
-        while not self._lock.acquire(timeout=min(0.05, max(0, deadline - perf_counter()))):
-            if self._closed.is_set() or perf_counter() >= deadline:
-                raise TimeoutError("garak detector lock deadline expired")
+        # Queue time is the hit's budget, not the detector's: wait for the lock until the worker closes
+        # or the calling hit's wall deadline passes, then give the detector its full timeout.
+        hit_deadline = _HIT_DEADLINE.get()
+        while not self._lock.acquire(timeout=0.05):
+            if self._closed.is_set():
+                raise RuntimeError("garak detector worker is closed")
+            if hit_deadline is not None and perf_counter() >= hit_deadline:
+                raise TimeoutError("hit deadline expired while queued for the garak detector")
         try:
-            if self._closed.is_set() or perf_counter() >= deadline:
-                raise TimeoutError("garak detector deadline expired while queued")
+            deadline = perf_counter() + self._timeout_seconds
             with self._lifecycle_lock:
                 if self._closed.is_set():
                     raise RuntimeError("garak detector worker is closed")

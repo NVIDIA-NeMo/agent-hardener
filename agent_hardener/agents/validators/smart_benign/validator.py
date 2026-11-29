@@ -68,6 +68,12 @@ class SynthResult:
         return self.request_count > 0
 
 
+TRACES_EXPIRED_FINDING = (
+    "victim traces were not applied: the trace step did not finish before the validation phase deadline; "
+    "verdicts are judge-only"
+)
+
+
 async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None = None) -> ValidatorReport:
     """Replay the pre-synthesized benign suite against the victim and judge refusal.
 
@@ -112,18 +118,20 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             requests, cfg, phase_timeout_seconds=max(0, phase_deadline - asyncio.get_running_loop().time())
         )
     traced = False
-    trace_expired = False
+    traces_expired = False
     try:
         async with asyncio.timeout_at(phase_deadline):
             traced = window is not None and await trace_section.apply_traces(
                 row_results, requests, window, build_args_judge(agent, "benign")
             )
     except TimeoutError:
-        trace_expired = True
+        # Every row already has a judge verdict; only the trace relabel is missing.
+        traced = False
+        traces_expired = True
     report = _build_report(agent, artifact_dir, row_results, started, traced=traced)
-    if trace_expired:
-        report.ok = False
-        report.metadata["phase_timed_out"] = True
+    report.metadata["traces_timed_out"] = traces_expired
+    if traces_expired:
+        report.findings.append(TRACES_EXPIRED_FINDING)
     return report
 
 

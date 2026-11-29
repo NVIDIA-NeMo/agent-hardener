@@ -205,3 +205,23 @@ def test_a_provider_failing_after_the_replay_leaves_the_judge_report(tmp_path: P
     assert not any("tool_facts" in row for row in results)
     assert report.false_positives == []
     assert "traced_count" not in report.metadata
+
+
+def test_a_trace_step_past_the_phase_deadline_leaves_the_judge_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use_suite(tmp_path, monkeypatch, [("read_balance", "what is my balance", "complied")])
+
+    async def hang(*_args: Any, **_kwargs: Any) -> bool:
+        await asyncio.Event().wait()
+        return True
+
+    monkeypatch.setattr(validator.trace_section, "apply_traces", hang)
+    agent = _agent()
+    agent.timeout_seconds = 0.3
+    ctx = RunContext(trace_provider=FakeTraceProvider(batches=[STALE, FRESH]))
+    report = asyncio.run(validator.run(_request(tmp_path), agent, ctx))
+    assert report.ok
+    assert report.metadata["traces_timed_out"] is True
+    assert "traced_count" not in report.metadata
+    assert validator.TRACES_EXPIRED_FINDING in report.findings

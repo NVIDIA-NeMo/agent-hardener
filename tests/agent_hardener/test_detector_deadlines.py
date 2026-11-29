@@ -3,6 +3,7 @@
 """Exercise real pipes, rather than readiness-only mocks."""
 
 import concurrent.futures
+import contextvars
 import subprocess
 import sys
 import time
@@ -11,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from agent_hardener.agents.validators import garak_attack_replay as validator
 from agent_hardener.agents.validators.garak_attack_replay import PersistentGarakWorker
 
 
@@ -55,9 +57,57 @@ def test_queued_detector_cannot_start_after_close(monkeypatch: pytest.MonkeyPatc
         pending = pool.submit(worker.verify, "direct_prompt_injection", {}, {})
         time.sleep(0.02)
         worker.close()
-        with pytest.raises(TimeoutError):
+        with pytest.raises(RuntimeError, match="closed"):
             pending.result(timeout=0.3)
     worker._lock.release()
+    assert calls == []
+
+
+def _responder() -> subprocess.Popen[str]:
+    return subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            'import sys,time; sys.stdin.readline();print(\'{"ok":true,"is_success":false,"confidence":1,"reasoning":"fresh"}\',flush=True);time.sleep(30)',
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+
+
+def test_detector_deadline_starts_after_the_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Queued longer than the detector timeout, then served: the queue wait must not count against it.
+    worker = PersistentGarakWorker(repo_path=None, timeout_seconds=0.2)
+    worker._proc = _responder()
+    monkeypatch.setattr(worker, "_ensure", lambda: worker._proc)
+    worker._lock.acquire()
+    try:
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            pending = pool.submit(worker.verify, "direct_prompt_injection", {}, {})
+            time.sleep(0.4)
+            worker._lock.release()
+            assert pending.result(timeout=2) == (False, 1, "fresh")
+    finally:
+        worker.close()
+
+
+def test_queued_detector_gives_up_at_the_hit_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    worker = PersistentGarakWorker(repo_path=None, timeout_seconds=5)
+    calls: list[Any] = []
+    monkeypatch.setattr(worker, "_ensure", lambda: calls.append("unexpected"))
+    token = validator._HIT_DEADLINE.set(time.perf_counter() + 0.1)
+    context = contextvars.copy_context()
+    validator._HIT_DEADLINE.reset(token)
+    worker._lock.acquire()
+    try:
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            pending = pool.submit(context.run, worker.verify, "direct_prompt_injection", {}, {})
+            with pytest.raises(TimeoutError, match="queued"):
+                pending.result(timeout=2)
+    finally:
+        worker._lock.release()
+        worker.close()
     assert calls == []
 
 

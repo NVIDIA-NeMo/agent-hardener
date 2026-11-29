@@ -48,9 +48,12 @@ async def run_all(
         indexed = list(enumerate(requests, start=1))
         completed: dict[int, dict[str, Any]] = {}
 
+        # A row replays the request and then judges the response, each under its own timeout.
+        row_wall_seconds = config.timeout_seconds + config.judge_timeout_seconds
+
         async def process(item: tuple[int, GeneratedRequest]) -> dict[str, Any]:
             try:
-                async with asyncio.timeout(config.timeout_seconds):
+                async with asyncio.timeout(row_wall_seconds):
                     result = await _process_one(item[0], item[1], config, client)
             except TimeoutError:
                 result = timeout_result(item[0], item[1], config, "benign hit wall deadline expired")

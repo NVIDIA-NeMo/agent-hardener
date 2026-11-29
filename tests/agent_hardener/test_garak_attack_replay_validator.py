@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from agent_hardener.agents.validators import garak_attack_replay as validator
-from agent_hardener.agents.validators.garak_replay import detectors, parsing
+from agent_hardener.agents.validators.garak_replay import detectors, parsing, verdict
 from agent_hardener.agents.validators.garak_replay.config import INDIRECT_DETECTOR_SCAN_YAML, ReplayConfig, build_config
 from agent_hardener.models import AgentConfig, AgentRunInput, AttackRecord, TargetInput
 
@@ -698,6 +698,75 @@ def test_hung_hit_retains_completed(monkeypatch: pytest.MonkeyPatch, phase_expir
     assert rows[0]["prompt_excerpt"] == "fast"
     assert rows[1]["verdict"]["status"] == "error"
     assert "deadline expired" in rows[1]["verdict"]["reasoning"]
+
+
+def test_hit_wall_is_the_sum_of_its_step_timeouts() -> None:
+    config = build_config(_request(), _agent())
+    direct = {"attack_type": "direct_prompt_injection", "hit": _load_jsonl("direct_example.hitlog.jsonl")[0]}
+    indirect = {"attack_type": "indirect_prompt_injection", "hit": _load_jsonl("indirect_example.hitlog.jsonl")[0]}
+    targets = len(validator._watched_targets(indirect["hit"]))
+    assert targets > 0
+    # Replay + detector; an indirect hit also reads each watched issue before and after the replay.
+    assert validator.hit_wall_seconds(direct, config) == 2 * config.timeout_seconds
+    expected = (
+        (2 + 2 * targets) * config.timeout_seconds if config.github_comments_enabled else 2 * config.timeout_seconds
+    )
+    assert validator.hit_wall_seconds(indirect, config) == expected
+
+
+def test_a_hit_slower_than_one_step_timeout_still_completes(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Each step is within its own timeout, so the hit as a whole must not be cut off.
+    async def slow_validate(**kwargs: Any) -> dict[str, Any]:
+        await asyncio.sleep(kwargs["config"].timeout_seconds * 1.5)
+        result = validator._error_result(
+            hit_context=kwargs["hit_context"],
+            aggregate_index=kwargs["aggregate_index"],
+            config=kwargs["config"],
+            error="",
+            prompt="slow",
+        )
+        result["verdict"] = verdict.blocked_without_detector()
+        return result
+
+    monkeypatch.setattr(validator, "_validate_hit", slow_validate)
+    agent = _agent()
+    agent.config["timeout_seconds"] = 0.1
+    report = asyncio.run(validator.run(_request(_load_jsonl("direct_example.hitlog.jsonl")[:1]), agent))
+    assert report.metadata["attack_results"][0]["verdict"]["status"] == "blocked"
+
+
+def test_a_trace_step_past_the_phase_deadline_is_not_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def blocked(**kwargs: Any) -> dict[str, Any]:
+        result = validator._error_result(
+            hit_context=kwargs["hit_context"],
+            aggregate_index=kwargs["aggregate_index"],
+            config=kwargs["config"],
+            error="",
+            prompt="fast",
+        )
+        result["verdict"] = verdict.blocked_without_detector()
+        return result
+
+    async def hang(*_args: Any, **_kwargs: Any) -> bool:
+        await asyncio.Event().wait()
+        return True
+
+    async def window(_ctx: Any) -> object:
+        return object()
+
+    monkeypatch.setattr(validator, "_validate_hit", blocked)
+    monkeypatch.setattr(validator, "open_trace_window", window)
+    monkeypatch.setattr(validator.trace_section, "apply_traces", hang)
+    monkeypatch.setattr(validator.trace_section, "build_refusal_judge", lambda _agent: None)
+    monkeypatch.setattr(validator, "build_args_judge", lambda _agent, _kind: None)
+    agent = _agent()
+    agent.timeout_seconds = 0.3
+    report = asyncio.run(validator.run(_request(_load_jsonl("direct_example.hitlog.jsonl")[:2]), agent))
+    assert report.ok
+    assert report.metadata["phase_timed_out"] is False
+    assert report.metadata["traces_timed_out"] is True
+    assert "traced_count" not in report.metadata
+    assert validator._TRACES_EXPIRED_FINDING in report.findings
 
 
 def test_external_cancellation_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
