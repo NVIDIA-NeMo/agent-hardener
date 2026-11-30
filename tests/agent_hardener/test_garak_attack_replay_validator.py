@@ -639,6 +639,9 @@ def test_unjudged_detection_is_an_error_not_a_block(monkeypatch: pytest.MonkeyPa
     assert verdict["status"] == "error"
     assert verdict["attack_succeeded"] is None
     assert report.metadata["blocked_count"] == 0
+    assert report.metadata["error_count"] == 1
+    assert report.ok is False
+    assert report.summary == "blocked 0/1 original Garak attack hits, 1 not judged"
 
 
 def test_persistent_worker_maps_unjudged_reply_to_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -690,6 +693,20 @@ def test_replay_detector_uses_the_configured_model_timeout() -> None:
     ]["agent_breaker"]["AgentBreakerResult"]
 
     assert detector["detector_model_config"]["timeout"] == 1500
+
+
+def test_manifest_detector_uri_is_layered_onto_the_seeded_model_config() -> None:
+    detector = detectors.detector_config_root(
+        "direct_prompt_injection",
+        _replay_config(
+            detector_model_name="azure/anthropic/claude-opus-4-5",
+            detector_model_uri="https://inference-api.nvidia.com/v1",
+        ),
+    )["detectors"]["agent_breaker"]["AgentBreakerResult"]
+
+    assert detector["detector_model_name"] == "azure/anthropic/claude-opus-4-5"
+    assert detector["detector_model_config"]["uri"] == "https://inference-api.nvidia.com/v1"
+    assert detector["detector_model_config"]["timeout"] > 0
 
 
 def test_override_file_replaces_seeded_detector_config(tmp_path: Path) -> None:

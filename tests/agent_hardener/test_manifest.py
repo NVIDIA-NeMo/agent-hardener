@@ -76,6 +76,26 @@ def test_attacker_timeout_overridable_via_garak() -> None:
     assert attacker.timeout_seconds == 900
 
 
+def test_detector_settings_reach_the_attacker_and_the_replay_judge() -> None:
+    manifest = {
+        **AGENT,
+        "garak": {
+            "detector_model_name": "azure/anthropic/claude-opus-4-5",
+            "detector_model_uri": "https://inference-api.nvidia.com/v1",
+            "json_mode": False,
+        },
+    }
+    config = expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+    expected = {
+        "detector_model_name": "azure/anthropic/claude-opus-4-5",
+        "detector_model_uri": "https://inference-api.nvidia.com/v1",
+        "json_mode": False,
+    }
+    for key, value in expected.items():
+        assert config.attackers[0].config[key] == value
+        assert config.attack_validators[0].config[key] == value
+
+
 def test_model_timeout_reaches_the_attacker_and_replay_validator() -> None:
     manifest = {**AGENT, "garak": {"model_timeout": 1500}}
     config = expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)

@@ -355,6 +355,12 @@ def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str,
     }
     if garak.model_timeout is not None:
         attack_config["model_timeout"] = garak.model_timeout
+    # The attacker already receives every garak field. The replay judge has to see the same detector,
+    # or a hit scored by one model is re-scored by the baked-in default and a dead judge looks like a miss.
+    for key in ("detector_model_type", "detector_model_name", "detector_model_uri", "json_mode"):
+        value = getattr(garak, key)
+        if value is not None:
+            attack_config[key] = value
     attack = [
         {
             "name": "garak-attack-replay-validator",
