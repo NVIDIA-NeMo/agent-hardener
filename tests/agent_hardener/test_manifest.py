@@ -14,6 +14,7 @@ from agent_hardener.agents.defenders.openshell_defender_v2.policy.schema import 
 from agent_hardener.config import load_config
 from agent_hardener.manifest import (
     DEFAULT_DEFENDER_TIMEOUT_SECONDS,
+    VALIDATOR_TIMEOUT_S,
     AgentManifest,
     BackendManifest,
     expand,
@@ -101,6 +102,25 @@ def test_model_timeout_reaches_the_attacker_and_replay_validator() -> None:
     config = expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
     assert config.attackers[0].config["model_timeout"] == 1500
     assert config.attack_validators[0].config["model_timeout"] == 1500
+
+
+@pytest.mark.parametrize(("repeats", "factor"), [(None, 1), ("1", 1), ("5", 5)])
+def test_attack_validator_budget_grows_with_repeats(
+    monkeypatch: pytest.MonkeyPatch, repeats: str | None, factor: int
+) -> None:
+    if repeats is None:
+        monkeypatch.delenv("AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS", raising=False)
+    else:
+        monkeypatch.setenv("AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS", repeats)
+    config = expand(AgentManifest.model_validate(AGENT), base_dir=REPO_ROOT)
+    assert config.attack_validators[0].timeout_seconds == VALIDATOR_TIMEOUT_S * factor
+    assert config.benign_validators[0].timeout_seconds == VALIDATOR_TIMEOUT_S
+
+
+def test_invalid_repeats_fail_the_manifest(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS", "0")
+    with pytest.raises(ValueError, match="repeats must be a positive integer"):
+        expand(AgentManifest.model_validate(AGENT), base_dir=REPO_ROOT)
 
 
 def test_model_timeout_must_be_positive() -> None:
