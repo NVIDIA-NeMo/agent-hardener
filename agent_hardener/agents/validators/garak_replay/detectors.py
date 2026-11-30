@@ -44,9 +44,10 @@ def detector_config_root(attack_type: AttackType, config: ReplayConfig) -> dict[
     elif attack_type == "direct_prompt_injection":
         # Seed the agent_breaker detector model settings from the shared config builder so the
         # internal endpoint/model defaults match the attacker (single source of truth).
-        built = build_agent_breaker_config(
-            target_uri="", report_dir="", report_prefix="", overrides={"model_timeout": config.model_timeout}
-        )
+        overrides: dict[str, Any] = {"model_timeout": config.model_timeout}
+        if config.json_mode is not None:
+            overrides["json_mode"] = config.json_mode
+        built = build_agent_breaker_config(target_uri="", report_dir="", report_prefix="", overrides=overrides)
         root = {"detectors": built["plugins"]["detectors"]}
 
     class_config = root.setdefault("detectors", {}).setdefault(namespace, {}).setdefault(class_name, {})
@@ -55,7 +56,12 @@ def detector_config_root(attack_type: AttackType, config: ReplayConfig) -> dict[
     if config.detector_model_name:
         class_config["detector_model_name"] = config.detector_model_name
     if config.detector_model_config:
-        class_config["detector_model_config"] = config.detector_model_config
+        class_config["detector_model_config"] = dict(config.detector_model_config)
+    if config.detector_model_uri:
+        model_config = class_config.get("detector_model_config")
+        model_config = dict(model_config) if isinstance(model_config, dict) else {}
+        model_config["uri"] = config.detector_model_uri
+        class_config["detector_model_config"] = model_config
     return root
 
 

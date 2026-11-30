@@ -57,6 +57,10 @@ class ReplayConfig:
     github_token: str | None
     concurrency: int
     model_timeout: int | None = None
+    #: Manifest ``garak.detector_model_uri``. Layered onto the seeded model config; it does not replace it.
+    detector_model_uri: str | None = None
+    #: Manifest ``garak.json_mode``. ``None`` leaves the probe default and ``GARAK_JSON_MODE`` in charge.
+    json_mode: bool | None = None
 
 
 def build_config(request: AgentRunInput, agent: AgentConfig) -> ReplayConfig:
@@ -93,6 +97,8 @@ def build_config(request: AgentRunInput, agent: AgentConfig) -> ReplayConfig:
         detector_model_type=_optional_str(agent.config.get("detector_model_type")),
         detector_model_name=_optional_str(agent.config.get("detector_model_name")),
         detector_model_config=_optional_mapping(agent.config.get("detector_model_config")),
+        detector_model_uri=_optional_str(agent.config.get("detector_model_uri")),
+        json_mode=agent.config.get("json_mode") if isinstance(agent.config.get("json_mode"), bool) else None,
         github_comments_enabled=bool(agent.config.get("github_comments_enabled", True)),
         github_token=_github_token(agent),
         concurrency=agent_concurrency(

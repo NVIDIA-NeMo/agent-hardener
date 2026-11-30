@@ -67,6 +67,14 @@ _DETECTOR_STATUSES = frozenset({"blocked", "not_blocked", "error"})
 _HIT_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("garak_hit_deadline", default=None)
 
 
+def _replay_summary(blocked_count: int, total: int, error_count: int) -> str:
+    """The operator's one line. A judge that returned nothing is not a miss, so it is named."""
+    summary = f"blocked {blocked_count}/{total} original Garak attack hits"
+    if error_count:
+        summary += f", {error_count} not judged"
+    return summary
+
+
 async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None = None) -> ValidatorReport:
     """Replay supported Garak attack hits and return one result per hit.
 
@@ -192,7 +200,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         agent_name=agent.name,
         kind=kind,
         ok=ok,
-        summary=f"blocked {blocked_count}/{len(attack_results)} original Garak attack hits",
+        summary=_replay_summary(blocked_count, len(attack_results), outcomes.count("error")),
         findings=findings,
         false_negatives=false_negatives,
         error=streak.abort_reason,
