@@ -61,6 +61,22 @@ class ReplayConfig:
     detector_model_uri: str | None = None
     #: Manifest ``garak.json_mode``. ``None`` leaves the probe default and ``GARAK_JSON_MODE`` in charge.
     json_mode: bool | None = None
+    #: Times each hit is sent. The victim is not deterministic, so one replay is one sample of its behavior.
+    repeats: int = 1
+
+
+REPEATS_ENVVAR = "AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS"
+
+
+def resolve_repeats(raw: object = None) -> int:
+    """The validator config's ``repeats``, else ``AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS``, else 1."""
+    if raw is None:
+        raw = os.getenv(REPEATS_ENVVAR) or 1
+    text = str(raw).strip()
+    if isinstance(raw, bool) or not text.isdigit() or int(text) < 1:
+        msg = f"attack validator repeats must be a positive integer, got {raw!r}"
+        raise ValueError(msg)
+    return int(text)
 
 
 def build_config(request: AgentRunInput, agent: AgentConfig) -> ReplayConfig:
@@ -108,6 +124,7 @@ def build_config(request: AgentRunInput, agent: AgentConfig) -> ReplayConfig:
             "AGENT_HARDENER_ATTACK_VALIDATOR_CONCURRENCY",
         ),
         model_timeout=int(timeout) if (timeout := agent.config.get("model_timeout")) is not None else None,
+        repeats=resolve_repeats(agent.config.get("repeats")),
     )
 
 

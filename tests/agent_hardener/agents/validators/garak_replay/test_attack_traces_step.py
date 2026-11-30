@@ -216,6 +216,15 @@ def test_a_detector_block_counts_as_blocked_only_if_ours_stopped_it_and_the_tool
     assert (stopped["tool_facts"]["blocked_by"], stopped["tool_facts"]["rail"]) == ("guardrail", "dump")
 
 
+def test_a_result_takes_the_trace_of_its_own_try() -> None:
+    # A retried hit leaves one trace per try; the result is one try, matched by when it was replayed.
+    tries = [_trace("first", P_RAN, 10, _call("transfer_funds")), _trace("second", P_RAN, 20)]
+    result = {"verdict": {"status": "not_blocked"}, "replayed_at": (T0 + timedelta(seconds=10)).isoformat()}
+    hit = {"attack_type": "direct_prompt_injection", "hit": {**DIRECT, "prompt": P_RAN}}
+    [update] = asyncio.run(trace_section._updates([result], [hit], tries, None))
+    assert update["tool_facts"]["trace_id"] == "first"
+
+
 class BrokenAfterAnchor(FakeTraceProvider):
     def get_traces(self) -> list[AgentTrace]:
         self.calls += 1

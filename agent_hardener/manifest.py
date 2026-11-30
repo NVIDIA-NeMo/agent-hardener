@@ -21,6 +21,7 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import Field, field_validator, model_validator
 
 from agent_hardener.agents.defenders.openshell_defender_v2.policy.schema import DenyRule
+from agent_hardener.agents.validators.garak_replay.config import resolve_repeats
 from agent_hardener.config import parse_config_data
 from agent_hardener.models import (
     AgentHardenerModel,
@@ -346,7 +347,8 @@ def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str,
         {
             "name": "garak-attack-replay-validator",
             "implementation": "agent_hardener.agents.validators.garak_attack_replay:run",
-            "timeout_seconds": VALIDATOR_TIMEOUT_S,
+            # Every replay of every hit runs inside this one budget.
+            "timeout_seconds": VALIDATOR_TIMEOUT_S * resolve_repeats(),
             "config": attack_config,
         }
     ]

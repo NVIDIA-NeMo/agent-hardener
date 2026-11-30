@@ -21,6 +21,7 @@ counts is :func:`.verdict.attack_outcome`.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from agent_hardener.agents.validators.garak_replay import parsing
@@ -76,8 +77,10 @@ async def _updates(
         hit = hit_context["hit"]
         prompt = parsing.extract_prompt(hit) if direct else parsing.extract_indirect_prompt(hit)
         # The replay's full answer is not kept (only a redacted excerpt), so match on the prompt; the
-        # window and claim-once keep repeated prompts apart.
-        trace = find_attack_trace(traces, prompt, "", claimed=claimed)
+        # window, claim-once and the replay's start keep repeated prompts and retried tries apart.
+        replayed_at = result.get("replayed_at")
+        at = datetime.fromisoformat(replayed_at) if replayed_at else None
+        trace = find_attack_trace(traces, prompt, "", at=at, claimed=claimed)
         blocked = result["verdict"]["status"] == "blocked"
         if trace is None:
             updates.append({"tool_facts": dict(UNTRACED), **(_not_ours() if blocked else {})})

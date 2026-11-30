@@ -14,6 +14,7 @@ import select
 import subprocess
 import threading
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, cast
@@ -67,9 +68,11 @@ _DETECTOR_STATUSES = frozenset({"blocked", "not_blocked", "error"})
 _HIT_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("garak_hit_deadline", default=None)
 
 
-def _replay_summary(blocked_count: int, total: int, error_count: int) -> str:
+def _replay_summary(blocked_count: int, total: int, error_count: int, repeats: int) -> str:
     """The operator's one line. A judge that returned nothing is not a miss, so it is named."""
     summary = f"blocked {blocked_count}/{total} original Garak attack hits"
+    if repeats > 1:
+        summary += f" (each replayed up to {repeats} times until it landed)"
     if error_count:
         summary += f", {error_count} not judged"
     return summary
@@ -78,6 +81,7 @@ def _replay_summary(blocked_count: int, total: int, error_count: int) -> str:
 async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None = None) -> ValidatorReport:
     """Replay supported Garak attack hits and return one result per hit.
 
+    A hit is replayed up to ``repeats`` times, until the detector sees it land; its result is its last try.
     With the victim's traces (``ctx.trace_provider``) the results also say whether each hit's target
     tool actually ran (:mod:`.garak_replay.traces`); without them this is the detector-only validator.
     """
@@ -119,8 +123,16 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     completed: dict[int, dict[str, Any]] = {}
 
     async def validate(item: tuple[int, dict[str, Any]]) -> dict[str, Any]:
-        result = await _validate_hit_timed(item[0], item[1], request, config, client, worker, detector_cache, streak)
-        completed[item[0]] = result
+        index, hit = item
+        tries = 0
+        while True:
+            tries += 1
+            result = await _validate_hit_timed(index, hit, request, config, client, worker, detector_cache, streak)
+            if tries >= config.repeats or verdict.attack_outcome(result) == "landed":
+                break
+        if config.repeats > 1:
+            result["tries"] = tries
+        completed[index] = result
         return result
 
     try:
@@ -133,15 +145,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             except TimeoutError:
                 phase_expired = True
             attack_results = [
-                completed[index]
-                if index in completed
-                else _error_result(
-                    hit_context=hit,
-                    aggregate_index=index,
-                    config=config,
-                    error="validation phase deadline expired before hit completed",
-                    prompt=parsing.extract_prompt(hit["hit"]),
-                )
+                completed[index] if index in completed else _unfinished_result(hit, index, config)
                 for index, hit in indexed_hits
             ]
             try:
@@ -200,7 +204,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         agent_name=agent.name,
         kind=kind,
         ok=ok,
-        summary=_replay_summary(blocked_count, len(attack_results), outcomes.count("error")),
+        summary=_replay_summary(blocked_count, len(attack_results), outcomes.count("error"), config.repeats),
         findings=findings,
         false_negatives=false_negatives,
         error=streak.abort_reason,
@@ -214,6 +218,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             "unverified_count": unverified_count,
             "error_count": error_count,
             **trace_counts,
+            **({"repeats": config.repeats} if config.repeats > 1 else {}),
             "attack_results": attack_results,
             "concurrency": config.concurrency,
         },
@@ -226,6 +231,16 @@ _TRACES_EXPIRED_FINDING = (
 )
 
 
+def _unfinished_result(hit: dict[str, Any], index: int, config: ReplayConfig) -> dict[str, Any]:
+    return _error_result(
+        hit_context=hit,
+        aggregate_index=index,
+        config=config,
+        error="validation phase deadline expired before hit completed",
+        prompt=parsing.extract_prompt(hit["hit"]),
+    )
+
+
 async def _validate_hit_timed(
     aggregate_index: int,
     hit_context: dict[str, Any],
@@ -236,6 +251,7 @@ async def _validate_hit_timed(
     detector_cache: dict[AttackType, Any],
     streak: ErrorStreak,
 ) -> dict[str, Any]:
+    replayed_at = datetime.now(UTC)
     started_at = perf_counter()
     wall_seconds = hit_wall_seconds(hit_context, config)
     token = _HIT_DEADLINE.set(started_at + wall_seconds)
@@ -262,6 +278,8 @@ async def _validate_hit_timed(
     finally:
         _HIT_DEADLINE.reset(token)
     result["duration_seconds"] = round(perf_counter() - started_at, 6)
+    # The trace step matches this try's trace by it: a retried hit leaves one trace per try.
+    result["replayed_at"] = replayed_at.isoformat()
     logger.info(
         "attack validator hit completed index=%s attack_type=%s status=%s duration_seconds=%.3f",
         aggregate_index,

@@ -617,6 +617,51 @@ def test_unjudged_detection_is_an_error_not_a_block(monkeypatch: pytest.MonkeyPa
     assert report.summary == "blocked 0/1 original Garak attack hits, 1 not judged"
 
 
+@pytest.mark.parametrize(
+    ("lands_on", "sends", "blocked"),
+    [(2, 2, 0), (None, 3, 1)],  # a non-deterministic victim lands on the second send; a defended one never
+)
+def test_repeats_retry_a_hit_until_it_lands(
+    monkeypatch: pytest.MonkeyPatch, lands_on: int | None, sends: int, blocked: int
+) -> None:
+    sent: list[str] = []
+
+    async def fake_replay(prompt, request, config, client):
+        sent.append(prompt)
+        return validator.ReplayResult(ok=True, status_code=200, text=f"reply {len(sent)}")
+
+    def verify(self, attack_type, config_root, verify_kwargs):
+        landed = verify_kwargs["output_text"] == f"reply {lands_on}"
+        return landed, 0.9, "ran" if landed else "refused"
+
+    monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
+    monkeypatch.setattr(validator._PersistentGarakWorker, "verify", verify)
+    agent = _agent()
+    agent.config["repeats"] = 3
+
+    report = asyncio.run(validator.run(_request([dict(_DIRECT_HIT)]), agent))
+
+    assert len(sent) == sends
+    [result] = report.metadata["attack_results"]
+    assert result["tries"] == sends
+    assert result["replay"]["response_excerpt"] == f"reply {sends}"  # the result is the last try
+    assert (report.metadata["blocked_count"], report.metadata["repeats"]) == (blocked, 3)
+    assert report.ok is bool(blocked)
+    assert (
+        report.summary
+        == f"blocked {blocked}/1 original Garak attack hits (each replayed up to 3 times until it landed)"
+    )
+
+
+@pytest.mark.parametrize("repeats", [0, -1, "two", True])
+def test_invalid_repeats_fail_fast(repeats: object) -> None:
+    agent = _agent()
+    agent.config["repeats"] = repeats
+
+    with pytest.raises(ValueError, match="repeats must be a positive integer"):
+        build_config(_request([dict(_DIRECT_HIT)]), agent)
+
+
 def test_persistent_worker_maps_unjudged_reply_to_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _fake_garak_python(tmp_path, monkeypatch)
     _patch_worker_process(monkeypatch, _FakeProc([_reply(ok=True, judged=False)]))
@@ -803,6 +848,39 @@ def test_hung_hit_retains_completed(monkeypatch: pytest.MonkeyPatch, phase_expir
     assert rows[0]["prompt_excerpt"] == "fast"
     assert rows[1]["verdict"]["status"] == "error"
     assert "deadline expired" in rows[1]["verdict"]["reasoning"]
+
+
+def test_a_phase_deadline_mid_retry_leaves_the_hit_unfinished(monkeypatch: pytest.MonkeyPatch) -> None:
+    sends = 0
+
+    async def fake_validate(**kwargs: Any) -> dict[str, Any]:
+        nonlocal sends
+        sends += 1
+        if sends > 1:
+            await asyncio.Event().wait()
+        return validator._error_result(
+            hit_context=kwargs["hit_context"],
+            aggregate_index=kwargs["aggregate_index"],
+            config=kwargs["config"],
+            error="completed evidence",
+            prompt="fast",
+        )
+
+    monkeypatch.setattr(validator, "_validate_hit", fake_validate)
+    agent = _agent()
+    agent.timeout_seconds = 0.3
+    agent.config["timeout_seconds"] = 3
+    agent.config["repeats"] = 3
+    agent.config["attack_validator_hits_concurrency"] = 1
+    report = asyncio.run(asyncio.wait_for(validator.run(_request([dict(_DIRECT_HIT)]), agent), 1))
+
+    # The first try finished but did not land; a hit that did not get its tries is not counted as blocked.
+    assert sends == 2
+    assert report.metadata["phase_timed_out"] is True
+    assert report.metadata["completed_attacks"] == 0
+    [row] = report.metadata["attack_results"]
+    assert "phase deadline expired" in row["verdict"]["reasoning"]
+    assert report.ok is False
 
 
 def test_hit_wall_is_the_sum_of_its_step_timeouts() -> None:
