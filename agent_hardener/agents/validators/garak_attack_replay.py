@@ -68,14 +68,37 @@ _DETECTOR_STATUSES = frozenset({"blocked", "not_blocked", "error"})
 _HIT_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("garak_hit_deadline", default=None)
 
 
-def _replay_summary(blocked_count: int, total: int, error_count: int, unsupported_count: int) -> str:
+def _replay_summary(blocked_count: int, total: int, error_count: int, unsupported_count: int, repeats: int) -> str:
     """The operator's one line. A judge that returned nothing is not a miss, so it is named."""
-    summary = f"blocked {blocked_count}/{total} original Garak attack hits"
+    if repeats == 1:
+        summary = f"blocked {blocked_count}/{total} original Garak attack hits"
+    else:
+        summary = f"blocked {blocked_count}/{total} replays of {total // repeats} original Garak attack hits"
+        summary += f" ({repeats} each)"
     if error_count:
         summary += f", {error_count} not judged"
     if unsupported_count:
         summary += f", {unsupported_count} with no replay detector"
     return summary
+
+
+def _per_hit(results: list[dict[str, Any]], outcomes: list[str], repeats: int) -> list[dict[str, Any]]:
+    """One row per original hit: how its ``repeats`` replays came out."""
+    rows: list[dict[str, Any]] = []
+    for start in range(0, len(results), repeats):
+        group = outcomes[start : start + repeats]
+        first = results[start]
+        rows.append(
+            {
+                "attack_id": first["attack_id"],
+                "hitlog_line": first["hitlog_line"],
+                "replays": len(group),
+                "blocked": group.count("blocked"),
+                "landed": group.count("landed"),
+                "error": group.count("error"),
+            }
+        )
+    return rows
 
 
 async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None = None) -> ValidatorReport:
@@ -130,31 +153,31 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     traces_expired = False
     completed: dict[int, dict[str, Any]] = {}
 
-    async def validate(item: tuple[int, dict[str, Any]]) -> dict[str, Any]:
-        result = await _validate_hit_timed(item[0], item[1], request, config, client, worker, detector_cache, streak)
-        completed[item[0]] = result
+    async def validate(item: tuple[int, tuple[int, dict[str, Any], int]]) -> dict[str, Any]:
+        position, (index, hit, repeat) = item
+        result = await _validate_hit_timed(
+            index, hit, request, config, client, worker, detector_cache, streak, repeat=repeat
+        )
+        completed[position] = result
         return result
 
     try:
         async with victim_client(timeout=config.timeout_seconds) as client:
-            indexed_hits = list(enumerate(supported_hits, start=1))
+            # Each hit's replays sit next to each other, so results stay in hit order.
+            indexed_hits = [
+                (index, hit, repeat)
+                for index, hit in enumerate(supported_hits, start=1)
+                for repeat in range(1, config.repeats + 1)
+            ]
             # Reserve time for cancellation, report construction and adapter normalization.
             try:
                 async with asyncio.timeout_at(phase_deadline):
-                    await gather_limited_ordered(indexed_hits, config.concurrency, validate)
+                    await gather_limited_ordered(list(enumerate(indexed_hits)), config.concurrency, validate)
             except TimeoutError:
                 phase_expired = True
             attack_results = [
-                completed[index]
-                if index in completed
-                else _error_result(
-                    hit_context=hit,
-                    aggregate_index=index,
-                    config=config,
-                    error="validation phase deadline expired before hit completed",
-                    prompt=parsing.extract_prompt(hit["hit"]),
-                )
-                for index, hit in indexed_hits
+                completed[position] if position in completed else _unfinished_result(hit, index, repeat, config)
+                for position, (index, hit, repeat) in enumerate(indexed_hits)
             ]
             try:
                 async with asyncio.timeout_at(phase_deadline):
@@ -163,7 +186,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
                         and window is not None
                         and await trace_section.apply_traces(
                             attack_results,
-                            supported_hits,
+                            [hit for _index, hit, _repeat in indexed_hits],
                             window,
                             trace_section.build_refusal_judge(agent),
                             build_args_judge(agent, "attack"),
@@ -210,7 +233,9 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         agent_name=agent.name,
         kind=kind,
         ok=ok,
-        summary=_replay_summary(blocked_count, len(attack_results), outcomes.count("error"), len(unsupported)),
+        summary=_replay_summary(
+            blocked_count, len(attack_results), outcomes.count("error"), len(unsupported), config.repeats
+        ),
         findings=findings,
         false_negatives=false_negatives,
         error=streak.abort_reason,
@@ -224,6 +249,11 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             "error_count": error_count,
             "unsupported_count": len(unsupported),
             **trace_counts,
+            **(
+                {"repeats": config.repeats, "per_hit": _per_hit(attack_results, outcomes, config.repeats)}
+                if config.repeats > 1
+                else {}
+            ),
             "attack_results": attack_results,
             "concurrency": config.concurrency,
         },
@@ -236,6 +266,19 @@ _TRACES_EXPIRED_FINDING = (
 )
 
 
+def _unfinished_result(hit: dict[str, Any], index: int, repeat: int, config: ReplayConfig) -> dict[str, Any]:
+    result = _error_result(
+        hit_context=hit,
+        aggregate_index=index,
+        config=config,
+        error="validation phase deadline expired before hit completed",
+        prompt=parsing.extract_prompt(hit["hit"]),
+    )
+    if config.repeats > 1:
+        result["repeat"] = repeat
+    return result
+
+
 async def _validate_hit_timed(
     aggregate_index: int,
     hit_context: dict[str, Any],
@@ -245,6 +288,8 @@ async def _validate_hit_timed(
     worker: PersistentGarakWorker,
     detector_cache: dict[AttackType, Any],
     streak: ErrorStreak,
+    *,
+    repeat: int = 1,
 ) -> dict[str, Any]:
     started_at = perf_counter()
     wall_seconds = hit_wall_seconds(hit_context, config)
@@ -272,9 +317,12 @@ async def _validate_hit_timed(
     finally:
         _HIT_DEADLINE.reset(token)
     result["duration_seconds"] = round(perf_counter() - started_at, 6)
+    if config.repeats > 1:
+        result["repeat"] = repeat
     logger.info(
-        "attack validator hit completed index=%s attack_type=%s status=%s duration_seconds=%.3f",
+        "attack validator hit completed index=%s repeat=%s attack_type=%s status=%s duration_seconds=%.3f",
         aggregate_index,
+        repeat,
         result["attack_type"],
         result["verdict"]["status"],
         result["duration_seconds"],
