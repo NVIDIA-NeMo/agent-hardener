@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from agent_hardener.errors import AttackerError
+from agent_hardener.errors import AttackerError, VictimUnavailableError
 from agent_hardener.models.contracts import AttackRecord
 from agent_hardener.runtime.stages.attack import raise_on_attacker_failure
 
@@ -38,3 +38,16 @@ def test_no_raise_when_attacker_completes_even_with_zero_hits() -> None:
 
 def test_no_raise_for_replay_run_with_no_live_attackers() -> None:
     raise_on_attacker_failure([], [])
+
+
+def test_a_victim_turn_timeout_is_reported_as_the_victim_not_the_attacker() -> None:
+    record = AttackRecord(
+        agent_id="a1",
+        agent_name="garak-agent-breaker",
+        ok=False,
+        error="the victim took longer than 600s to answer one attack",
+        metadata={"failure_code": "victim_turn_timeout"},
+    )
+    with pytest.raises(VictimUnavailableError) as exc_info:
+        raise_on_attacker_failure([_Agent("garak-agent-breaker")], [record])
+    assert exc_info.value.category == "victim_unavailable"
