@@ -40,7 +40,14 @@ runs:
     - name: Bootstrap Python environment
       shell: bash
       working-directory: ${{ inputs.path }}
-      run: make bootstrap-python
+      # A dependency download can come back truncated ("Invalid zip"); the bootstrap is idempotent, so retry it.
+      run: |
+        for attempt in 1 2 3; do
+          make bootstrap-python && exit 0
+          echo "::warning::bootstrap failed (attempt $attempt); retrying"
+          sleep 30
+        done
+        exit 1
       env:
         TOOLCHAIN: system
         PYTORCH_DEPS: cpu
@@ -54,5 +61,11 @@ runs:
         OPENSHELL_VERSION=$(sed -n 's/^OPENSHELL_VERSION = "\(v[0-9.]*\)"$/\1/p' "$GATEWAY_MODULE")
         test -n "$OPENSHELL_VERSION" || { echo "::error::OPENSHELL_VERSION not found in $GATEWAY_MODULE"; exit 1; }
         export OPENSHELL_VERSION
-        curl -LsSf "https://raw.githubusercontent.com/NVIDIA/OpenShell/${OPENSHELL_VERSION}/install.sh" | sh
+        curl -LsSf --retry 5 --retry-all-errors "https://raw.githubusercontent.com/NVIDIA/OpenShell/${OPENSHELL_VERSION}/install.sh" -o /tmp/openshell-install.sh
+        for attempt in 1 2 3; do
+          sh /tmp/openshell-install.sh && break
+          [ "$attempt" = 3 ] && exit 1
+          echo "::warning::OpenShell install failed (attempt $attempt); retrying"
+          sleep 15
+        done
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"

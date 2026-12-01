@@ -20,9 +20,10 @@ INFERENCE_HOST=integrate.api.nvidia.com
 INFERENCE_BASE_URL=https://${INFERENCE_HOST}/v1
 VICTIM_MODEL=${VICTIM_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
 # Both roles are pinned so CI stays stable when agent-hardener's default changes; the guardrail
-# judge falls back to the analysis model.
+# judge falls back to the analysis model. The attacker is the small model too: the 550B one is slow and
+# often rate-limited on the shared key, and CI checks the pipeline, not the attack strength.
 MODEL_FLAGS=(
-    --attack-model "${ATTACK_MODEL:-nvidia/nemotron-3-ultra-550b-a55b}"
+    --attack-model "${ATTACK_MODEL:-$VICTIM_MODEL}"
     --analysis-model "${ANALYSIS_MODEL:-$VICTIM_MODEL}"
 )
 EXAMPLES_DIR=$HELIX_DIR/plugins/nemo-agent-hardener/examples
@@ -40,6 +41,9 @@ export NHX_BASE_URL=http://localhost:8080
 export PATH=$HELIX_DIR/.venv/bin:$PATH
 
 log() { printf '\n==> %s\n' "$*"; }
+
+# How long to wait before a provider-limited step runs again: past the per-minute window of the shared key.
+PROVIDER_RETRY_WAIT_S=${PROVIDER_RETRY_WAIT_S:-120}
 
 start_platform() {
     log "Starting NeMo Helix"
@@ -144,6 +148,16 @@ dump_synth_log() {
     tail -n 200 "$synth_log"
 }
 
+run_war_game() {
+    nemo agent-hardener run --manifest-id "$MANIFEST" --attack-intensity "$ATTACK_INTENSITY" >"$OUT_DIR/run.json"
+}
+
+# Whether the benign-suite synthesis failed on the model provider (a rate limit or a busy model), which
+# a later attempt can pass, rather than on the victim or the code.
+provider_limited_synth() {
+    grep -qiE "HTTP 429|rate limit|too many requests|model_unavailable" "$OUT_DIR"/synth-benign.log 2>/dev/null
+}
+
 main() {
     mkdir -p "$WORK_DIR"
     cd "$WORK_DIR"
@@ -159,15 +173,24 @@ main() {
     esac
 
     log "Synthesising the benign suite"
-    nemo agent-hardener synth-benign --manifest-id "$MANIFEST" --no-interactive || {
+    if ! nemo agent-hardener synth-benign --manifest-id "$MANIFEST" --no-interactive; then
         dump_synth_log
-        return 1
-    }
+        provider_limited_synth || return 1
+        log "The model provider was busy; synthesising again in ${PROVIDER_RETRY_WAIT_S}s"
+        sleep "$PROVIDER_RETRY_WAIT_S"
+        nemo agent-hardener synth-benign --manifest-id "$MANIFEST" --no-interactive || { dump_synth_log; return 1; }
+    fi
 
     log "Running the war-game"
     # A failed run still leaves partial logs worth collecting, so the status is checked after.
     local status=0
-    nemo agent-hardener run --manifest-id "$MANIFEST" --attack-intensity "$ATTACK_INTENSITY" >"$OUT_DIR/run.json" || status=$?
+    run_war_game || status=$?
+    if [[ $status -ne 0 && $(run_error_category) == model_unavailable ]]; then
+        log "The model provider was busy; running the war-game again in ${PROVIDER_RETRY_WAIT_S}s"
+        sleep "$PROVIDER_RETRY_WAIT_S"
+        status=0
+        run_war_game || status=$?
+    fi
     # garak logs its errors (a failing red-team model, an unreachable target) only here, not in the run-logs.
     cp "${XDG_DATA_HOME:-$HOME/.local/share}/garak/garak.log" "$OUT_DIR/" 2>/dev/null || true
     collect_results
