@@ -28,6 +28,9 @@ if TYPE_CHECKING:
 
 #: Every victim 5xx counts as the same error, whatever its body, so a run of them trips an :class:`ErrorStreak`.
 VICTIM_5XX = "the victim returned HTTP 5xx"
+#: How long victim 5xx must keep coming before they stop the run: a victim that is down stays down that long,
+#: while a brief upstream blip ends first and only costs the prompts that hit it.
+VICTIM_5XX_MIN_SPAN_S = 30.0
 
 
 class ReplayHTTPConfig(Protocol):
@@ -90,8 +93,11 @@ async def replay_prompt(
 
 
 def count_victim_5xx(streak: ErrorStreak, exc: VictimUnavailableError) -> str:
-    """Count one prompt's victim 5xx and return its error; raise once ``streak.limit`` prompts in a row got one."""
-    if streak.record_error(VICTIM_5XX):
+    """Count one prompt's victim 5xx and return its error; raise once they keep coming.
+
+    That is ``streak.limit`` prompts in a row over at least :data:`VICTIM_5XX_MIN_SPAN_S`.
+    """
+    if streak.record_error(VICTIM_5XX, min_span_s=VICTIM_5XX_MIN_SPAN_S):
         raise VictimUnavailableError(f"{streak.abort_reason}; last: {exc}") from exc
     return str(exc)
 

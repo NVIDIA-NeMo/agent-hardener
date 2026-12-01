@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from agent_hardener.agents.validators import replay_http
 from agent_hardener.agents.validators.replay_http import ReplayResult
 from agent_hardener.agents.validators.smart_benign.models import GeneratedRequest
 from agent_hardener.agents.validators.smart_benign.replay_judge import runner
@@ -126,8 +127,21 @@ def test_victim_5xx_on_several_rows_in_a_row_aborts(monkeypatch: pytest.MonkeyPa
         raise VictimUnavailableError("victim replay returned HTTP 503")
 
     monkeypatch.setattr(runner, "replay_one", fake_replay)
+    monkeypatch.setattr(replay_http, "VICTIM_5XX_MIN_SPAN_S", 0.0)  # the 5xx in this test arrive at once
     with pytest.raises(VictimUnavailableError, match="in a row"):
         asyncio.run(runner.run_all([_request()] * 6, _config(concurrency=1)))
+
+
+def test_a_brief_burst_of_victim_5xx_does_not_abort(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Six 5xx within a second are a blip, not a dead victim: each row fails, the run goes on."""
+
+    async def fake_replay(*_a: Any, **_kw: Any) -> ReplayResult:
+        raise VictimUnavailableError("victim replay returned HTTP 503")
+
+    monkeypatch.setattr(runner, "replay_one", fake_replay)
+    results = asyncio.run(runner.run_all([_request()] * 6, _config(concurrency=1)))
+
+    assert [r["verdict"]["status"] for r in results] == ["error"] * 6
 
 
 def test_a_good_reply_breaks_a_run_of_victim_5xx(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -171,5 +185,6 @@ def test_repeated_other_failures_do_not_stop_victim_5xx_from_being_counted(monke
         raise TimeoutError("victim took too long")
 
     monkeypatch.setattr(runner, "replay_one", fake_replay)
+    monkeypatch.setattr(replay_http, "VICTIM_5XX_MIN_SPAN_S", 0.0)
     with pytest.raises(VictimUnavailableError, match="in a row"):
         asyncio.run(runner.run_all([_request()] * 10, _config(concurrency=1)))

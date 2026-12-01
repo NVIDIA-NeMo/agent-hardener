@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_hardener.agents.validators import garak_attack_replay as validator
+from agent_hardener.agents.validators import replay_http
 from agent_hardener.agents.validators.garak_replay import detectors, parsing
 from agent_hardener.agents.validators.garak_replay.config import INDIRECT_DETECTOR_SCAN_YAML, ReplayConfig, build_config
 from agent_hardener.errors import VictimUnavailableError
@@ -339,6 +340,7 @@ def test_victim_5xx_on_several_hits_in_a_row_aborts(monkeypatch: pytest.MonkeyPa
         raise VictimUnavailableError(f"victim replay returned HTTP 502: {prompt}")
 
     monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
+    monkeypatch.setattr(replay_http, "VICTIM_5XX_MIN_SPAN_S", 0.0)  # the 5xx in this test arrive at once
     agent = _agent()
     agent.config["attack_validator_hits_concurrency"] = 1
 
