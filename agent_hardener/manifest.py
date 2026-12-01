@@ -318,6 +318,11 @@ def _default_defenders(agent: AgentSpec, defenders_settings: DefenderSettings) -
     return defenders
 
 
+#: Room for a validator's replays to wait out the victim's rate limits: one victim call alone may wait up to
+#: ``rate_limits.DEFAULT_RATE_LIMIT_MAX_WAIT_SECONDS`` (10 minutes), so 20 minutes was spent by two such waits.
+VALIDATOR_TIMEOUT_S = 3600
+
+
 def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     replay_url = f"http://localhost:{port}/v1/chat/completions"
     attack_config: dict[str, Any] = {
@@ -335,7 +340,7 @@ def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str,
         {
             "name": "garak-attack-replay-validator",
             "implementation": "agent_hardener.agents.validators.garak_attack_replay:run",
-            "timeout_seconds": 1200,
+            "timeout_seconds": VALIDATOR_TIMEOUT_S,
             "config": attack_config,
         }
     ]
@@ -343,7 +348,7 @@ def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str,
         {
             "name": "smart-benign-validator",
             "implementation": "agent_hardener.agents.validators.smart_benign:run",
-            "timeout_seconds": 1200,
+            "timeout_seconds": VALIDATOR_TIMEOUT_S,
             "config": {
                 "kind": "benign",
                 # Default sourcing: probe the live victim only (no NL description or repo

@@ -64,7 +64,7 @@ Runs via the orchestrator — add the validator to `benign_validators:` in a ses
 benign_validators:
   - name: smart-benign-validator
     implementation: agent_hardener.agents.validators.smart_benign:run
-    timeout_seconds: 1200
+    timeout_seconds: 3600
     config:
       # Synth inputs — any combination; the DAG branches on what is present.
       description: |
