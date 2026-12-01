@@ -167,6 +167,16 @@ Stale exports are the usual reason a change "does nothing".
 - Victim: `init` takes `--env INFERENCE_BASE_URL=… --env INFERENCE_MODEL=…`, `--secrets INFERENCE_API_KEY`
   and `--egress <provider host>`. `manifest set --env` *replaces* the whole env map, so pass every `--env` again.
 
+## Switching provider (for example after a key of the wrong kind)
+
+Change everything that pointed at the old provider, not only the group that failed:
+1. the key line, which the user replaces (SKILL.md step 4e);
+2. `AGENT_HARDENER_MODEL` / `AGENT_HARDENER_BASE_URL` and all four `GARAK_*` lines, which you replace, or remove
+   them when switching to Build with its defaults;
+3. the example agent's `agent.env` (`INFERENCE_BASE_URL`, `INFERENCE_MODEL`) once there is a manifest, and its
+   egress on the Helix path;
+4. re-check every distinct model with `check_model.sh`.
+
 ## Reading a failed check
 
 | `check_model.sh` | Meaning | Class and action |

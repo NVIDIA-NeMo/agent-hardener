@@ -46,8 +46,8 @@ macOS 15 on Apple Silicon (arm64), Docker Desktop running with 4 GB memory. Open
   "auto_defender_connected": true,
   "default_gateway_connected": true,
   "service_state": "started",
-  "gateway_config": false,
-  "gateway_socket_path": null,
+  "gateway_config": true,
+  "gateway_socket_path": "/Users/u/.docker/run/docker.sock",
   "gateway_grpc_endpoint": null,
   "old_0_0_state": true,
   "supervisor_image": "present"
@@ -62,7 +62,8 @@ macOS 15 on Apple Silicon (arm64), Docker Desktop running with 4 GB memory. Open
   "python3": "3.12.3",
   "flox": false,
   "curl": true,
-  "git": true
+  "git": true,
+  "sudo": "password"
  },
  "helix": {
   "nemo_bin": null,
@@ -78,7 +79,8 @@ macOS 15 on Apple Silicon (arm64), Docker Desktop running with 4 GB memory. Open
   "env_file": "/Users/u/.agent-hardener/.env",
   "env_file_keys": null,
   "env_file_empty_keys": null,
-  "shell_exports": null
+  "shell_exports": null,
+  "state_owned_by_root": false
  },
  "ports": {
   "8000": "free",
@@ -88,7 +90,8 @@ macOS 15 on Apple Silicon (arm64), Docker Desktop running with 4 GB memory. Open
  "network": {
   "http_proxy": null,
   "https_proxy": null,
-  "no_proxy": null
+  "no_proxy": null,
+  "package_index": null
  }
 }
 ```

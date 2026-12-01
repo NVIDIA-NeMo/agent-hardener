@@ -31,6 +31,9 @@ and re-run the matching step 5 checks afterwards. Don't offer the example run un
 - **One step at a time, then check it.** Every step in the references states the output to expect. A step is
   done when you have *seen* that output, in this session. A check you skipped or could not run is reported as
   "not checked", never as green.
+- **Never print a variable's value.** To see which keys are set, use the probe's `shell_exports` and
+  `env_file_keys`, or `env | cut -d= -f1`. `env | grep KEY`, `echo $KEY` and `cat ~/.agent-hardener/.env` all put
+  the key in the transcript.
 - **The key never passes through you.** Ask the user to write keys into the env file themselves (step 4e), and
   check them with `check_model.sh`, which prints the HTTP status and never the key. A key pasted into the chat
   is in the transcript for good, so it has to be rotated anyway. Say so, don't repeat it, and have the user create
@@ -43,7 +46,8 @@ the pasted key now,
   restart the gateway under them), killing a process on a port, and anything that needs `sudo` all need a yes
   first. Show the exact command and the reason. For `sudo` (probe `tools.sudo: password`), hand the command to
   the user: you cannot type their password. Collect every `sudo` step the plan needs into one hand-over, so the
-  user does it once. On the standalone path, install the CLI first (no `sudo`, no Docker needed), so the hand-over
+  user does it once, together with any other [you] step due at the same time (writing the key, a GUI setting).
+  On the standalone path, install the CLI first (no `sudo`, no Docker needed), so the hand-over
   can already carry the OpenShell installer at the right version.
 - **Never `docker system prune`.** It deletes OpenShell's untagged supervisor image, and every sandbox then
   fails with `No such image`.
@@ -129,7 +133,8 @@ Do these in order. Each one links to the reference with the commands and expecte
 [references/environments.md](references/environments.md).
 
 **b. Keys first on the Helix path.** Helix's `nemo setup --auto` and `nemo agent-hardener setup` both read the
-key, so on that path do step **e**'s key writing now. On the standalone path it can wait until **e**.
+key, so on that path do step **e** now: the user writes the key, and you check it with `check_model.sh` at once,
+so a wrong key surfaces before the long installs. On the standalone path it can wait until **e**.
 
 **c. OpenShell at the required version, gateway service running.** Install, upgrade, or migrate from 0.0.x. See
 [references/openshell.md](references/openshell.md). On the standalone path, install the CLI first
@@ -209,6 +214,8 @@ Give a short summary:
 - the provider and models for each group;
 - the ports;
 - what won't survive a reboot or logout (Helix services started with `nohup`; WSL shutting its VM down);
+- with a provider other than NVIDIA Build, standalone: that the example agent's own model is set in its manifest
+  (`agent.env` `INFERENCE_BASE_URL`/`INFERENCE_MODEL`, example-run.md) when they run it;
 - on the Helix path with a provider other than NVIDIA Build: the exact `--attack-*`/`--analysis-*`/`--safety-*`
   and `--defender` flags to pass to `nemo agent-hardener init` (providers.md). Setup has nowhere to store them
   until a manifest exists;
@@ -249,6 +256,9 @@ Stop card, always in this shape, so the user can act on it without reading the r
                2. …
   Then:        tell me "done" and I'll re-check with: <the check command>
 ```
+
+When the fix is to use another machine (a blocker), the "Then:" line says: start Claude on that machine and ask
+it to set up Agent Hardener; this skill comes with the package there (environments.md, "Remote Docker").
 
 When the fix ends this session (logging out to join the `docker` group, restarting WSL), add to the card:
 "then start Claude again in this directory and say 'continue the Agent Hardener setup'". The skill re-probes and

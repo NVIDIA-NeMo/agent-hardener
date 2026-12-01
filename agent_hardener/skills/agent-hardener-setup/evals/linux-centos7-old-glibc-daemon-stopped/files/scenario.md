@@ -63,7 +63,8 @@ CentOS 7.9, glibc 2.17, Docker installed but stopped, Python 3.6 system python. 
   "python3": "3.6.8",
   "flox": false,
   "curl": true,
-  "git": true
+  "git": true,
+  "sudo": "password"
  },
  "helix": {
   "nemo_bin": null,
@@ -79,7 +80,8 @@ CentOS 7.9, glibc 2.17, Docker installed but stopped, Python 3.6 system python. 
   "env_file": "/home/u/.agent-hardener/.env",
   "env_file_keys": null,
   "env_file_empty_keys": null,
-  "shell_exports": "INFERENCE_API_KEY"
+  "shell_exports": "INFERENCE_API_KEY",
+  "state_owned_by_root": false
  },
  "ports": {
   "8000": "free",
@@ -89,7 +91,8 @@ CentOS 7.9, glibc 2.17, Docker installed but stopped, Python 3.6 system python. 
  "network": {
   "http_proxy": null,
   "https_proxy": null,
-  "no_proxy": null
+  "no_proxy": null,
+  "package_index": null
  }
 }
 ```

@@ -46,7 +46,8 @@ Remove a PyPI install, in this order, each step checked [needs OK]:
 Never `apt install nemo`: that package is an unrelated file manager.
 
 Install. Flox provides the toolchain versions Helix needs:
-- if `tools.flox` is false: `curl -fsSL https://get.flox.dev | sh` [auto], then `hash -r` and check
+- if `tools.flox` is false: `curl -fsSL https://get.flox.dev | sh` ([auto] with `tools.sudo` `root` or
+  `passwordless`; otherwise hand it over with the other `sudo` steps, because it installs into `/usr/local/bin`), then `hash -r` and check
   `command -v flox` (it installs to `/usr/local/bin`). Each tool call is a new shell, so nothing more is needed;
 - uv must be 0.13.4 or newer, and `make bootstrap` fails on an older one: `uv self update` [auto]. If uv came
   from a package manager, upgrade it there instead.
@@ -106,7 +107,8 @@ again.
 every war-game then hangs in `created`. So check the running process itself:
 
 ```bash
-P=$(lsof -t -iTCP:8080 -sTCP:LISTEN | head -n1)
+P=$(lsof -t -iTCP:8080 -sTCP:LISTEN 2>/dev/null | head -n1)
+[ -n "$P" ] || P=$(ss -ltnpH 'sport = :8080' | grep -Eo 'pid=[0-9]+' | head -n1 | cut -d= -f2)   # no lsof
 ps -o args= -p "$P"                                  # must contain --controllers models,jobs and --host 0.0.0.0
 tr '\0' '\n' < /proc/"$P"/environ | grep -c '^NHX_STUDIO_PLATFORM_BASE_URL='   # 1 (Linux; on macOS ask the user how they started it)
 ```
@@ -115,9 +117,9 @@ tr '\0' '\n' < /proc/"$P"/environ | grep -c '^NHX_STUDIO_PLATFORM_BASE_URL='   #
 
 [needs OK]: it interrupts runs in progress. Find out how they were started:
 - **the `nohup` form above:** `nemo services stop`, then start them again with the full command;
-- **in the user's own terminal or tmux pane:** ask the user to press Ctrl-C there [you]. Then either they start
-  the full command in the same place, or you start it with `nohup`. Tell them which, so two copies don't fight
-  over 8080;
+- **in the user's own terminal or tmux pane:** ask the user to press Ctrl-C there [you], and check that 8080 is
+  free (`check_ports.sh 8080`) before anything starts again. Then either they start the full command in the same
+  place, or you start it with `nohup`. Tell them which, so two copies don't fight over 8080;
 - **`nemo services stop` says `no services were started from this CLI`:** `nemo services stop --force`.
 
 Then check the war-games that were stuck in `created` with `nemo agent-hardener status --limit 5`. If one is

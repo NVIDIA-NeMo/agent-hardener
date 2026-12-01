@@ -39,7 +39,8 @@ The probe's `docker.runtime` field names the row.
 - `Cannot connect to the Docker daemon`: the daemon is stopped. `sudo systemctl enable --now docker`:
   **[needs OK]** with passwordless sudo (`sudo -n true` succeeds), otherwise **[you]**. First check the
   probe's `docker.all_contexts`. When the active context points at a stopped daemon but another context works
-  (rootless, Colima), switching context is the fix, not starting a daemon.
+  (rootless, Colima), switching context is the fix, not starting a daemon. `docker context use <name>` changes the
+  user's default for every shell, so it is [needs OK].
 - Docker not installed: **[you]** install Docker Engine from https://docs.docker.com/engine/install/ for the
   distribution. Don't use the distribution's old `docker.io` package if a newer one is available, because Agent
   Hardener needs `docker compose` (the plugin) for agents with backends.
@@ -56,7 +57,8 @@ gateway config. In that case, switch the context and run setup again.
 ### Linux VM over SSH (probe: `ssh_session: true`)
 
 - The OpenShell gateway is a systemd *user* service, so it stops when the user's last session logs out unless
-  lingering is on. That matters on any Linux machine the user logs out of (SSH or desktop), most often a VM. **[you]**: `sudo loginctl enable-linger $USER`. Check: `loginctl show-user $USER -p Linger`
+  lingering is on. Plan it on every SSH machine, and on a desktop when runs should continue after the user logs
+  out. On a desktop the user stays logged into, it can wait. **[you]**: `sudo loginctl enable-linger $USER`. Check: `loginctl show-user $USER -p Linger`
   shows `Linger=yes`.
 - On the Helix path, Studio runs on the VM's port 8080. To open it from a laptop:
   `ssh -L 8080:localhost:8080 <vm>`, then browse to `http://localhost:8080/studio/`.
@@ -83,7 +85,8 @@ service, and the probe lists the `no-user-systemd` blocker. With the host's Dock
 would also start as siblings on the *host*, where the container's `127.0.0.1` port forwards and gateway
 address don't reach. Neither starting `openshell-gateway` by hand in the background nor systemd-in-a-container
 has been tested, so don't improvise either (class C). Options for the user:
-- run the setup on the host (or a VM) that owns the Docker daemon;
+- run the setup on the host (or a VM) that owns the Docker daemon. What that machine needs is listed under
+  "Remote Docker" below;
 - WSL2 with systemd enabled, on Windows.
 
 ### Podman (probe `docker.runtime: podman`)
@@ -99,6 +102,7 @@ must say Docker, and `DOCKER_HOST` must not point at a podman socket.
 
 - Start Docker Desktop, then wait until `docker info` answers.
 - Memory: **[you]** Docker Desktop → Settings → Resources → Memory, at least 8 GB, then Apply & Restart.
+  Re-check: `docker info --format '{{.MemTotal}}'` prints at least `8000000000` (bytes).
 - The sandbox supervisor runs inside Docker Desktop's VM, where `127.0.0.1` is the VM, not the Mac. The gateway
   config therefore needs `grpc_endpoint = "https://host.docker.internal:17670"`. `agent-hardener setup` and
   `nemo agent-hardener setup` write it. Without it, every sandbox fails with `ControlSupervisorStartFailed`.
@@ -143,7 +147,9 @@ all three. So:
 
 - **Supported:** run the whole setup *on* the Docker host. Run Claude there (SSH in, start Claude, use this
   skill), so the probe describes the right machine; driving it with `ssh host …` from the laptop works too, but
-  every probe line then needs the `ssh` prefix. It is then the "Linux VM over SSH" row. The host needs:
+  every probe line then needs the `ssh` prefix. To have this skill there, install the CLI on the host
+  (standalone.md section 1), then run `agent-hardener skills install` in the directory Claude starts in. It is
+  then the "Linux VM over SSH" row. The host needs:
   - Linux, x86_64 or arm64, glibc 2.28 or newer, `dpkg` or `rpm`;
   - systemd with user services, and lingering (`loginctl enable-linger`);
   - Docker usable without `sudo` by the user who runs Agent Hardener;

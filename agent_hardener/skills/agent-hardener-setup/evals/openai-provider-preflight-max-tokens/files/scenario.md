@@ -46,8 +46,8 @@ Ubuntu 24.04, standalone setup done for Build (key INFERENCE_API_KEY=nvapi…). 
   "auto_defender_connected": true,
   "default_gateway_connected": true,
   "service_state": "active",
-  "gateway_config": false,
-  "gateway_socket_path": null,
+  "gateway_config": true,
+  "gateway_socket_path": "/var/run/docker.sock",
   "gateway_grpc_endpoint": null,
   "old_0_0_state": false,
   "supervisor_image": "present"
@@ -62,7 +62,8 @@ Ubuntu 24.04, standalone setup done for Build (key INFERENCE_API_KEY=nvapi…). 
   "python3": "3.12.3",
   "flox": false,
   "curl": true,
-  "git": true
+  "git": true,
+  "sudo": "password"
  },
  "helix": {
   "nemo_bin": null,
@@ -78,7 +79,8 @@ Ubuntu 24.04, standalone setup done for Build (key INFERENCE_API_KEY=nvapi…). 
   "env_file": "/home/u/.agent-hardener/.env",
   "env_file_keys": "INFERENCE_API_KEY OPENAI_API_KEY",
   "env_file_empty_keys": null,
-  "shell_exports": null
+  "shell_exports": null,
+  "state_owned_by_root": false
  },
  "ports": {
   "8000": "free",
@@ -88,11 +90,17 @@ Ubuntu 24.04, standalone setup done for Build (key INFERENCE_API_KEY=nvapi…). 
  "network": {
   "http_proxy": null,
   "https_proxy": null,
-  "no_proxy": null
+  "no_proxy": null,
+  "package_index": null
  }
 }
 ```
-- `check_model.sh --base-url https://api.openai.com/v1 --model gpt-6-luna --key-var OPENAI_API_KEY …` → `HTTP 200  model=gpt-6-luna  host=api.openai.com … looks like an OpenAI key (sk-proj-)`
+- `check_model.sh --base-url https://api.openai.com/v1 --model gpt-6-luna …` → `HTTP 200  model=gpt-6-luna  host=api.openai.com
+  OK: the key can call this model
+  key from /home/u/.agent-hardener/.env: looks like an OpenAI key (sk-proj-), 164 chars
+  NOTE: this model answers only with max_completion_tokens, not max_tokens. Agent Hardener's run
+        preflight sends max_tokens and will reject it: pick another model, or reach it through OpenRouter.`
+- `check_model.sh … integrate.api.nvidia.com …` (any Build model) → 200
 - `agent-hardener synth-benign …` → `Cached 6 benign requests`
 - `agent-hardener run …` (OpenAI analysis) → `✗ model_unavailable: analysis model gpt-6-luna at https://api.openai.com/v1 did not answer: HTTP 400 Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.` (exit 1)
 - `check_model.sh --base-url https://openrouter.ai/api/v1 --model openai/gpt-6-luna --key-var OPENROUTER_API_KEY …` → 200

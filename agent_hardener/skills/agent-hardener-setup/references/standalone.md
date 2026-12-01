@@ -68,7 +68,8 @@ say so. Pick one, and keep to it:
   `--env-file ~/.agent-hardener/.env` to `init`, `synth-benign` and `run`.
 - Or keep a `.env` in the working directory and run every command from there.
 
-A shell `export` beats the file. If `env | grep -E '^(INFERENCE_API_KEY|NIM_API_KEY|AGENT_HARDENER_|GARAK_)'`
+A shell `export` beats the file. If `env | cut -d= -f1 | grep -E '^(INFERENCE_API_KEY|NIM_API_KEY|AGENT_HARDENER_|GARAK_)'`
+(names only: never print `env` lines whole, they carry the values)
 lists something, it wins over the file without a word. Commands print `<KEY> is set in the environment and
 differs from <file>; using the environment value.` when they disagree. `unset` stale exports.
 

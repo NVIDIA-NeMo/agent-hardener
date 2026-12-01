@@ -24,6 +24,7 @@ From the probe (`openshell.*`):
 | `version` 0.1.x but older than required | **Upgrade** [needs OK]. |
 | current, `auto_defender_connected: false` | **Connect**: below. |
 | current, `auto_defender_connected: true` and `gateway_config: true` with a local `gateway_socket_path` | Nothing to do. |
+| connected, but `gateway_socket_path` starts with `ssh://` or `tcp://` | Setup ran with a remote Docker context active. "Connected" proves nothing here: switch to a local context (environments.md, "Remote Docker"), then re-run setup. |
 | current and connected, but `gateway_config: false` or no `auto-defender` | Run Agent Hardener's setup (below): it writes the gateway config and registers `auto-defender`. |
 
 ## Platform limits, from the installer
@@ -77,8 +78,8 @@ openshell gateway destroy                                # old CLI only, see bel
 ```
 
 `gateway destroy` acts on the active gateway. With more than one, run it once per gateway: select each one
-first (`openshell gateway select <name>`, as the old CLI's help shows), then destroy. Removing the state
-directory below clears any you missed.
+first (`openshell gateway select <name>`, as the old CLI's help shows), then destroy. If selecting fails, go on:
+removing the state directory below clears whatever is left.
 
 Then remove the old install.
 
