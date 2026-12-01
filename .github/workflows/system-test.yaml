@@ -65,7 +65,7 @@ jobs:
         !contains(github.event.pull_request.labels.*.name, 'skip-war-game')) }}
     runs-on: ubuntu-latest
     # A war-game takes up to about an hour, and one provider-limited step can run a second time.
-    timeout-minutes: 150
+    timeout-minutes: 180
     strategy:
       # Keep the other agent's results if one fails.
       fail-fast: false

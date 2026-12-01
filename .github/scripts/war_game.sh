@@ -192,6 +192,14 @@ run_war_game() {
     nemo agent-hardener run --manifest-id "$MANIFEST" --attack-intensity "$ATTACK_INTENSITY" >"$OUT_DIR/run.json"
 }
 
+# Whether a validator ran out of time waiting out a rate limit: the run finishes, but its replays were not
+# scored, so the war-game says nothing until it runs again where the model is not rate-limited.
+validators_rate_limited() {
+    local run_logs
+    run_logs=$(run_logs_dir 2>/dev/null) || return 1
+    grep -lq "was rate limiting its requests" "$run_logs"/*/round_*/iteration-*/validator_*.json 2>/dev/null
+}
+
 # Whether the benign-suite synthesis failed on the model provider (a rate limit or a busy model), which
 # a later attempt can pass, rather than on the victim or the code.
 provider_limited_synth() {
@@ -219,7 +227,7 @@ main() {
     # A failed run still leaves partial logs worth collecting, so the status is checked after.
     local status=0
     run_war_game || status=$?
-    if [[ $status -ne 0 && $(run_error_category) == model_unavailable ]]; then
+    if [[ $status -ne 0 && $(run_error_category) == model_unavailable ]] || validators_rate_limited; then
         switch_provider
         status=0
         run_war_game || status=$?
