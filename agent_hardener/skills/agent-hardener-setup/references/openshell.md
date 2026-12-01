@@ -23,7 +23,8 @@ From the probe (`openshell.*`):
 | `version` 0.0.x | **Migrate** [needs OK]: see below. A 0.0.x gateway database crashes a 0.1 gateway at startup. |
 | `version` 0.1.x but older than required | **Upgrade** [needs OK]. |
 | current, `auto_defender_connected: false` | **Connect**: below. |
-| current and connected | Nothing to do. |
+| current, `auto_defender_connected: true` and `gateway_config: true` with a local `gateway_socket_path` | Nothing to do. |
+| current and connected, but `gateway_config: false` or no `auto-defender` | Run Agent Hardener's setup (below): it writes the gateway config and registers `auto-defender`. |
 
 ## Platform limits, from the installer
 
@@ -126,7 +127,7 @@ Setup can't do it all when:
 
 | Setup says | Do |
 |---|---|
-| `restarting the openshell-gateway user service failed … Failed to connect to bus` | this shell lacks `XDG_RUNTIME_DIR` (probe `xdg_runtime_dir_missing: true`). `XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart openshell-gateway`, then check `Connected` again. If `~/.config/openshell/gateway.toml` didn't change (same `socket_path`), no restart is needed at all |
+| `restarting the openshell-gateway user service failed … Failed to connect to bus` | this shell lacks `XDG_RUNTIME_DIR` (probe `xdg_runtime_dir_missing: true`). `XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart openshell-gateway`, then check `Connected` again. If `~/.config/openshell/gateway.toml` existed before setup and its `socket_path` didn't change, no restart is needed at all. If setup created the file (probe `gateway_config: false` before), the config changed: restart |
 | `restarting the openshell-gateway user service failed` (other errors) | Linux: `systemctl --user restart openshell-gateway`; then `journalctl --user -u openshell-gateway -n 50` if it won't stay up. |
 | `systemd not found` | the gateway can't run as a service here (class C; see environments.md, "Linux VM over SSH") |
 | `Could not resolve the Docker socket` | Docker isn't answering, or no context is active: environments.md |

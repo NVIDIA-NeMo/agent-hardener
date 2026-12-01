@@ -86,6 +86,15 @@ has been tested, so don't improvise either (class C). Options for the user:
 - run the setup on the host (or a VM) that owns the Docker daemon;
 - WSL2 with systemd enabled, on Windows.
 
+### Podman (probe `docker.runtime: podman`)
+
+The `podman-docker` package makes `docker` run podman, so `docker info` answers and nothing looks wrong. Agent
+Hardener's setup configures OpenShell's **Docker** driver, and running it against podman's socket is unverified.
+Say so plainly (class C), and don't install OpenShell against it. The supported fix is Docker Engine: remove
+`podman-docker`, install `docker-ce` from Docker's repository (with the compose plugin), enable the service, and
+add the user to the `docker` group (one [you] hand-over with the other `sudo` steps). Afterwards, `docker --version`
+must say Docker, and `DOCKER_HOST` must not point at a podman socket.
+
 ### macOS, Docker Desktop (`docker-desktop`)
 
 - Start Docker Desktop, then wait until `docker info` answers.
@@ -171,7 +180,17 @@ This path hasn't been tested end to end, so tell the user, and report what happe
 
 ## Proxies and mirrors
 
-When `network.https_proxy` is set, or the user is on a corporate network:
+When `network.https_proxy` or `network.package_index` is set, or the user is on a corporate network:
+- the proxy goes in the user's own shell profile [you], and `NO_PROXY` must keep local traffic off the proxy, or
+  the gateway, the port forward and Helix break:
+  ```bash
+  export HTTPS_PROXY=http://proxy.example:3128 HTTP_PROXY=http://proxy.example:3128
+  export NO_PROXY=localhost,127.0.0.1,::1,host.docker.internal
+  ```
+  Then the user restarts Claude, so its shell picks them up;
+- `docker build` pulls base images through the Docker daemon, which has its own proxy setting. On Linux that is
+  a systemd drop-in, `/etc/systemd/system/docker.service.d/http-proxy.conf` (`sudo`, [you]); on Docker Desktop,
+  Settings → Resources → Proxies;
 - check `curl -sI https://pypi.org/simple/ | head -1` (expect `HTTP/2 200`) and the provider's base URL;
 - a private PyPI mirror that lacks a package fails builds with a confusing resolver message, for example
   "cannot install langgraph" when the mirror only lacks `pydantic-core`. Ask for

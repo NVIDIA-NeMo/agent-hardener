@@ -9,6 +9,19 @@ green to a green `nemo agent-hardener doctor`. Helix's own `nemo-agent-hardener`
 after that. Its `references/setup.md` is the upstream version of this file, so if the two disagree on a Helix
 detail, Helix's copy wins.
 
+## 0. A Helix that already runs elsewhere
+
+If `nemo config` shows a saved context that points at a team's Helix (not `localhost`), the user may only need
+the local half. In that case:
+- don't start local services or export `NHX_BASE_URL=http://localhost:8080`; let the saved context decide;
+- check the remote: `curl -s -o /dev/null -w '%{http_code}' <base-url>/health/ready` should print `200`;
+- the source checkout is still needed for the `nemo agent-hardener` plugin (step 1);
+- Docker, OpenShell, the `auto-defender` gateway and the sandboxed agent run on *this* machine. Run
+  `nemo agent-hardener setup` and `doctor` here;
+- secrets and manifests live on the remote Helix, so ask the user which workspace to use.
+
+Then skip to step 4.
+
 ## 1. Install Helix from source
 
 The PyPI package (`pip install nemo-helix`, `uv tool install nemo-helix`) has **no Agent Hardener plugin**. The

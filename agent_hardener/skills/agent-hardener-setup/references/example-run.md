@@ -10,7 +10,7 @@ example has two tools that run inside the sandbox, so it needs no backends and n
 Tell the user before starting:
 - about 20–40 minutes;
 - a few hundred model calls on their key;
-- port 8000 busy for the whole run.
+- the agent's port (8000 unless moved) busy for the whole run.
 
 ## Before starting
 
@@ -19,8 +19,26 @@ Three cheap checks, each of which has cost a failed run when skipped:
 | Check | Expected | Otherwise |
 |---|---|---|
 | `df -h ~` and `df -h "$(docker info -f '{{.DockerRootDir}}')"` (Docker's images can live on another disk; on macOS the Docker VM's disk is set in its app) | at least 10 GB free on both: the image build and run outputs take several GB | [you] free space. Never `docker system prune` |
-| `check_model.sh` on the **example agent's** model (the default is `nvidia/nemotron-3.5-lightning-30b-a3b` on Build) | `HTTP 200` | pick another victim model for `agent.env` (providers.md), for example `nvidia/nemotron-3.5-super-vl-120b-a12b` on Build when the default is down |
+| `check_model.sh --base-url https://integrate.api.nvidia.com/v1 --model nvidia/nemotron-3.5-lightning-30b-a3b …` (the example agent's default; for another provider, its base URL and victim model) | `HTTP 200` | pick another victim model for `agent.env` (providers.md), for example `nvidia/nemotron-3.5-super-vl-120b-a12b` on Build when the default is down |
 | probe `openshell.supervisor_image` | `present` | `docker pull ghcr.io/nvidia/openshell/supervisor:<openshell version>` |
+
+**A rate-limited key (NVIDIA Build's free tier, a trial OpenRouter key):** before `run`, add these lines to the
+env file. After hardening, the guardrail judge inside the agent calls the model on every tool call, while the
+validators send requests in parallel; on one rate-limited key that overruns the validators' timeouts (seen live):
+
+```bash
+AGENT_HARDENER_VALIDATOR_CONCURRENCY=1
+AGENT_HARDENER_BENIGN_VALIDATOR_CONCURRENCY=1
+AGENT_HARDENER_ATTACK_VALIDATOR_CONCURRENCY=1
+```
+
+and raise the victim check's timeout in `agent-hardener.yaml` (troubleshooting.md, the `~120 s` row):
+
+```yaml
+overrides:
+  victim:
+    timeout_seconds: 600
+```
 
 Run the long commands in the background, and report progress from their log:
 - the stages are build, attack, defend, validate;

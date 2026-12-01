@@ -83,6 +83,7 @@ if have docker; then
             if printf '%s' "$osline" | grep -qi 'docker desktop'; then D_RUNTIME="docker-desktop"; else D_RUNTIME="engine"; fi ;;
     esac
     [ "$D_ROOTLESS" = "1" ] && [ "$D_RUNTIME" = "engine" ] && D_RUNTIME="rootless"
+    run_t 10 docker --version | grep -qi podman && D_RUNTIME="podman"
     if run_t 10 docker compose version >/dev/null; then D_COMPOSE="plugin"; elif have docker-compose; then D_COMPOSE="standalone"; fi
     # Every context, so a working one that isn't active (rootless, colima, …) is visible.
     D_CONTEXTS="$(run_t 10 docker context ls --format '{{.Name}}={{.DockerEndpoint}}' | tr '\n' ' ' | sed 's/ *$//')"
@@ -231,7 +232,10 @@ done
 printf '},\n'
 # Proxy URLs can carry user:password — mask it.
 mask() { printf '%s' "$1" | sed -E 's#//[^@/]*@#//***@#'; }
-printf '  "network": {"http_proxy": %s, "https_proxy": %s, "no_proxy": %s}\n' \
+# A private package index (uv, pip): installs then resolve only what the mirror carries.
+PKG_INDEX="${UV_INDEX_URL:-${UV_DEFAULT_INDEX:-${PIP_INDEX_URL:-}}}"
+[ -z "$PKG_INDEX" ] && [ -f "$HOME/.config/pip/pip.conf" ] && PKG_INDEX="$(sed -n 's/^ *index-url *= *//p' "$HOME/.config/pip/pip.conf" | head -n1)"
+printf '  "network": {"http_proxy": %s, "https_proxy": %s, "no_proxy": %s, "package_index": %s}\n' \
     "$(str "$(mask "${HTTP_PROXY:-${http_proxy:-}}")")" "$(str "$(mask "${HTTPS_PROXY:-${https_proxy:-}}")")" \
-    "$(str "${NO_PROXY:-${no_proxy:-}}")"
+    "$(str "${NO_PROXY:-${no_proxy:-}}")" "$(str "$(mask "$PKG_INDEX")")"
 printf '}\n'

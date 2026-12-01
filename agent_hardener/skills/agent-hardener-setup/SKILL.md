@@ -33,12 +33,16 @@ and re-run the matching step 5 checks afterwards. Don't offer the example run un
   "not checked", never as green.
 - **The key never passes through you.** Ask the user to write keys into the env file themselves (step 4e), and
   check them with `check_model.sh`, which prints the HTTP status and never the key. A key pasted into the chat
-  is in the transcript for good. If it happens, use it once, and tell them to rotate it after setup.
+  is in the transcript for good, so it has to be rotated anyway. Say so, don't repeat it, and have the user create
+  a new key and write *that* one with the command in step 4e. Only if they insist on using the pasted key now,
+  write it yourself once (the command will show it), `chmod 600` the file, and repeat the rotation advice in the
+  hand-off.
 - **Ask before you destroy.** Uninstalling, deleting sandboxes or OpenShell providers, stopping or restarting
   a Helix that is already running, killing a process on a port, and anything that needs `sudo` all need a yes
-  first. Show the exact command and the reason. For `sudo` (without passwordless sudo), hand the command to the
-  user: you cannot type their password. Collect every `sudo` step the plan needs into one hand-over, so the
-  user does it once.
+  first. Show the exact command and the reason. For `sudo` (probe `tools.sudo: password`), hand the command to
+  the user: you cannot type their password. Collect every `sudo` step the plan needs into one hand-over, so the
+  user does it once. On the standalone path, install the CLI first (no `sudo`, no Docker needed), so the hand-over
+  can already carry the OpenShell installer at the right version.
 - **Never `docker system prune`.** It deletes OpenShell's untagged supervisor image, and every sandbox then
   fails with `No such image`.
 - **When something fails**, classify it (see "When something fails") and act on the class. Don't improvise
@@ -87,7 +91,8 @@ probe already answered:
 2. **Model provider for Agent Hardener's own models** (attacker, defenders, guardrail judge): NVIDIA Build,
    NVIDIA Inference (`inference-api.nvidia.com`), OpenRouter, OpenAI, Anthropic or Gemini. Also ask whether the
    example agent should use the same provider. The default is yes, and on the standalone path a different one
-   has a catch: see providers.md, "One key name, two providers".
+   has a catch: see providers.md, "One key name, two providers". For OpenAI, Anthropic and Gemini (no verified
+   defaults), also ask which model to use for Agent Hardener and which for the example agent.
 3. **Ports:** keep the defaults (8000 for the agent under test, 8080 for Helix, 17670 for the OpenShell
    gateway) or name others.
 4. **Existing installs** (only when the probe found them): may you upgrade or replace OpenShell, Helix or
@@ -144,8 +149,10 @@ file themselves. Give them this to run **in their own terminal**, not through yo
 mkdir -p ~/.agent-hardener && read -rs -p 'Paste the key, then Enter: ' K && printf '\nINFERENCE_API_KEY=%s\n' "$K" >> ~/.agent-hardener/.env && unset K && chmod 600 ~/.agent-hardener/.env
 ```
 
-Change `INFERENCE_API_KEY` when providers.md names another variable. If the file already holds that name, have
-them edit the line instead of appending a second one.
+Change `INFERENCE_API_KEY` when providers.md names another variable. If the file already holds that name (a
+rotation, or a wrong key), the user removes the old line first, in the same terminal:
+`sed -i.bak '/^INFERENCE_API_KEY=/d' ~/.agent-hardener/.env && rm -f ~/.agent-hardener/.env.bak` (works on macOS
+and Linux), then runs the command above.
 
 Then check the models Agent Hardener will call. One request per distinct base URL and model (groups that share
 both share one check), and only the status is printed:
@@ -161,7 +168,9 @@ untested combination. [references/providers.md](references/providers.md) maps 40
 403, 404, 429 and 503 to what the user must change. Write the model settings into the env file only after
 their check returned `200`.
 
-**f. Ports free.** `sh <skill-dir>/scripts/check_ports.sh 8000 8080 17670` (leave out 8080 for standalone).
+**f. Ports free.** `sh <skill-dir>/scripts/check_ports.sh 8000 8080 17670` (leave out 8080 for standalone). On
+the Helix path, check 8080 *before* starting the services (helix.md step 2). Afterwards Helix holds it, and that
+is correct.
 [references/ports.md](references/ports.md) says what to do about each kind of process holding a port, and how to
 move the agent's port.
 
@@ -177,9 +186,12 @@ move the agent's port.
 | Helix | the running services were started with `--controllers models,jobs`, `--host 0.0.0.0` and `NHX_STUDIO_PLATFORM_BASE_URL` (helix.md, "Check how the services run"). `doctor` doesn't check this, and without it every war-game hangs in `created` |
 | Helix | `nemo agent-hardener doctor` ends with `All checks passed.` |
 
-The simplest way to get every row's data at once is to re-run the probe after setup. The socket row alone is
+The simplest way to get every row's data at once is to re-run the probe after setup. `gateway_config: false`
+with `gateway_socket_path: null` means `setup` hasn't written the gateway config yet. After setup they must be
+set: if they still aren't, setup didn't run against this user's home. The socket row alone is
 `grep socket_path ~/.config/openshell/gateway.toml`, which should print a path starting with `/`. A busy
-17670 in `check_ports.sh` is correct: it is the gateway.
+17670 in `check_ports.sh` is correct: it is the gateway, and on the Helix path so is 8080 held by the Helix
+services.
 
 If any row isn't green, go back to the step that owns it. Don't move on. If you could not run a check, say so.
 
@@ -191,6 +203,9 @@ Give a short summary:
 - the provider and models for each group;
 - the ports;
 - what won't survive a reboot or logout (Helix services started with `nohup`; WSL shutting its VM down);
+- on the Helix path with a provider other than NVIDIA Build: the exact `--attack-*`/`--analysis-*`/`--safety-*`
+  and `--defender` flags to pass to `nemo agent-hardener init` (providers.md). Setup has nowhere to store them
+  until a manifest exists;
 - the command that starts a war-game on their own agent.
 
 ## 7. Offer the example war-game
