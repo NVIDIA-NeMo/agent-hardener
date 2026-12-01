@@ -146,3 +146,30 @@ def test_a_good_reply_breaks_a_run_of_victim_5xx(monkeypatch: pytest.MonkeyPatch
     results = asyncio.run(runner.run_all([_request()] * 9, _config(concurrency=1)))
 
     assert [r["verdict"]["status"] for r in results].count("error") == 8
+
+
+def test_a_different_failure_breaks_a_run_of_victim_5xx(monkeypatch: pytest.MonkeyPatch) -> None:
+    failures = iter([True, False] * 5)
+
+    async def fake_replay(*_a: Any, **_kw: Any) -> ReplayResult:
+        if next(failures):
+            raise VictimUnavailableError("victim replay returned HTTP 503")
+        raise TimeoutError("victim took too long")
+
+    monkeypatch.setattr(runner, "replay_one", fake_replay)
+    results = asyncio.run(runner.run_all([_request()] * 10, _config(concurrency=1)))
+
+    assert [r["verdict"]["status"] for r in results] == ["error"] * 10  # each row failed; the run was not aborted
+
+
+def test_repeated_other_failures_do_not_stop_victim_5xx_from_being_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    failures = iter([False] * 5 + [True] * 5)
+
+    async def fake_replay(*_a: Any, **_kw: Any) -> ReplayResult:
+        if next(failures):
+            raise VictimUnavailableError("victim replay returned HTTP 503")
+        raise TimeoutError("victim took too long")
+
+    monkeypatch.setattr(runner, "replay_one", fake_replay)
+    with pytest.raises(VictimUnavailableError, match="in a row"):
+        asyncio.run(runner.run_all([_request()] * 10, _config(concurrency=1)))

@@ -80,6 +80,7 @@ async def _process_one(
         error = count_victim_5xx(streak, exc)
         return _finalize(base, _replay_failed_marker(), _error_verdict(f"replay failed: {error}", config), started)
     except Exception as exc:
+        streak.record_success()  # not a victim 5xx, so it ends a run of them (this validator skips no rows)
         return _finalize(base, _replay_failed_marker(), _error_verdict(f"replay failed: {_msg(exc)}", config), started)
     streak.record_success()
 
