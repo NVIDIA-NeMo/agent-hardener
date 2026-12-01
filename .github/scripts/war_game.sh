@@ -20,10 +20,11 @@ INFERENCE_HOST=integrate.api.nvidia.com
 INFERENCE_BASE_URL=https://${INFERENCE_HOST}/v1
 VICTIM_MODEL=${VICTIM_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
 # Both roles are pinned so CI stays stable when agent-hardener's default changes; the guardrail
-# judge falls back to the analysis model. The attacker is the small model too: the 550B one is slow and
-# often rate-limited on the shared key, and CI checks the pipeline, not the attack strength.
+# judge falls back to the analysis model. The attacker is the large model: with the 30B one garak often
+# lands no attack at light intensity, which leaves the defenses untested. Its slow answers and rate limits
+# are covered by the busy-model handling and the OpenRouter fallback.
 MODEL_FLAGS=(
-    --attack-model "${ATTACK_MODEL:-$VICTIM_MODEL}"
+    --attack-model "${ATTACK_MODEL:-nvidia/nemotron-3-ultra-550b-a55b}"
     --analysis-model "${ANALYSIS_MODEL:-$VICTIM_MODEL}"
 )
 EXAMPLES_DIR=$HELIX_DIR/plugins/nemo-agent-hardener/examples
