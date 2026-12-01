@@ -18,6 +18,7 @@ from agent_hardener.events import EventType
 from agent_hardener.models import AgentConfig, TargetInput, ValidatorReport
 from agent_hardener.models.traces import AgentTrace, ToolCall
 from agent_hardener.runtime.stages.validation import ValidationStage, judge_failures
+from agent_hardener.swarm_tracker import deployed_victim_file
 from agent_hardener.traces.testing import FakeTraceProvider
 
 if TYPE_CHECKING:
@@ -51,6 +52,7 @@ system_instructions = "refuse reads of other customers"
 def _stage(
     run_agent: Any, provider: FakeTraceProvider | None = None, rails: Path | None = None
 ) -> tuple[ValidationStage, Any, Any]:
+    run_dir = rails.parent / "run" if rails else None
     validator = AgentConfig(name="attack-validator", role="validator")
     config = SimpleNamespace(
         attack_validators=[validator],
@@ -60,7 +62,7 @@ def _stage(
     )
     invoker = SimpleNamespace(run_agent=run_agent, request_context=dict, trace_provider=provider)
     recorder = MagicMock(round_id="r1", mission_id="m1")
-    ctx = SimpleNamespace(recorder=recorder, iteration=1, attacks=[], iteration_dir=None)
+    ctx = SimpleNamespace(recorder=recorder, iteration=1, attacks=[], iteration_dir=None, run_dir=run_dir)
     defense = SimpleNamespace(analyses=[], policy_patches=[])
     return ValidationStage(cast("Any", config), cast("Any", invoker)), ctx, defense
 
@@ -105,9 +107,13 @@ async def _passing_validator(agent: AgentConfig, request: Any, *_args: Any) -> V
 
 @pytest.fixture
 def rails(tmp_path: Path) -> Path:
-    path = tmp_path / "plugins.toml"
-    path.write_text(RAILS, encoding="utf-8")
-    return path
+    """The configured seed has no rails; the defense stage deployed this round's rails to the run's copy."""
+    seed = tmp_path / "plugins.toml"
+    seed.write_text("version = 1\n", encoding="utf-8")
+    deployed = deployed_victim_file(tmp_path / "run", seed)
+    deployed.parent.mkdir(parents=True)
+    deployed.write_text(RAILS, encoding="utf-8")
+    return seed
 
 
 def test_every_call_to_a_guarded_tool_counts_as_judged() -> None:

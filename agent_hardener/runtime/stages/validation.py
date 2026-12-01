@@ -16,6 +16,7 @@ from agent_hardener.models import AgentRunInput, ValidatorReport
 from agent_hardener.relay_plugin.config import guarded_tools, read_plugins_document
 from agent_hardener.runtime.agent_loader import failure_output
 from agent_hardener.runtime.stages.agent_invoker import all_ok
+from agent_hardener.swarm_tracker import current_victim_file
 from agent_hardener.traces.inspect import same_tool
 
 if TYPE_CHECKING:
@@ -95,7 +96,9 @@ class ValidationStage:
                 recorder.logger.warning("expected ValidatorReport from validator agent, got %s", type(result).__name__)
                 err = TypeError(f"validator agent returned {type(result).__name__}, expected ValidatorReport")
                 validators.append(cast("ValidatorReport", failure_output(agent, request, err)))
-        guarded = guarded_tools(read_plugins_document(self.config.target.agent_relay_plugins))
+        rails = self.config.target.agent_relay_plugins
+        # The round's rails live in the run's copy; the configured file is only the seed.
+        guarded = guarded_tools(read_plugins_document(current_victim_file(ctx.run_dir, rails) if rails else None))
         unscored, judged = judge_failures(await window.traces(), guarded) if window is not None else (0, 0)
         phase_duration = perf_counter() - phase_started_at
         recorder.emit(

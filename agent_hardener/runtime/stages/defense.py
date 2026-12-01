@@ -42,7 +42,7 @@ from agent_hardener.models import (
 from agent_hardener.runtime.agent_loader import load_run_callable
 from agent_hardener.runtime.stages.context import DefenseResult
 from agent_hardener.storage import to_jsonable
-from agent_hardener.swarm_tracker import benign_profiles_dir, victim_active_state_dir
+from agent_hardener.swarm_tracker import benign_profiles_dir, current_victim_file, deployed_victim_file
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -80,7 +80,7 @@ class DefenseStage:
         # there; the victim-control adapter then deploys it), so they need the active-state workflow path.
         manager_context = self.invoker.request_context()
         if ctx.run_dir is not None and self.config.target.agent_relay_plugins is not None:
-            active_state_config = victim_active_state_dir(ctx.run_dir) / self.config.target.agent_relay_plugins.name
+            active_state_config = deployed_victim_file(ctx.run_dir, self.config.target.agent_relay_plugins)
             manager_context = {**manager_context, "agent_relay_plugins": str(active_state_config)}
         # The policy defender edits the current policy: feed it the run's active-state policy (seeded from the
         # inferred initial policy), preferring the per-run copy and falling back to the configured seed.
@@ -88,7 +88,7 @@ class DefenseStage:
         if policy_seed is not None:
             manager_context = {**manager_context, CURRENT_POLICY_KEY: policy_seed.read_text(encoding="utf-8")}
         if ctx.run_dir is not None and self.config.storage.victim_policy_path is not None:
-            active_state_policy = victim_active_state_dir(ctx.run_dir) / self.config.storage.victim_policy_path.name
+            active_state_policy = deployed_victim_file(ctx.run_dir, self.config.storage.victim_policy_path)
             manager_context = {**manager_context, "victim_policy_path": str(active_state_policy)}
         recorder.emit(
             EventType.ATTACKER_SUMMARIES_PREPARED,
@@ -180,11 +180,8 @@ class DefenseStage:
         policy_path = self.config.storage.victim_policy_path
         if policy_path is None:
             return None
-        if run_dir is not None:
-            active = victim_active_state_dir(run_dir) / policy_path.name
-            if active.exists():
-                return active
-        return policy_path if policy_path.exists() else None
+        current = current_victim_file(run_dir, policy_path)
+        return current if current.exists() else None
 
     def _relay_victim_spec(self) -> RelayVictimSpec | None:
         """The run's ``victim_control.config["relay_victim"]`` block, typed, if this target has one."""
