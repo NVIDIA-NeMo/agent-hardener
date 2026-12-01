@@ -88,8 +88,8 @@ def test_a_trace_without_tool_calls_is_skipped_without_asking_the_analyzer(tmp_p
 
     output = run(inp, llm=llm, grader=llm)
 
-    assert not output.ok
-    assert "no tool rail: the trace has no tool calls" in (output.error_message or "")
+    assert (output.ok, output.error_message) == (False, None)  # a skip, not a failure
+    assert output.not_applicable == "no tool rail: the trace has no tool calls"
     assert AnalysisResponse not in llm.prompts
     assert (outcome(tmp_path, inp)["status"], outcome(tmp_path, inp)["fallback_reason"]) == (
         "skipped",

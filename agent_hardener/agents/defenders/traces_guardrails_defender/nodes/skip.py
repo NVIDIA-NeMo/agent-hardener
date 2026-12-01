@@ -16,11 +16,11 @@ from ..state import DefenderState  # noqa: TC001 - LangGraph reads node annotati
 def skip_node(state: DefenderState) -> dict[str, Any]:
     """Write no rail: no tool call carried the harm, so a tool rail could not tell the attack apart.
 
-    The defender abstains (``ok=False`` with the reason), as a defender does for an attack outside its
-    scope, so the manager records why no guardrail was added.
+    The defender abstains (``ok=False`` with ``not_applicable``), as a defender does for an attack outside its
+    scope: the manager records why no guardrail was added without counting it as a failure.
     """
     analysis = state.vulnerability_analysis
     why = (analysis.fallback_reason if analysis else None) or "no tool call to guard"
     reason = f"no tool rail: {why}"
     outcome = Outcome(attack=state.attack, status="skipped", reason=reason, fallback_reason=why)
-    return {"outcome": outcome, "output": DefenderOutput(ok=False, error_message=f"skipped: {reason}")}
+    return {"outcome": outcome, "output": DefenderOutput(ok=False, not_applicable=reason)}
