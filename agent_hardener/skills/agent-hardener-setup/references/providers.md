@@ -164,6 +164,8 @@ Stale exports are the usual reason a change "does nothing".
   --analysis-model <m> --analysis-base-url <url> --analysis-key-secret <secret>
   --safety-model <m> --safety-base-url <url> --safety-key-secret <secret> --defender guardrails --defender openshell
   ```
+  The `--attack-*` flags set both garak models, red-team and detector, so on Helix there is no separate detector
+  setting to forget.
 - Victim: `init` takes `--env INFERENCE_BASE_URL=… --env INFERENCE_MODEL=…`, `--secrets INFERENCE_API_KEY`
   and `--egress <provider host>`. `manifest set --env` *replaces* the whole env map, so pass every `--env` again.
 
