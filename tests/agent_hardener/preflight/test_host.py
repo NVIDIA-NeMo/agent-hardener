@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from agent_hardener.errors import ConfigError, SandboxProvisioningError
+from agent_hardener.errors import ConfigError, ModelUnavailableError, SandboxProvisioningError
 from agent_hardener.manifest import AGENT_BREAKER_IMPLEMENTATION
 from agent_hardener.models import SessionConfig
 from agent_hardener.preflight import host
@@ -258,18 +258,23 @@ def test_garak_command_override_must_resolve(
     host.preflight_host(_session(tmp_path, agent_breaker=True))
 
 
-def test_preflight_run_stops_at_the_host_before_probing_models(
+def test_preflight_run_reports_a_host_and_a_model_failure_together(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_probes: list[ModelProbe]
 ) -> None:
+    """A stopped Docker and a bad key are both reported, so one rerun fixes both."""
+
     def broken_host(_session: SessionConfig, *, reuse: bool) -> None:
-        raise SandboxProvisioningError("docker down")
+        raise SandboxProvisioningError("docker down", remediation="start Docker")
+
+    def broken_models(_session: SessionConfig) -> None:
+        raise ModelUnavailableError("judge key rejected", remediation="set the judge key")
 
     monkeypatch.setattr(preflight_run, "preflight_host", broken_host)
+    monkeypatch.setattr(preflight_run, "preflight_run_models", broken_models)
 
-    with pytest.raises(SandboxProvisioningError):
+    with pytest.raises(SandboxProvisioningError) as exc_info:  # classified as the first failure
         preflight_run.preflight_run(_session(tmp_path))
-    assert model_probes == []
-
-    monkeypatch.setattr(preflight_run, "preflight_host", lambda _session, **_options: None)
-    preflight_run.preflight_run(_session(tmp_path))
-    assert model_probes
+    assert str(exc_info.value) == (
+        "2 checks failed:\n  1. docker down\n     → start Docker\n  2. judge key rejected\n     → set the judge key"
+    )
+    assert exc_info.value.remediation == "Fix each one above, then retry."

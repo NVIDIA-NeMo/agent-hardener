@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from agent_hardener.errors import run_all_checks
 from agent_hardener.preflight.host import preflight_host
 from agent_hardener.preflight.models import preflight_run_models
 
@@ -15,9 +16,5 @@ if TYPE_CHECKING:
 
 
 def preflight_run(session: SessionConfig, *, reuse: bool = False) -> None:
-    """Fail on the first unusable host tool, then on the first model that won't answer.
-
-    Host checks go first: they are local and fast, while the model checks send real requests.
-    """
-    preflight_host(session, reuse=reuse)
-    preflight_run_models(session)
+    """Fail on every unusable host tool and every model that won't answer, all in one error."""
+    run_all_checks(lambda: preflight_host(session, reuse=reuse), lambda: preflight_run_models(session))

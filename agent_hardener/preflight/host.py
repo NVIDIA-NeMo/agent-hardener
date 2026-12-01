@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import garak_base_command
 from agent_hardener.env import GARAK_COMMAND
-from agent_hardener.errors import SETUP_HINT, ConfigError, SandboxProvisioningError
+from agent_hardener.errors import SETUP_HINT, ConfigError, SandboxProvisioningError, run_all_checks
 from agent_hardener.garak_venv import GARAK_PYTHON_ENVVAR
 from agent_hardener.manifest import AGENT_BREAKER_IMPLEMENTATION
 from agent_hardener.openshell.command import openshell_not_found
@@ -43,14 +43,16 @@ PROBE_TIMEOUT_S = 15.0
 
 
 def preflight_host(session: SessionConfig, *, reuse: bool = False) -> None:
-    """Raise a classified :class:`~agent_hardener.errors.AgentHardenerError` for the first missing host prerequisite.
+    """Raise a classified :class:`~agent_hardener.errors.AgentHardenerError` for every missing host prerequisite.
 
     ``reuse`` is the run's ``--reuse``: a Ready sandbox on a recorded image is reused without a build.
     """
+    checks = []
     if session.victim_control.type == "openshell":
-        _require_openshell(session, openshell_config(session.victim_control), reuse=reuse)
+        checks.append(lambda: _require_openshell(session, openshell_config(session.victim_control), reuse=reuse))
     if any(attacker.implementation == AGENT_BREAKER_IMPLEMENTATION for attacker in session.attackers):
-        _require_garak()
+        checks.append(_require_garak)
+    run_all_checks(*checks)
 
 
 def _require_openshell(session: SessionConfig, config: OpenShellConfig, *, reuse: bool) -> None:

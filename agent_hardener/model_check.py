@@ -17,12 +17,13 @@ from __future__ import annotations
 import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any
 
 import httpx
 
 from agent_hardener.env import INFERENCE_API_KEY, inference_api_key
-from agent_hardener.errors import ModelUnavailableError
+from agent_hardener.errors import ModelUnavailableError, run_all_checks
 from agent_hardener.llm import default_base_url, default_model
 from agent_hardener.rate_limits import RetryPolicy, RetryTransport, is_rate_limited_response
 from agent_hardener.relay_plugin.config import no_reasoning_body
@@ -180,7 +181,7 @@ class ModelUse:
 
 
 def require_answers(uses: list[ModelUse]) -> None:
-    """Ask each distinct model, endpoint and key for one token; raise on the first that does not answer.
+    """Ask each distinct model, endpoint and key for one token; raise for every one that does not answer.
 
     Uses that share all three are asked once, under their joined labels.
     """
@@ -190,13 +191,23 @@ def require_answers(uses: list[ModelUse]) -> None:
         seen = distinct.get(target)
         distinct[target] = replace(seen, label=f"{seen.label} and {use.label}") if seen else use
     probes = list(distinct.values())
-    # Concurrent, since a slow model can take a minute; the failure reported is still the first in input order.
+    # Concurrent, since a slow model can take a minute; failures are still reported in input order.
     with ThreadPoolExecutor(max_workers=max(len(probes), 1)) as pool:
         verdicts = list(pool.map(_probe, probes))
-    for use, verdict in zip(probes, verdicts, strict=True):
-        raise_if_unavailable(
-            use.label, use.model, use.base_url, verdict, key_env=use.key_env, timeout_setting=use.timeout_setting
+    run_all_checks(
+        *(
+            partial(
+                raise_if_unavailable,
+                use.label,
+                use.model,
+                use.base_url,
+                verdict,
+                key_env=use.key_env,
+                timeout_setting=use.timeout_setting,
+            )
+            for use, verdict in zip(probes, verdicts, strict=True)
         )
+    )
 
 
 def _probe(use: ModelUse) -> Validation:
