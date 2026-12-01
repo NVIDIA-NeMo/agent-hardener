@@ -289,3 +289,13 @@ def test_the_host_only_preflight_checks_the_default_gateway_and_garak(probes: Ho
     assert "Docker daemon not reachable" in str(caught.value)
     assert "garak command not found" in str(caught.value)
     assert probes.gateways == [("auto-defender", "openshell")]
+
+
+def test_a_missing_secrets_file_fails_naming_its_path(tmp_path: Path, probes: HostProbes) -> None:
+    missing = tmp_path / ".env.agnet"
+
+    with pytest.raises(ConfigError, match=r"secrets file was not found: .*\.env\.agnet"):
+        host.preflight_host(_session(tmp_path, openshell={"provider_env_file": str(missing)}))
+
+    missing.write_text("API_KEY=x\n", encoding="utf-8")
+    host.preflight_host(_session(tmp_path, openshell={"provider_env_file": str(missing)}))

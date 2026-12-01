@@ -49,7 +49,9 @@ def preflight_host(session: SessionConfig, *, reuse: bool = False) -> None:
     """
     checks = []
     if session.victim_control.type == "openshell":
-        checks.append(lambda: _require_openshell(session, openshell_config(session.victim_control), reuse=reuse))
+        config = openshell_config(session.victim_control)
+        checks.append(lambda: _require_openshell(session, config, reuse=reuse))
+        checks.append(lambda: _require_secrets_file(config))
     if any(attacker.implementation == AGENT_BREAKER_IMPLEMENTATION for attacker in session.attackers):
         checks.append(_require_garak)
     run_all_checks(*checks)
@@ -123,6 +125,16 @@ def _require_compose(specs: list[BackendServiceSpec], cwd: Path) -> None:
                 f"Compose file for backend '{spec.name}' not found: {path}",
                 remediation="Fix the backend's compose_file in the manifest (a relative path is taken from cwd).",
             )
+
+
+def _require_secrets_file(config: OpenShellConfig) -> None:
+    """A mistyped ``secrets_file`` reads as "no secrets", so the victim would start without its keys."""
+    path = config.provider_env_file
+    if path is not None and not path.is_file():
+        raise ConfigError(
+            f"The victim's secrets file was not found: {path}",
+            remediation="Fix secrets_file in the manifest (a relative path is taken from cwd), or create the file.",
+        )
 
 
 def _require_garak() -> None:
