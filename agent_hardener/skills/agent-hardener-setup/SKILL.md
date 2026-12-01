@@ -19,7 +19,8 @@ Both need Docker and OpenShell. Helix also needs a source checkout of NeMo Helix
 **Done** means every check in step 5 shows its expected output, and the user has been asked about the example run.
 Done does not mean "the commands ran". A command that exits 0 with a disconnected gateway is not done.
 
-**Removing it all?** Follow [references/uninstall.md](references/uninstall.md).
+**Removing it all?** Follow [references/uninstall.md](references/uninstall.md). **Upgrading?** Like a repair:
+probe, skip the interview, then standalone.md "Upgrading an existing install" or helix.md.
 
 **Something already installed is broken** ("my run is stuck", "doctor is red", "401 since yesterday")? Skip the
 interview. Run the probe (step 1), then go straight to [references/troubleshooting.md](references/troubleshooting.md),
@@ -45,7 +46,7 @@ the pasted key now,
   hand-off.
 - **Ask before you destroy.** Uninstalling, deleting sandboxes or OpenShell providers, stopping or restarting
   a Helix that is already running, re-running `setup` or restarting the gateway while sandboxes exist (both
-  restart the gateway under them), killing a process on a port, and anything that needs `sudo` all need a yes
+  restart the gateway under them; `openshell sandbox list --gateway auto-defender` shows them), killing a process on a port, and anything that needs `sudo` all need a yes
   first. Show the exact command and the reason. For `sudo` (probe `tools.sudo: password`), hand the command to
   the user: you cannot type their password. Collect every `sudo` step the plan needs into one hand-over, so the
   user does it once, together with any other [you] step due at the same time (writing the key, a GUI setting).
@@ -78,6 +79,7 @@ It prints one JSON object covering:
 - `blockers`: platform facts that no install can fix.
 
 **Blockers come first.** If `blockers` is not empty, stop before the interview and before installing anything.
+Most mean another machine; `no-user-systemd` on WSL is fixed in place (environments.md, "Windows").
 `docker.runtime` `snap` or `podman` isn't a blocker in that list, but it stops the plan the same way before
 OpenShell: Docker Engine has to replace it first (environments.md).
 Show a stop card per blocker with the alternatives from
@@ -246,7 +248,7 @@ decides what you do:
 |---|---|---|
 | **A** | you | Fix it, re-run the check, and tell the user in one line what you fixed. |
 | **B** | you, after a yes | Show the exact command and why. Run it after the user agrees. Hand it over if it needs `sudo`. |
-| **C** | only the user | Show a stop card (below) and wait. |
+| **C** | only the user | Show a stop card (below) and wait. When the fix is in the user's own agent code or dependencies, you may offer to make the edit, and make it only after a yes. |
 | **D** | known product bug | Apply the documented workaround and name the issue, so the user knows it isn't their mistake. |
 | **E** | unknown | Collect the evidence (below), show a stop card, and don't guess. |
 

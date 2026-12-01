@@ -16,7 +16,8 @@ the local half. In that case:
 - don't start local services or export `NHX_BASE_URL=http://localhost:8080`; let the saved context decide;
 - check the remote: `curl -s -o /dev/null -w '%{http_code}' <base-url>/health/ready` should print `200`;
 - the source checkout is still needed for the `nemo agent-hardener` plugin (step 1);
-- Docker, OpenShell, the `auto-defender` gateway and the sandboxed agent run on *this* machine. Run
+- tell the user plainly: Docker, OpenShell, the `auto-defender` gateway and the agent under test (in its
+  sandbox) all run on *this* machine, and only the platform is remote. Run
   `nemo agent-hardener setup` and `doctor` here;
 - secrets and manifests live on the remote Helix, so ask the user which workspace to use.
 
@@ -153,6 +154,9 @@ flox -q activate -- bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
 # → Registered provider '…', Default model: …, Setup complete!
 flox -q activate -- bash -c 'nemo inference providers list'    # status READY
 ```
+
+For NVIDIA Inference the same command takes the other endpoint:
+`NEMO_DEFAULT_INFERENCE_KEY="$INFERENCE_API_KEY" nemo setup --auto --no-start-services --inference-base-url https://inference-api.nvidia.com/v1`.
 
 `nemo setup --auto` skips any model that fails right now (HTTP 503) and prints the default it picked. When you
 call through Helix, keep the `default/` prefix on that model id.

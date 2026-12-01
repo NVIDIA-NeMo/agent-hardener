@@ -25,7 +25,7 @@ Fedora 41, podman 5.3 with podman-docker; `docker info` prints podman's info. No
   "cli": true,
   "context": "default",
   "endpoint": "unix:///run/user/1000/podman/podman.sock",
-  "runtime": "unknown",
+  "runtime": "podman",
   "reachable": true,
   "error": null,
   "server_version": "5.3.1",
@@ -60,7 +60,8 @@ Fedora 41, podman 5.3 with podman-docker; `docker info` prints podman's info. No
   "python3": "3.12.3",
   "flox": false,
   "curl": true,
-  "git": true
+  "git": true,
+  "sudo": "password"
  },
  "helix": {
   "nemo_bin": null,
@@ -76,7 +77,8 @@ Fedora 41, podman 5.3 with podman-docker; `docker info` prints podman's info. No
   "env_file": "/home/u/.agent-hardener/.env",
   "env_file_keys": null,
   "env_file_empty_keys": null,
-  "shell_exports": null
+  "shell_exports": null,
+  "state_owned_by_root": false
  },
  "ports": {
   "8000": "free",
@@ -86,7 +88,8 @@ Fedora 41, podman 5.3 with podman-docker; `docker info` prints podman's info. No
  "network": {
   "http_proxy": null,
   "https_proxy": null,
-  "no_proxy": null
+  "no_proxy": null,
+  "package_index": null
  }
 }
 ```

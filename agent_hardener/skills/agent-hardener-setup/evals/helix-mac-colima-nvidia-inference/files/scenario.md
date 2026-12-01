@@ -61,7 +61,8 @@ macOS 15, Apple Silicon, 48 GB. Colima running with 8 GiB (context `colima`). Op
   "python3": "3.12.3",
   "flox": false,
   "curl": true,
-  "git": true
+  "git": true,
+  "sudo": "password"
  },
  "helix": {
   "nemo_bin": null,
@@ -77,7 +78,8 @@ macOS 15, Apple Silicon, 48 GB. Colima running with 8 GiB (context `colima`). Op
   "env_file": "/Users/u/.agent-hardener/.env",
   "env_file_keys": null,
   "env_file_empty_keys": null,
-  "shell_exports": null
+  "shell_exports": null,
+  "state_owned_by_root": false
  },
  "ports": {
   "8000": "free",
@@ -87,7 +89,8 @@ macOS 15, Apple Silicon, 48 GB. Colima running with 8 GiB (context `colima`). Op
  "network": {
   "http_proxy": null,
   "https_proxy": null,
-  "no_proxy": null
+  "no_proxy": null,
+  "package_index": null
  }
 }
 ```

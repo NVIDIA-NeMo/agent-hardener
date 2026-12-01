@@ -116,7 +116,7 @@ one [you] hand-over, in this order:
    using the apt repository"): `docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin`;
 3. `sudo systemctl enable --now docker`;
 4. `sudo usermod -aG docker $USER`, and log out and back in, then restart Claude. Skip this if the probe already
-   showed `user_in_docker_group: true`: check `docker info` first;
+   showed `user_in_docker_group: true` (check `docker info` first). The same rule applies to podman below;
 5. only then the OpenShell installer, which needs a running Docker Engine. It can sit at the end of the same
    hand-over.
 
@@ -126,7 +126,8 @@ The `podman-docker` package makes `docker` run podman, so `docker info` answers 
 Hardener's setup configures OpenShell's **Docker** driver, and running it against podman's socket is unverified.
 Say so plainly (class C), and don't install OpenShell against it. The supported fix is Docker Engine: remove
 `podman-docker`, install `docker-ce` from Docker's repository (with the compose plugin), enable the service, and
-add the user to the `docker` group (one [you] hand-over with the other `sudo` steps). Afterwards, `docker --version`
+add the user to the `docker` group unless the probe shows they already are (one [you] hand-over with the other
+`sudo` steps). Afterwards, `docker --version`
 must say Docker, and `DOCKER_HOST` must not point at a podman socket.
 
 ### macOS, Docker Desktop (`docker-desktop`)
@@ -217,7 +218,8 @@ This path hasn't been tested end to end, so tell the user, and report what happe
 
 ## Proxies and mirrors
 
-When `network.https_proxy` or `network.package_index` is set, or the user is on a corporate network:
+When `network.https_proxy` or `network.package_index` is set, or the user says they're behind a proxy (ask for
+its URL if no variable holds it):
 - the proxy goes in the user's own shell profile [you], and `NO_PROXY` must keep local traffic off the proxy, or
   the gateway, the port forward and Helix break:
   ```bash
@@ -227,7 +229,8 @@ When `network.https_proxy` or `network.package_index` is set, or the user is on 
   Then the user restarts Claude, so its shell picks them up;
 - `docker build` pulls base images through the Docker daemon, which has its own proxy setting. On Linux that is
   a systemd drop-in, `/etc/systemd/system/docker.service.d/http-proxy.conf` (`sudo`, [you]); on Docker Desktop,
-  Settings → Resources → Proxies;
+  Settings → Resources → Proxies. It's needed before the first image build (`synth-benign`), not for `setup`.
+  Check: `docker info | grep -i proxy` lists it;
 - check `curl -sI https://pypi.org/simple/ | head -1` (expect `HTTP/2 200`) and the provider's base URL;
 - a private PyPI mirror that lacks a package fails builds with a confusing resolver message, for example
   "cannot install langgraph" when the mirror only lacks `pydantic-core`. Ask for

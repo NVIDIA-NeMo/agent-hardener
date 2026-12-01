@@ -199,8 +199,10 @@ if [ -n "$GLIBC" ]; then
         add_blocker "glibc-$GLIBC: OpenShell's Linux packages need glibc 2.28 or newer"
     fi
 fi
-[ "$OS" = "Linux" ] && [ "$SYSTEMD_USER" = "0" ] && [ -z "$OS_SERVICE" ] \
-    && add_blocker "no-user-systemd: the OpenShell gateway runs as a systemd user service"
+if [ "$OS" = "Linux" ] && [ "$SYSTEMD_USER" = "0" ] && [ -z "$OS_SERVICE" ]; then
+    if [ "$WSL" = "1" ]; then add_blocker "no-user-systemd: fixable in place on WSL, enable systemd in /etc/wsl.conf"
+    else add_blocker "no-user-systemd: the OpenShell gateway runs as a systemd user service"; fi
+fi
 case "$D_ENDPOINT" in ssh://*|tcp://*) add_blocker "remote-docker: the OpenShell gateway needs a local Docker daemon" ;; esac
 
 # ── emit ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -238,6 +240,7 @@ printf '},\n'
 mask() { printf '%s' "$1" | sed -E 's#//[^@/]*@#//***@#'; }
 # A private package index (uv, pip): installs then resolve only what the mirror carries.
 PKG_INDEX="${UV_INDEX_URL:-${UV_DEFAULT_INDEX:-${PIP_INDEX_URL:-}}}"
+[ -z "$PKG_INDEX" ] && [ -f "$HOME/.config/uv/uv.toml" ] && PKG_INDEX="$(grep -Eo 'url *= *"[^"]+"' "$HOME/.config/uv/uv.toml" | head -n1 | sed -E 's/.*"([^"]+)"/\1/')"
 [ -z "$PKG_INDEX" ] && [ -f "$HOME/.config/pip/pip.conf" ] && PKG_INDEX="$(sed -n 's/^ *index-url *= *//p' "$HOME/.config/pip/pip.conf" | head -n1)"
 printf '  "network": {"http_proxy": %s, "https_proxy": %s, "no_proxy": %s, "package_index": %s}\n' \
     "$(str "$(mask "${HTTP_PROXY:-${http_proxy:-}}")")" "$(str "$(mask "${HTTPS_PROXY:-${https_proxy:-}}")")" \

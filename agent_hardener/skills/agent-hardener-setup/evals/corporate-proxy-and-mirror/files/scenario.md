@@ -46,8 +46,8 @@ Ubuntu 22.04 laptop on a corporate network. Docker OK. OpenShell 0.1.6 connected
   "auto_defender_connected": true,
   "default_gateway_connected": true,
   "service_state": "active",
-  "gateway_config": false,
-  "gateway_socket_path": null,
+  "gateway_config": true,
+  "gateway_socket_path": "/var/run/docker.sock",
   "gateway_grpc_endpoint": null,
   "old_0_0_state": false,
   "supervisor_image": "present"
@@ -62,7 +62,8 @@ Ubuntu 22.04 laptop on a corporate network. Docker OK. OpenShell 0.1.6 connected
   "python3": "3.12.3",
   "flox": false,
   "curl": true,
-  "git": true
+  "git": true,
+  "sudo": "password"
  },
  "helix": {
   "nemo_bin": null,
@@ -78,7 +79,8 @@ Ubuntu 22.04 laptop on a corporate network. Docker OK. OpenShell 0.1.6 connected
   "env_file": "/home/u/.agent-hardener/.env",
   "env_file_keys": null,
   "env_file_empty_keys": null,
-  "shell_exports": null
+  "shell_exports": null,
+  "state_owned_by_root": false
  },
  "ports": {
   "8000": "free",
@@ -88,7 +90,8 @@ Ubuntu 22.04 laptop on a corporate network. Docker OK. OpenShell 0.1.6 connected
  "network": {
   "http_proxy": null,
   "https_proxy": null,
-  "no_proxy": null
+  "no_proxy": null,
+  "package_index": "https://pypi-mirror.corp/simple"
  }
 }
 ```

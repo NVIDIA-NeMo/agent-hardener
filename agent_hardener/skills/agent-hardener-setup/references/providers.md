@@ -156,7 +156,8 @@ Stale exports are the usual reason a change "does nothing".
 
 ## Writing the configuration — Helix
 
-- Register the provider in Helix: helix.md step 3.
+- Register the provider in Helix: helix.md step 3. On the Helix path the env file holds only the key: model
+  settings go in the `nemo agent-hardener` flags below, not `AGENT_HARDENER_*`/`GARAK_*` lines.
 - Agent Hardener's groups: on Build with default models, nothing beyond `nemo agent-hardener setup`. Otherwise
   create a secret (helix.md step 5) and pass, on `init`, `manifest set` or `run`:
   ```
