@@ -8,11 +8,13 @@ import json
 import sys
 import time
 import types
-from typing import TYPE_CHECKING
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from agent_hardener.agents.defenders.defenders_manager import DefendersManager
+from agent_hardener.errors import DefendersFailedError
 from agent_hardener.models import (
     AgentConfig,
     AgentRunInput,
@@ -568,3 +570,20 @@ def test_a_replay_does_not_verify_the_tool_path(tmp_path: Path) -> None:
     asyncio.run(orchestrator.run_round())
 
     assert calls == []
+
+
+def test_a_round_that_stops_the_run_hands_back_the_rounds_already_finished(tmp_path: Path) -> None:
+    orchestrator = Orchestrator(_config(tmp_path), agent_adapter=ScenarioAdapter())
+    finished = SimpleNamespace(success=True)
+    outcomes: list[Any] = [finished, DefendersFailedError("every defender failed")]
+
+    async def run_round(**_kwargs: Any) -> Any:
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    orchestrator.run_round = run_round
+    with pytest.raises(DefendersFailedError) as exc_info:
+        asyncio.run(orchestrator.run_rounds(rounds=3))
+    assert exc_info.value.completed_rounds == [finished]

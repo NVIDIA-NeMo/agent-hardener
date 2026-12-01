@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from agent_hardener.errors import BenignSuiteError, SandboxProvisioningError
+from agent_hardener.errors import BenignSuiteError, DefendersFailedError, SandboxProvisioningError
 from agent_hardener.models import TargetInput, TracesConfig
 from agent_hardener.openshell.lifecycle import OpenShellCommandResult, SubprocessCommandRunner
 from agent_hardener.runtime import runner as runner_module
@@ -740,3 +740,29 @@ def test_termination_handling_is_a_noop_off_the_main_thread() -> None:
     worker.join()
 
     assert seen == [before]
+
+
+def test_a_stopped_run_still_reports_the_rounds_it_finished(monkeypatch: pytest.MonkeyPatch) -> None:
+    finished = [SimpleNamespace(success=True)]
+
+    class StoppingOrchestrator:
+        def __init__(self, _cfg: object, **_kwargs: object) -> None:
+            pass
+
+        async def run_rounds(self, **_kwargs: object) -> list:
+            error = DefendersFailedError("every defender failed")
+            error.completed_rounds = finished
+            raise error
+
+    monkeypatch.setattr("agent_hardener.runtime.runner.Orchestrator", StoppingOrchestrator)
+    mission = Mission.__new__(Mission)
+    mission.ctx = SimpleNamespace(session_config=None, rounds=3, mission_id="m")
+    mission._run_id = "r"
+    mission._openshell_uploader = mission._relay_uploader = mission._verify_tool_path = mission._sync_atof = None
+    mission._build_trace_provider = lambda: None
+    written: list[object] = []
+    mission._write_report = written.append
+
+    with pytest.raises(DefendersFailedError):
+        mission._harden()
+    assert written == [finished]

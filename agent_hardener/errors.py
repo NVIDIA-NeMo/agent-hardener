@@ -21,6 +21,7 @@ import logging
 import os
 import traceback
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,8 @@ class AgentHardenerError(RuntimeError):
     def __init__(self, message: str, *, remediation: str | None = None) -> None:
         super().__init__(message)
         self.remediation = self.default_remediation if remediation is None else remediation
+        #: The rounds finished before this error stopped the run, so their report is still written.
+        self.completed_rounds: list[Any] = []
 
 
 class ConfigError(AgentHardenerError):

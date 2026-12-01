@@ -34,7 +34,7 @@ from agent_hardener.bundle import write_hardened_bundle
 from agent_hardener.display.console import line_text
 from agent_hardener.display.final.render_plain import render_final_run_log
 from agent_hardener.display.final.render_rich import print_final_summary
-from agent_hardener.errors import AtofSyncError, BenignSuiteError, VictimUnavailableError
+from agent_hardener.errors import AgentHardenerError, AtofSyncError, BenignSuiteError, VictimUnavailableError
 from agent_hardener.events import EventType
 from agent_hardener.final_log.mitigations import build_mitigations
 from agent_hardener.final_log.validation_summary import build_validation
@@ -624,9 +624,20 @@ class Mission:
             sync_atof=self._sync_atof,
             trace_provider=self._build_trace_provider(),
         )
-        reports = asyncio.run(
-            orchestrator.run_rounds(rounds=self.ctx.rounds, mission_id=self.ctx.mission_id, run_id=self._run_id)
-        )
+        try:
+            reports = asyncio.run(
+                orchestrator.run_rounds(rounds=self.ctx.rounds, mission_id=self.ctx.mission_id, run_id=self._run_id)
+            )
+        except AgentHardenerError as exc:
+            # A round that stops the run must not take the earlier rounds' report with it.
+            if exc.completed_rounds:
+                self._write_report(exc.completed_rounds)
+            raise
+        self._write_report(reports)
+        return reports
+
+    def _write_report(self, reports: list[RoundReport]) -> None:
+        """Print the summary and persist the run's report artifacts for the rounds that finished."""
         # Always persist the full report to the run log (--verbose only controls inline detail). The
         # console summary is rendered here (not via an event) as a deliberate, bounded exception: it is a
         # one-shot terminal render that needs the full RoundReport objects, which don't fit the
@@ -653,7 +664,6 @@ class Mission:
         # scorecard. Written for every run that ran validators, including frozen validate-only runs.
         self._write_run_artifact("validation.json", lambda _run_dir: build_validation(reports))
         self._write_hardened_bundle()
-        return reports
 
     def _build_trace_provider(self) -> TraceProvider | None:
         """The configured trace provider, saving raw data under ``<run_dir>/traces/``.
