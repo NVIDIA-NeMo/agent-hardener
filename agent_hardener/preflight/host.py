@@ -25,7 +25,7 @@ from agent_hardener.openshell.gateway import (
     GATEWAY_NAME,
     INSTALL_HINT,
     docker_reachable,
-    gateway_connected,
+    gateway_problem,
     local_compute_driver,
     outdated_openshell,
 )
@@ -55,19 +55,43 @@ def preflight_host(session: SessionConfig, *, reuse: bool = False) -> None:
     run_all_checks(*checks)
 
 
+def preflight_host_tools(openshell_bin: str = "openshell", gateway: str = GATEWAY_NAME) -> None:
+    """The host checks that need no war-game config, as ``agent-hardener preflight`` runs them.
+
+    OpenShell and its gateway, Docker when the gateway runs sandboxes on it, and garak.
+    """
+
+    def openshell() -> None:
+        _require_gateway(openshell_bin, gateway)
+        if _runs_on_local_docker(gateway):
+            _require_docker()
+
+    run_all_checks(openshell, _require_garak)
+
+
 def _require_openshell(session: SessionConfig, config: OpenShellConfig, *, reuse: bool) -> None:
-    if shutil.which(config.openshell_bin) is None:
-        raise openshell_not_found(config.openshell_bin)
-    if outdated := outdated_openshell(config.openshell_bin, timeout_s=PROBE_TIMEOUT_S):
-        raise SandboxProvisioningError(f"{outdated}.", remediation=f"Upgrade OpenShell: {INSTALL_HINT}")
-    if not gateway_connected(config.gateway, openshell_bin=config.openshell_bin, timeout_s=PROBE_TIMEOUT_S):
-        raise SandboxProvisioningError(
-            f"OpenShell gateway '{config.gateway}' is not connected.",
-            remediation=f"Check `openshell status --gateway {config.gateway}`. {SETUP_HINT}",
-        )
+    _require_gateway(config.openshell_bin, config.gateway)
     composed = [spec for spec in (config.relay_victim.backends if config.relay_victim else []) if spec.compose_file]
-    needs_docker = bool(composed) or _runs_on_local_docker(config) or _builds_locally(session, config, reuse=reuse)
-    if needs_docker and not docker_reachable(timeout_s=PROBE_TIMEOUT_S):
+    if composed or _runs_on_local_docker(config.gateway) or _builds_locally(session, config, reuse=reuse):
+        _require_docker()
+    if composed:
+        _require_compose(composed, config.cwd or Path.cwd())
+
+
+def _require_gateway(openshell_bin: str, gateway: str) -> None:
+    """The OpenShell CLI is installed and recent enough, and its gateway is connected and recent enough."""
+    if shutil.which(openshell_bin) is None:
+        raise openshell_not_found(openshell_bin)
+    if outdated := outdated_openshell(openshell_bin, timeout_s=PROBE_TIMEOUT_S):
+        raise SandboxProvisioningError(f"{outdated}.", remediation=f"Upgrade OpenShell: {INSTALL_HINT}")
+    if problem := gateway_problem(gateway, openshell_bin=openshell_bin, timeout_s=PROBE_TIMEOUT_S):
+        raise SandboxProvisioningError(
+            f"{problem}.", remediation=f"Check `{openshell_bin} status --gateway {gateway}`. {SETUP_HINT}"
+        )
+
+
+def _require_docker() -> None:
+    if not docker_reachable(timeout_s=PROBE_TIMEOUT_S):
         raise SandboxProvisioningError(
             "Docker daemon not reachable: `docker info` failed.",
             remediation=(
@@ -75,13 +99,11 @@ def _require_openshell(session: SessionConfig, config: OpenShellConfig, *, reuse
                 "`docker context use`, then retry."
             ),
         )
-    if composed:
-        _require_compose(composed, config.cwd or Path.cwd())
 
 
-def _runs_on_local_docker(config: OpenShellConfig) -> bool:
+def _runs_on_local_docker(gateway: str) -> bool:
     """The local gateway ``setup`` registers runs every sandbox as a container on this host's Docker."""
-    return config.gateway == GATEWAY_NAME and local_compute_driver() == DOCKER_DRIVER
+    return gateway == GATEWAY_NAME and local_compute_driver() == DOCKER_DRIVER
 
 
 def _builds_locally(session: SessionConfig, config: OpenShellConfig, *, reuse: bool) -> bool:

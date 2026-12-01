@@ -44,9 +44,9 @@ class HostProbes:
         self.docker_probes += 1
         return self.docker_up
 
-    def gateway_connected(self, gateway: str, *, openshell_bin: str, timeout_s: float | None = None) -> bool:
+    def gateway_problem(self, gateway: str, *, openshell_bin: str, timeout_s: float | None = None) -> str | None:
         self.gateways.append((gateway, openshell_bin))
-        return self.gateway_up
+        return None if self.gateway_up else f"OpenShell gateway '{gateway}' is not connected"
 
     def outdated_openshell(self, openshell_bin: str, *, timeout_s: float | None = None) -> str | None:
         return self.outdated
@@ -62,7 +62,7 @@ def probes(monkeypatch: pytest.MonkeyPatch) -> HostProbes:
     scripted = HostProbes()
     monkeypatch.setattr(host.shutil, "which", scripted.which)
     monkeypatch.setattr(host, "docker_reachable", scripted.docker_reachable)
-    monkeypatch.setattr(host, "gateway_connected", scripted.gateway_connected)
+    monkeypatch.setattr(host, "gateway_problem", scripted.gateway_problem)
     monkeypatch.setattr(host, "outdated_openshell", scripted.outdated_openshell)
     monkeypatch.setattr(host, "resolve_compose_command", scripted.resolve_compose_command)
     monkeypatch.setattr(host, "local_compute_driver", lambda: scripted.driver)
@@ -278,3 +278,14 @@ def test_preflight_run_reports_a_host_and_a_model_failure_together(
         "2 checks failed:\n  1. docker down\n     → start Docker\n  2. judge key rejected\n     → set the judge key"
     )
     assert exc_info.value.remediation == "Fix each one above, then retry."
+
+
+def test_the_host_only_preflight_checks_the_default_gateway_and_garak(probes: HostProbes) -> None:
+    probes.driver = "docker"
+    probes.docker_up = False
+
+    with pytest.raises(SandboxProvisioningError, match="2 checks failed") as caught:
+        host.preflight_host_tools()
+    assert "Docker daemon not reachable" in str(caught.value)
+    assert "garak command not found" in str(caught.value)
+    assert probes.gateways == [("auto-defender", "openshell")]
