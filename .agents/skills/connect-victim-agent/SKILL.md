@@ -59,9 +59,7 @@ The user owns the Dockerfile. It must provide:
 
 1. **A `sandbox` user and group.** Without it the container crash-loops with "sandbox user not
    found in image".
-2. **`iproute2`** (the `ip` binary). Without it: "Network namespace creation failed ... trusted ip
-   helper not found".
-3. **A start command that works without the image's `ENV PATH`.** `openshell sandbox exec` replaces
+2. **A start command that works without the image's `ENV PATH`.** `openshell sandbox exec` replaces
    PATH, so spell the interpreter out in full: `/usr/local/bin/python /app/server.py` or
    `/app/.venv/bin/python -m pkg.serve`. With a venv, use a wrapper script, not a symlink, because a
    symlinked python misses `pyvenv.cfg`.

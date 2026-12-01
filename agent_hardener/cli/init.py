@@ -51,7 +51,7 @@ def init(
         "--dockerfile",
         help="Dockerfile that builds your agent's image (path within the project). Agent Hardener hardens "
         "the agent you ship, so it does not build one for you. Requires --binary. Your image must carry "
-        "a 'sandbox' user/group, iproute2, and whatever the start command needs on the default PATH "
+        "a 'sandbox' user/group and whatever the start command needs on the default PATH "
         "(setting ENV PATH is not enough) — answer '?' at the interactive prompt for the full contract.",
     ),
     start_command: str | None = typer.Option(

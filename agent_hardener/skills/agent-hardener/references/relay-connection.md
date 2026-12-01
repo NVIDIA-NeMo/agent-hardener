@@ -102,7 +102,7 @@ hold `llm` events beside the `tool` ones.
 
 The agent's Dockerfile must provide:
 
-- a `sandbox` user and group, and `iproute2`;
+- a `sandbox` user and group;
 - every binary the start command needs at a full path (OpenShell replaces `PATH`; symlink venv binaries into
   `/usr/local/bin` if needed);
 - the agent serving `GET /health` and OpenAI-style `POST /v1/chat/completions` on the manifest `port`.

@@ -503,7 +503,7 @@ def render_manifest_yaml(manifest: dict) -> str:
         "  # relay_artifacts: artifacts/relay  # where your agent writes events.atof.jsonl\n"
         "  # guardrails_tool: my_tool  # target tool name hint for the guardrails defender\n"
         "\n"
-        "  # Your image must provide: (1) a 'sandbox' user+group, (2) iproute2, and (3) any binary\n"
+        "  # Your image must provide: (1) a 'sandbox' user+group, and (2) any binary\n"
         "  # the start_command needs spelled out in full — OpenShell replaces the image's PATH,\n"
         "  # `openshell sandbox exec`, so symlink into /usr/local/bin if you install into a venv.\n"
         "  # Agent Hardener appends the aiohttp egress shim to your Dockerfile.\n"
