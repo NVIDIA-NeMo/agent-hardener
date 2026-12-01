@@ -19,13 +19,15 @@ import os
 import random
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import httpx
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Generator
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +185,39 @@ def _parse_retry_after(value: str) -> float | None:
 
 
 @dataclass
+class Deadline:
+    """The end of an operation that retries run inside: no wait runs past it, and it notes what made them wait."""
+
+    seconds: float
+    ends_at: float
+    rate_limited_by: str | None = None
+
+    def time_left(self) -> float:
+        return self.ends_at - time.monotonic()
+
+    def timeout_error(self, operation: str) -> TimeoutError:
+        """Why ``operation`` ran out of time, naming the rate limit it spent it waiting on."""
+        cause = f" while {self.rate_limited_by} was rate limiting its requests" if self.rate_limited_by else ""
+        return TimeoutError(f"{operation} hit its {self.seconds:.0f}s deadline{cause}")
+
+
+_deadline: ContextVar[Deadline | None] = ContextVar("agent_hardener_deadline", default=None)
+
+
+@contextmanager
+def deadline(seconds: float) -> Generator[Deadline]:
+    """Bound every retry wait inside the block to ``seconds`` from now; an inner block never outlasts an outer one."""
+    outer = _deadline.get()
+    ends_at = time.monotonic() + seconds
+    scope = outer if outer is not None and outer.ends_at <= ends_at else Deadline(seconds, ends_at)
+    token = _deadline.set(scope)
+    try:
+        yield scope
+    finally:
+        _deadline.reset(token)
+
+
+@dataclass
 class RetryState:
     """One request's retries so far: kept by a transport, updated by :meth:`RetryPolicy.next_delay`."""
 
@@ -239,6 +274,9 @@ class RetryPolicy:
         waited = state.rate_limit_waited
         retry_after = response.headers.get("retry-after")
         delay = min(retry_delay(state.rate_limit_retries, retry_after), budget - waited)
+        if (scope := _deadline.get()) is not None:
+            scope.rate_limited_by = f"{request.url.host} (HTTP {response.status_code})"
+            delay = min(delay, scope.time_left())
         if delay <= 0:
             logger.warning(
                 "%s still rate limited (HTTP %s) after waiting %.0fs; giving up",

@@ -7,11 +7,12 @@ import asyncio
 import time
 from typing import Any
 
+import httpx
 import pytest
 
 from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.models import AgentConfig, AgentRunInput, TargetInput
-from agent_hardener.rate_limits import RateLimitError
+from agent_hardener.rate_limits import AsyncRetryTransport, RateLimitError, RetryPolicy
 from agent_hardener.runtime.adapters import HTTPAgentRunner, InProcessAgentRunner, RoutingAgentRunner, _run_url
 
 
@@ -40,7 +41,26 @@ def test_in_process_adapter_enforces_timeout(monkeypatch: Any) -> None:
     output = asyncio.run(InProcessAgentRunner().run(agent, _request()))
 
     assert output.ok is False
-    assert output.error == "TimeoutError"
+    assert output.error == "agent slow hit its 0s deadline"
+
+
+def test_a_timeout_names_the_rate_limit_the_agent_spent_its_time_waiting_on(monkeypatch: Any) -> None:
+    async def throttled_run(request: AgentRunInput, agent: AgentConfig) -> dict[str, str]:
+        limited = httpx.MockTransport(lambda _request: httpx.Response(429, json={"title": "Too Many Requests"}))
+        transport = AsyncRetryTransport(limited, policy=RetryPolicy(rate_limit_budget_s=0.01))
+        async with httpx.AsyncClient(transport=transport) as client:
+            await client.post("https://victim.test/chat")
+        await asyncio.sleep(1)
+        return {"summary": "too late"}
+
+    monkeypatch.setattr("agent_hardener.runtime.adapters.load_run_callable", lambda _reference: throttled_run)
+    agent = AgentConfig(name="replay", role="validator", timeout_seconds=0.2)
+
+    output = asyncio.run(InProcessAgentRunner().run(agent, _request()))
+
+    assert (
+        output.error == "agent replay hit its 0s deadline while victim.test (HTTP 429) was rate limiting its requests"
+    )
 
 
 def test_in_process_adapter_reraises_rate_limit_errors(monkeypatch: Any) -> None:

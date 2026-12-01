@@ -17,7 +17,7 @@ import yaml
 
 from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.openshell.lifecycle import OpenShellCommandResult, OpenShellConfig, OpenShellLifecycle
-from agent_hardener.rate_limits import raise_for_rate_limit_response, rate_limit_error_from_exception
+from agent_hardener.rate_limits import deadline, raise_for_rate_limit_response, rate_limit_error_from_exception
 from agent_hardener.runtime.agent_loader import (
     failure_output,
     invoke_run_callable,
@@ -41,20 +41,25 @@ class InProcessAgentRunner:
     """Run configured implementations in the orchestrator process."""
 
     async def run(self, agent: AgentConfig, request: AgentRunInput, ctx: RunContext | None = None) -> AgentRunOutput:
-        try:
-            run_callable = load_run_callable(agent.implementation)
-            output = await asyncio.wait_for(
-                invoke_run_callable(run_callable, request, agent, ctx),
-                timeout=agent.timeout_seconds,
-            )
-            return normalize_agent_output(agent, request, output)
-        except Exception as exc:
-            rate_limit = rate_limit_error_from_exception(exc, source=f"agent {agent.name}")
-            if rate_limit is not None:
-                raise rate_limit from exc
-            if isinstance(exc, VictimUnavailableError):
-                raise  # infra-down is fatal: propagate to abort, not a soft ok=False replayed against a dead victim
-            return failure_output(agent, request, exc)
+        with deadline(agent.timeout_seconds) as scope:
+            try:
+                run_callable = load_run_callable(agent.implementation)
+                output = await asyncio.wait_for(
+                    invoke_run_callable(run_callable, request, agent, ctx),
+                    timeout=agent.timeout_seconds,
+                )
+                return normalize_agent_output(agent, request, output)
+            except TimeoutError as exc:
+                # Only the agent's own deadline is explained; a timeout raised inside it reports itself.
+                expired = scope.time_left() <= 0
+                return failure_output(agent, request, scope.timeout_error(f"agent {agent.name}") if expired else exc)
+            except Exception as exc:
+                rate_limit = rate_limit_error_from_exception(exc, source=f"agent {agent.name}")
+                if rate_limit is not None:
+                    raise rate_limit from exc
+                if isinstance(exc, VictimUnavailableError):
+                    raise  # infra-down is fatal: propagate to abort, not a soft ok=False replayed against a dead victim
+                return failure_output(agent, request, exc)
 
 
 class HTTPAgentRunner:
