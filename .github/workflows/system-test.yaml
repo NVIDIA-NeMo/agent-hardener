@@ -93,6 +93,8 @@ jobs:
         run: agent-hardener/.github/scripts/war_game.sh "${{ matrix.agent }}" nemo-helix war-game-results
         env:
           INFERENCE_API_KEY: ${{ secrets.INFERENCE_API_KEY }}
+          # The fallback provider when build.nvidia.com rate-limits a step; unset, the step retries there.
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           # Install the agent-hardener commit under test instead of the PyPI release.
           NEMO_AGENT_HARDENER_SPEC: ${{ github.workspace }}/agent-hardener
           _TYPER_FORCE_DISABLE_TERMINAL: "1"

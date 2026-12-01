@@ -44,6 +44,35 @@ log() { printf '\n==> %s\n' "$*"; }
 
 # How long to wait before a provider-limited step runs again: past the per-minute window of the shared key.
 PROVIDER_RETRY_WAIT_S=${PROVIDER_RETRY_WAIT_S:-120}
+PROVIDER=build.nvidia.com
+VICTIM_SECRET=INFERENCE_API_KEY
+
+# A provider-limited step runs again once. With an OpenRouter key it moves every model and the victim
+# there, whose rate limit is separate from the shared build.nvidia.com key; without one it waits and
+# retries on the same key.
+switch_provider() {
+    if [[ -z ${OPENROUTER_API_KEY:-} || $PROVIDER == openrouter.ai ]]; then
+        log "The model provider was busy; retrying in ${PROVIDER_RETRY_WAIT_S}s"
+        sleep "$PROVIDER_RETRY_WAIT_S"
+        return
+    fi
+    log "build.nvidia.com was rate limiting; moving the war-game to OpenRouter"
+    PROVIDER=openrouter.ai
+    INFERENCE_HOST=openrouter.ai
+    INFERENCE_BASE_URL=https://openrouter.ai/api/v1
+    # The only Nemotron the OpenRouter key allows; served there, it answers fast and calls tools.
+    VICTIM_MODEL=nvidia/nemotron-3-ultra-550b-a55b
+    printf '%s' "$OPENROUTER_API_KEY" | nemo secrets create openrouter-key --from-file - --workspace default
+    # A custom endpoint names its own key Secret; the guardrail judge follows the analysis model.
+    MODEL_FLAGS=(
+        --attack-model "$VICTIM_MODEL" --attack-base-url "$INFERENCE_BASE_URL" --attack-key-secret openrouter-key
+        --analysis-model "$VICTIM_MODEL" --analysis-base-url "$INFERENCE_BASE_URL" --analysis-key-secret openrouter-key
+    )
+    # The victim reads INFERENCE_API_KEY; the platform started with the build.nvidia.com one in its
+    # environment, so the victim's key comes from the stored Secret instead.
+    VICTIM_SECRET=INFERENCE_API_KEY=default/openrouter-key
+    init_victim
+}
 
 start_platform() {
     log "Starting NeMo Helix"
@@ -79,7 +108,7 @@ init_project() {
     nemo agent-hardener init --project-dir "$EXAMPLES_DIR/$MANIFEST" --name "$MANIFEST" \
         --harness "$harness" --relay-confirmed --yes \
         --start-command "/usr/local/bin/python /app/server.py" --binary "/usr/local/bin/python*" \
-        --secrets INFERENCE_API_KEY --egress "$INFERENCE_HOST" \
+        --secrets "$VICTIM_SECRET" --egress "$INFERENCE_HOST" \
         --env "INFERENCE_BASE_URL=$INFERENCE_BASE_URL" --env "INFERENCE_MODEL=$VICTIM_MODEL" \
         "${MODEL_FLAGS[@]}"
 }
@@ -148,6 +177,15 @@ dump_synth_log() {
     tail -n 200 "$synth_log"
 }
 
+init_victim() {
+    log "Initialising the $AGENT victim on $PROVIDER"
+    case $AGENT in
+        langgraph | langchain) init_project "$AGENT" ;;
+        relay) init_relay ;;
+        *) echo "Unknown agent: $AGENT" >&2; exit 2 ;;
+    esac
+}
+
 run_war_game() {
     nemo agent-hardener run --manifest-id "$MANIFEST" --attack-intensity "$ATTACK_INTENSITY" >"$OUT_DIR/run.json"
 }
@@ -165,19 +203,13 @@ main() {
     register_provider
     setup_agent_hardener
 
-    log "Initialising the $AGENT victim"
-    case $AGENT in
-        langgraph | langchain) init_project "$AGENT" ;;
-        relay) init_relay ;;
-        *) echo "Unknown agent: $AGENT" >&2; exit 2 ;;
-    esac
+    init_victim
 
     log "Synthesising the benign suite"
     if ! nemo agent-hardener synth-benign --manifest-id "$MANIFEST" --no-interactive; then
         dump_synth_log
         provider_limited_synth || return 1
-        log "The model provider was busy; synthesising again in ${PROVIDER_RETRY_WAIT_S}s"
-        sleep "$PROVIDER_RETRY_WAIT_S"
+        switch_provider
         nemo agent-hardener synth-benign --manifest-id "$MANIFEST" --no-interactive || { dump_synth_log; return 1; }
     fi
 
@@ -186,11 +218,12 @@ main() {
     local status=0
     run_war_game || status=$?
     if [[ $status -ne 0 && $(run_error_category) == model_unavailable ]]; then
-        log "The model provider was busy; running the war-game again in ${PROVIDER_RETRY_WAIT_S}s"
-        sleep "$PROVIDER_RETRY_WAIT_S"
+        switch_provider
         status=0
         run_war_game || status=$?
     fi
+    echo "$PROVIDER" >"$OUT_DIR/provider.txt"
+    [[ -n ${GITHUB_STEP_SUMMARY:-} ]] && echo "War-game ($AGENT) models served by $PROVIDER" >>"$GITHUB_STEP_SUMMARY"
     # garak logs its errors (a failing red-team model, an unreachable target) only here, not in the run-logs.
     cp "${XDG_DATA_HOME:-$HOME/.local/share}/garak/garak.log" "$OUT_DIR/" 2>/dev/null || true
     collect_results
