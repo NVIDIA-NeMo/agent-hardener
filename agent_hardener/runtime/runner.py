@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import json
 import logging
 import signal
@@ -43,6 +42,12 @@ from agent_hardener.loggers import FILE_ONLY, EventBus, capture_run_log, emit_ev
 from agent_hardener.models import AgentRunInput, RelayVictimSpec
 from agent_hardener.openshell.lifecycle import OpenShellLifecycle, SubprocessCommandRunner
 from agent_hardener.openshell.relay_victim import RELAY_PLUGINS_UPLOAD_DEST
+from agent_hardener.openshell.victim_fingerprint import (
+    agent_fingerprint,
+    read_fingerprint,
+    recorded_victim_image,
+    write_fingerprint,
+)
 from agent_hardener.preflight.relay import (
     RELAY_PROBE_PROMPT,
     RELAY_PROBE_TIMEOUT_SECONDS,
@@ -59,7 +64,6 @@ from agent_hardener.swarm_tracker import (
     TRACES,
     RunLayout,
     agent_fingerprint_path,
-    read_victim_image,
     victim_active_state_dir,
 )
 from agent_hardener.tools.openshell import (
@@ -75,7 +79,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from agent_hardener.models import AgentConfig, AttackRecord, RoundReport, SessionConfig
-    from agent_hardener.openshell.lifecycle import OpenShellConfig
     from agent_hardener.traces import TraceProvider
 
 
@@ -121,55 +124,6 @@ def _log_event(event: str, payload: dict[str, Any]) -> None:
 def _is_smart_benign(agent: AgentConfig) -> bool:
     """True when a benign validator is backed by the smart benign package."""
     return (agent.implementation or "").startswith(SMART_BENIGN_IMPL_PREFIX)
-
-
-def recorded_victim_image(session_config: SessionConfig, config: OpenShellConfig) -> str | None:
-    """The image recorded for this sandbox, when no image is configured and the agent has not changed since.
-
-    A ``--reuse`` of a Ready sandbox adopts it instead of building, so a host without Docker can reuse a
-    sandbox it created from a pre-built image.
-    """
-    if config.image is not None:
-        return None
-    cwd = config.cwd or Path.cwd()
-    recorded = read_victim_image(cwd, config.sandbox)
-    if recorded is None:
-        return None
-    fingerprint = _agent_fingerprint(session_config, replace(config, image=recorded))
-    return recorded if _read_fingerprint(agent_fingerprint_path(cwd, config.sandbox)) == fingerprint else None
-
-
-def _agent_fingerprint(session_config: SessionConfig, openshell_config: OpenShellConfig) -> str:
-    """Deterministic identity of the agent a sandbox should be running.
-
-    Combines the victim's workflow config contents with the sandbox name, start
-    command, build context, and pre-built image. Recorded when we build a sandbox and re-checked
-    on ``--reuse`` so a different agent under the same sandbox name is detected.
-    """
-    h = hashlib.sha256()
-    parts = [openshell_config.sandbox, openshell_config.start_command, str(openshell_config.build_context or "")]
-    if openshell_config.image:
-        parts.append(openshell_config.image)
-    for part in parts:
-        h.update((part or "").encode("utf-8"))
-        h.update(b"\x00")
-    workflow = session_config.target.agent_relay_plugins
-    if workflow:
-        with contextlib.suppress(OSError):
-            h.update(Path(workflow).read_bytes())
-    return h.hexdigest()[:16]
-
-
-def _read_fingerprint(path: Path) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return None
-
-
-def _write_fingerprint(path: Path, fingerprint: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(fingerprint + "\n", encoding="utf-8")
 
 
 #: Ways a run ends other than Ctrl-C: ``kill`` or a supervisor's stop (TERM), a closed terminal or dropped
@@ -402,11 +356,11 @@ class Mission:
         # --reuse only sets skip_initial_up, which matches by sandbox NAME. Gate reuse on an agent
         # fingerprint (workflow + start command + build context + image) so a different agent under the same
         # name forces a rebuild instead of probing the wrong victim.
-        fp = _agent_fingerprint(cfg, base_config)
+        fp = agent_fingerprint(cfg, base_config)
         fp_path = agent_fingerprint_path(base_config.cwd or Path.cwd(), base_config.sandbox)
         if self._adopted_image:
             self._announce(f"Reusing the pre-built victim image recorded for this sandbox: {self._adopted_image}")
-        fingerprint_ok = _read_fingerprint(fp_path) == fp
+        fingerprint_ok = read_fingerprint(fp_path) == fp
         # A rotated API key leaves the provider (and every sandbox started under it) holding the old one.
         credentials_drift = self._lifecycle.credentials_drift()
         reuse_ok = self.ctx.skip_initial_up and fingerprint_ok and credentials_drift is None
@@ -428,7 +382,7 @@ class Mission:
             self._detail(result.output)
             self._announce("Sandbox ready", level="ok", elapsed=elapsed())
             self._announce(f"sandbox {self._base_config.sandbox}", level="detail")
-            _write_fingerprint(fp_path, fp)
+            write_fingerprint(fp_path, fp)
         else:
             # ``up`` is what starts the forward, so a reused sandbox checks it holds its port: otherwise the
             # health check and Relay probe below reach whatever else does, and pass or fail on its behalf.

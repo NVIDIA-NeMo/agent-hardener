@@ -29,8 +29,8 @@ from agent_hardener.openshell.gateway import (
     local_compute_driver,
     outdated_openshell,
 )
+from agent_hardener.openshell.victim_fingerprint import recorded_victim_image
 from agent_hardener.providers.backends import compose_file_path, resolve_compose_command
-from agent_hardener.runtime.runner import recorded_victim_image
 from agent_hardener.tools.openshell import openshell_config, sandbox_is_ready
 
 if TYPE_CHECKING:
