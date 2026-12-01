@@ -125,6 +125,8 @@ class DefenderAnalysis(AgentHardenerModel):
     artifacts: list[Artifact] = Field(default_factory=list)
     error: str | None = None
     attack_prompt: str | None = None
+    #: Why the defender did not apply to this attack. With ``ok`` False it abstained; ``error`` says it failed.
+    not_applicable: str | None = None
 
 
 class DefendersManagerOutput(AgentHardenerModel):

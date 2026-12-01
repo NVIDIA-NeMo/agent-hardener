@@ -234,7 +234,10 @@ def _defender_table(defenders: list[dict[str, Any]]) -> Table:
     for row in rows:
         cells: list[Any] = [
             row.name,
-            Text(f"{row.succeeded}/{row.runs}", style="green" if row.succeeded == row.runs else "red"),
+            Text(
+                f"{row.succeeded}/{row.runs}" + (f", {row.skipped} skipped" if row.skipped else ""),
+                style="green" if row.succeeded == row.runs else "red",
+            ),
             Text(row.defenses, style="dim" if row.defenses == "none" else ""),
             row.targets,
         ]

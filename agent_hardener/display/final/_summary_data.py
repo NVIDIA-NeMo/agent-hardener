@@ -234,6 +234,7 @@ class DefenderRow:
     name: str
     runs: int
     succeeded: int
+    skipped: int
     defenses: str
     targets: str
     error: str | None
@@ -272,6 +273,11 @@ def _defenses_text(records: list[dict[str, Any]]) -> str:
     return ", ".join(parts) or "none"
 
 
+def is_skipped(defender: dict[str, Any]) -> bool:
+    """A defender record for an attack it did not apply to: neither a success nor a failure."""
+    return bool(defender.get("not_applicable"))
+
+
 def defender_rows(defenders: list[dict[str, Any]]) -> list[DefenderRow]:
     """Group defender records by defender, in first-seen order, and say what each one added and where."""
     grouped: dict[str, list[dict[str, Any]]] = {}
@@ -289,8 +295,9 @@ def defender_rows(defenders: list[dict[str, Any]]) -> list[DefenderRow]:
         rows.append(
             DefenderRow(
                 name=name,
-                runs=len(records),
+                runs=sum(1 for record in records if not is_skipped(record)),
                 succeeded=sum(1 for record in records if record.get("ok", True)),
+                skipped=sum(1 for record in records if is_skipped(record)),
                 defenses=_defenses_text(records),
                 targets=", ".join(sorted(tools)),
                 error=errors[0] if errors else None,

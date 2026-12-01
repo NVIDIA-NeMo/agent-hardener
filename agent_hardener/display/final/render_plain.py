@@ -11,6 +11,7 @@ from typing import Any
 from agent_hardener.display.final._summary_data import (
     collect_defenders,
     collect_validators,
+    is_skipped,
     session_overview,
     validator_summary,
 )
@@ -138,7 +139,7 @@ def _render_comparison_policy_lines(report: dict[str, Any]) -> list[str]:
     patches = policy_patches(iteration)
     openshell_patches = [patch for patch in patches if patch.get("type") == "openshell_policy_candidate"]
     workflow_patches = [patch for patch in patches if patch.get("type") == "victim_workflow_candidate"]
-    defenders = iteration_defenders(iteration)
+    defenders = [defender for defender in iteration_defenders(iteration) if not is_skipped(defender)]
     defender_successes = sum(1 for defender in defenders if defender.get("ok", True))
     lines = [
         "     policy/workflow: "

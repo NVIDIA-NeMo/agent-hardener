@@ -129,6 +129,10 @@ def test_abstentions_are_reported_once_and_not_as_errors() -> None:
     assert output.ok is False
     assert output.error is None
     assert output.not_applicable == ["Agent defender did not apply: out_of_scope: no network signature"]
+    # Each skipped run is still recorded, so the report can count it.
+    assert [(a.ok, a.error, a.not_applicable) for a in output.analyses] == [
+        (False, None, "out_of_scope: no network signature")
+    ] * 2
 
 
 def test_a_defender_failing_on_every_record_is_reported_once() -> None:

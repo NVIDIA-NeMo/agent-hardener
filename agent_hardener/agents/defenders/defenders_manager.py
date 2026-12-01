@@ -219,20 +219,19 @@ class DefendersManager:
 
         for (defender, inp), result in zip(task_meta, results, strict=True):
             if isinstance(result, BaseException) or not result.ok:
-                if not isinstance(result, BaseException) and result.not_applicable:
-                    not_applicable.append(f"Agent {defender.name} {why_no_mitigation(result)}")
-                    continue
-                error = (
+                abstained = None if isinstance(result, BaseException) else result.not_applicable
+                reason = (
                     f"raised exception: {result}" if isinstance(result, BaseException) else why_no_mitigation(result)
                 )
-                errors.append(f"Agent {defender.name} {error}")
-                # Recorded, not dropped: the final report counts a defender's runs from these records.
+                (not_applicable if abstained else errors).append(f"Agent {defender.name} {reason}")
+                # Recorded, not dropped: the final report counts a defender's runs and skips from these records.
                 analyses.append(
                     DefenderAnalysis(
                         agent_id=defender.agent_id,
                         agent_name=defender.name,
                         ok=False,
-                        error=error,
+                        error=None if abstained else reason,
+                        not_applicable=abstained,
                         metadata={"attacked_tool": inp.attacked_tool},
                         attack_prompt=inp.attack_prompt,
                     )

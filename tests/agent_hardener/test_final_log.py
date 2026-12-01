@@ -1132,6 +1132,16 @@ def test_summary_data_durations_logs_dir_and_other_changes() -> None:
     assert [row.defenses for row in rows] == ["1 other change", "none"]
 
 
+def test_skipped_defender_runs_are_neither_successes_nor_failures() -> None:
+    records = [
+        {"agent_name": "policy", "ok": True},
+        {"agent_name": "policy", "ok": False, "not_applicable": "out_of_scope: no host"},
+        {"agent_name": "policy", "ok": False, "error": "failed: 401"},
+    ]
+    [row] = defender_rows(records)
+    assert (row.succeeded, row.runs, row.skipped) == (1, 2, 1)
+
+
 def test_overview_outcome_columns() -> None:
     def validator(kind: str, **metadata: int) -> dict[str, Any]:
         return {"agent_name": kind, "kind": kind, "metadata": metadata}
