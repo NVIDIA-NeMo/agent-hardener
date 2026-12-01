@@ -8,7 +8,7 @@ from __future__ import annotations
 from time import perf_counter
 from typing import TYPE_CHECKING, cast
 
-from agent_hardener.agents.validators.trace_step import open_window
+from agent_hardener.agents.validators.trace_step import TraceWindow, open_window
 from agent_hardener.concurrency import concurrency_limit, gather_limited_ordered
 from agent_hardener.errors import GuardrailJudgeError, VictimUnavailableError
 from agent_hardener.events import EventType
@@ -99,7 +99,7 @@ class ValidationStage:
         rails = self.config.target.agent_relay_plugins
         # The round's rails live in the run's copy; the configured file is only the seed.
         guarded = guarded_tools(read_plugins_document(current_victim_file(ctx.run_dir, rails) if rails else None))
-        unscored, judged = judge_failures(await window.traces(), guarded) if window is not None else (0, 0)
+        unscored, judged = await _judge_counts(window, guarded, recorder.logger)
         phase_duration = perf_counter() - phase_started_at
         recorder.emit(
             EventType.PHASE_COMPLETED,
@@ -128,6 +128,18 @@ def judge_failures(traces: list[AgentTrace], guarded: set[str]) -> tuple[int, in
         1 for trace in traces for call in trace.tool_calls if any(same_tool(call.name, tool) for tool in guarded)
     )
     return unscored, max(judged, unscored)
+
+
+async def _judge_counts(window: TraceWindow | None, guarded: set[str], logger: logging.Logger) -> tuple[int, int]:
+    """:func:`judge_failures` over the validators' traces; a failed trace read skips the check, not the round."""
+    if window is None:
+        return 0, 0
+    try:
+        traces = await window.traces()
+    except Exception:
+        logger.warning("could not read the validators' traces; skipping the guardrail judge check", exc_info=True)
+        return 0, 0
+    return judge_failures(traces, guarded)
 
 
 def _check_judge(unscored: int, judged: int, logger: logging.Logger) -> None:

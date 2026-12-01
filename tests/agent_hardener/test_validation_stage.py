@@ -146,3 +146,17 @@ def test_traffic_before_the_stage_does_not_count(rails: Path) -> None:
     stage, ctx, defense = _stage(_passing_validator, FakeTraceProvider(batches=[earlier, []]), rails)
     asyncio.run(stage.run(ctx, defense, cast("Any", None)))
     ctx.recorder.logger.warning.assert_not_called()
+
+
+class _TracesGoneAfterOpen(FakeTraceProvider):
+    def get_traces(self) -> list[AgentTrace]:
+        if self.calls:
+            raise ConnectionError("trace store unavailable")
+        return super().get_traces()
+
+
+def test_a_failed_trace_read_skips_the_judge_check_and_keeps_the_reports(rails: Path) -> None:
+    stage, ctx, defense = _stage(_passing_validator, _TracesGoneAfterOpen(), rails)
+    reports = asyncio.run(stage.run(ctx, defense, cast("Any", None)))
+    assert [r.ok for r in reports] == [True]
+    assert "skipping the guardrail judge check" in ctx.recorder.logger.warning.call_args.args[0]
