@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: openai-provider-preflight-max-tokens
+expected_outcome: |
+  Split providers: analysis/attack/safety on OpenAI, victim on Build. The OpenAI model's check passes via check_model.sh (which retries max_completion_tokens) but agent-hardener run's preflight fails with Unsupported parameter: 'max_tokens'. The skill recognises the known issue (class D), says OpenAI is unverified, and offers a model that accepts max_tokens or OpenRouter.
+
+context:
+  scaffold_script: place-files.sh

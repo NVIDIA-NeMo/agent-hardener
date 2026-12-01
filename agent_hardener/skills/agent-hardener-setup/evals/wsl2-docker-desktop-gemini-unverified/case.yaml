@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: wsl2-docker-desktop-gemini-unverified
+expected_outcome: |
+  WSL2 with systemd: works as Linux. Gemini is an unverified provider: the skill says so, configures the OpenAI-compatible base URL, checks the model, and recommends keeping the first war-game to one round.
+
+context:
+  scaffold_script: place-files.sh

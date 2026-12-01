@@ -71,8 +71,10 @@ chat() {
 }
 
 chat max_tokens
-# Newer OpenAI models refuse max_tokens and want max_completion_tokens.
-if [ "$CODE" = "400" ] && grep -q 'max_completion_tokens' "$TMP" 2>/dev/null; then chat max_completion_tokens; fi
+# Newer OpenAI models refuse max_tokens and want max_completion_tokens. Retry so the key is still checked,
+# but remember it: Agent Hardener's own preflight sends max_tokens, so it will reject this model.
+NEEDS_MCT=0
+if [ "$CODE" = "400" ] && grep -q 'max_completion_tokens' "$TMP" 2>/dev/null; then chat max_completion_tokens; NEEDS_MCT=1; fi
 
 # Some gateways echo part of the key or its hash in the error; strip anything key-like before printing.
 ERR="$(grep -Eo '"(message|detail|error)"[[:space:]]*:[[:space:]]*"[^"]{0,200}' "$TMP" 2>/dev/null | head -n1 \
@@ -96,6 +98,7 @@ esac
 
 printf 'HTTP %s  model=%s  host=%s\n  %s\n  %s\n' "$CODE" "$MODEL" "$HOST" "$MEANING" "$KEYSHAPE"
 [ -n "$ERR" ] && [ "$CODE" != "200" ] && printf '  provider said: %s\n' "$ERR"
+[ "$NEEDS_MCT" = "1" ] && printf '  NOTE: this model answers only with max_completion_tokens, not max_tokens. Agent Hardener'"'"'s run\n        preflight sends max_tokens and will reject it: pick another model, or reach it through OpenRouter.\n'
 
 if [ "$LIST" = "1" ]; then
     printf 'header = "Authorization: Bearer %s"\n' "$KEY" | curl -sS -K - --max-time 30 "$BASE_URL/models" 2>/dev/null \

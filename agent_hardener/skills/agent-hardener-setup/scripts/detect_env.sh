@@ -41,11 +41,19 @@ else
 fi
 DISK_GB="$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print int($4/1048576)}')"
 WSL=0; grep -qi microsoft /proc/version 2>/dev/null && WSL=1
+GLIBC=""
+if [ "$OS" = "Linux" ]; then
+    GLIBC="$( (getconf GNU_LIBC_VERSION 2>/dev/null || ldd --version 2>/dev/null | head -n1) | grep -Eo '[0-9]+\.[0-9]+' | head -n1)"
+fi
+CONTAINER=0
+if [ -f /.dockerenv ] || [ -f /run/.containerenv ] || grep -qE '(docker|kubepods|containerd|lxc)' /proc/1/cgroup 2>/dev/null; then
+    CONTAINER=1
+fi
 SSH_SESSION=0; [ -n "${SSH_CONNECTION:-}" ] && SSH_SESSION=1
 
 # ── docker ───────────────────────────────────────────────────────────────────────────────────────────
 D_CLI=0; D_CONTEXT=""; D_ENDPOINT=""; D_REACHABLE=0; D_ERROR=""; D_RUNTIME="unknown"; D_MEM_GB=""; D_SERVER=""
-D_ROOTLESS=0; D_COMPOSE=""
+D_ROOTLESS=0; D_COMPOSE=""; D_CONTEXTS=""
 if have docker; then
     D_CLI=1
     D_CONTEXT="$(run_t 10 docker context show)"
@@ -76,7 +84,10 @@ if have docker; then
     esac
     [ "$D_ROOTLESS" = "1" ] && [ "$D_RUNTIME" = "engine" ] && D_RUNTIME="rootless"
     if run_t 10 docker compose version >/dev/null; then D_COMPOSE="plugin"; elif have docker-compose; then D_COMPOSE="standalone"; fi
+    # Every context, so a working one that isn't active (rootless, colima, …) is visible.
+    D_CONTEXTS="$(run_t 10 docker context ls --format '{{.Name}}={{.DockerEndpoint}}' | tr '\n' ' ' | sed 's/ *$//')"
 fi
+ROOTLESS_SOCKET=0; [ -S "/run/user/$(id -u)/docker.sock" ] && ROOTLESS_SOCKET=1
 D_GROUP=0; id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker && D_GROUP=1
 COLIMA_MEM_GB=""
 if have colima; then
@@ -108,14 +119,26 @@ fi
 if [ "$OS" = "Darwin" ]; then
     have brew && OS_SERVICE="$(run_t 15 brew services list | awk '/openshell/ {print $2}' | head -n1)"
 elif have systemctl; then
-    OS_SERVICE="$(run_t 10 systemctl --user is-active openshell-gateway)"
+    OS_SERVICE="$(XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" run_t 10 systemctl --user is-active openshell-gateway)"
+fi
+SUPERVISOR_IMAGE=""
+if [ -n "$OS_VER" ] && [ "$D_REACHABLE" = "1" ]; then
+    if run_t 10 docker image inspect "ghcr.io/nvidia/openshell/supervisor:$OS_VER" >/dev/null; then SUPERVISOR_IMAGE="present"; else SUPERVISOR_IMAGE="missing"; fi
 fi
 OS_OLD_STATE=0
 [ -d "$HOME/.local/state/openshell" ] && [ -n "$OS_VER" ] && case "$OS_VER" in 0.0.*) OS_OLD_STATE=1 ;; esac
 
 # ── linux service manager ────────────────────────────────────────────────────────────────────────────
-SYSTEMD_USER=0; LINGER=""
-if [ "$OS" = "Linux" ] && have systemctl && run_t 5 systemctl --user show-environment >/dev/null; then SYSTEMD_USER=1; fi
+SYSTEMD_USER=0; LINGER=""; XDG_MISSING=0
+if [ "$OS" = "Linux" ] && have systemctl; then
+    if run_t 5 systemctl --user show-environment >/dev/null; then
+        SYSTEMD_USER=1
+    elif [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ] \
+        && XDG_RUNTIME_DIR="/run/user/$(id -u)" run_t 5 systemctl --user show-environment >/dev/null; then
+        # The user manager runs, but this shell lacks XDG_RUNTIME_DIR: `systemctl --user` needs it exported.
+        SYSTEMD_USER=1; XDG_MISSING=1
+    fi
+fi
 if have loginctl; then LINGER="$(run_t 5 loginctl show-user "$(id -un)" -p Linger | cut -d= -f2)"; fi
 
 # ── python / uv / helix / agent-hardener ─────────────────────────────────────────────────────────────
@@ -158,17 +181,35 @@ port_owner() {
     printf '%s' "$out"
 }
 
+# ── blockers: platform facts no install can fix ───────────────────────────────────────────────────────
+BLOCKERS=""
+add_blocker() { BLOCKERS="${BLOCKERS:+$BLOCKERS, }\"$1\""; }
+[ "$OS" = "Darwin" ] && [ "$ARCH" = "x86_64" ] && add_blocker "intel-macos: OpenShell publishes no Intel macOS build"
+if [ -n "$GLIBC" ]; then
+    major="${GLIBC%%.*}"; minor="${GLIBC#*.}"
+    if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 28 ]; }; then
+        add_blocker "glibc-$GLIBC: OpenShell's Linux packages need glibc 2.28 or newer"
+    fi
+fi
+[ "$OS" = "Linux" ] && [ "$SYSTEMD_USER" = "0" ] && [ -z "$OS_SERVICE" ] \
+    && add_blocker "no-user-systemd: the OpenShell gateway runs as a systemd user service"
+case "$D_ENDPOINT" in ssh://*|tcp://*) add_blocker "remote-docker: the OpenShell gateway needs a local Docker daemon" ;; esac
+
 # ── emit ─────────────────────────────────────────────────────────────────────────────────────────────
 printf '{\n'
-printf '  "host": {"os": %s, "os_version": %s, "arch": %s, "memory_gb": %s, "free_disk_gb": %s, "wsl": %s, "ssh_session": %s},\n' \
-    "$(str "$OS")" "$(str "$OS_VERSION")" "$(str "$ARCH")" "$(num "$MEM_GB")" "$(num "$DISK_GB")" "$(bool $WSL)" "$(bool $SSH_SESSION)"
-printf '  "docker": {"cli": %s, "context": %s, "endpoint": %s, "runtime": %s, "reachable": %s, "error": %s, "server_version": %s, "daemon_memory_gb": %s, "colima_memory_gb": %s, "user_in_docker_group": %s, "compose": %s},\n' \
+printf '  "blockers": [%s],\n' "$BLOCKERS"
+printf '  "host": {"os": %s, "os_version": %s, "arch": %s, "glibc": %s, "container": %s, "memory_gb": %s, "free_disk_gb": %s, "wsl": %s, "ssh_session": %s},\n' \
+    "$(str "$OS")" "$(str "$OS_VERSION")" "$(str "$ARCH")" "$(str "$GLIBC")" "$(bool $CONTAINER)" "$(num "$MEM_GB")" "$(num "$DISK_GB")" "$(bool $WSL)" "$(bool $SSH_SESSION)"
+printf '  "docker": {"cli": %s, "context": %s, "endpoint": %s, "runtime": %s, "reachable": %s, "error": %s, "server_version": %s, "daemon_memory_gb": %s, "colima_memory_gb": %s, "user_in_docker_group": %s, "compose": %s, "all_contexts": %s, "rootless_socket_exists": %s},\n' \
     "$(bool $D_CLI)" "$(str "$D_CONTEXT")" "$(str "$D_ENDPOINT")" "$(str "$D_RUNTIME")" "$(bool $D_REACHABLE)" "$(str "$D_ERROR")" \
-    "$(str "$D_SERVER")" "$(num "$D_MEM_GB")" "$(num "$COLIMA_MEM_GB")" "$(bool $D_GROUP)" "$(str "$D_COMPOSE")"
-printf '  "openshell": {"bin": %s, "version": %s, "installed_by_uv_tool": %s, "gateways": %s, "auto_defender_connected": %s, "default_gateway_connected": %s, "service_state": %s, "gateway_config": %s, "gateway_socket_path": %s, "gateway_grpc_endpoint": %s, "old_0_0_state": %s},\n' \
+    "$(str "$D_SERVER")" "$(num "$D_MEM_GB")" "$(num "$COLIMA_MEM_GB")" "$(bool $D_GROUP)" "$(str "$D_COMPOSE")" \
+    "$(str "$D_CONTEXTS")" "$(bool $ROOTLESS_SOCKET)"
+printf '  "openshell": {"bin": %s, "version": %s, "installed_by_uv_tool": %s, "gateways": %s, "auto_defender_connected": %s, "default_gateway_connected": %s, "service_state": %s, "gateway_config": %s, "gateway_socket_path": %s, "gateway_grpc_endpoint": %s, "old_0_0_state": %s, "supervisor_image": %s},\n' \
     "$(str "$OS_BIN")" "$(str "$OS_VER")" "$(bool $OS_UVTOOL)" "$(str "$OS_GATEWAYS")" "$(bool $OS_GW_CONNECTED)" "$(bool $OS_GW_DEFAULT_CONNECTED)" \
-    "$(str "$OS_SERVICE")" "$(bool $OS_GW_CONFIG)" "$(str "$OS_GW_SOCKET")" "$(str "$OS_GW_GRPC")" "$(bool $OS_OLD_STATE)"
-printf '  "linux_services": {"systemd_user": %s, "linger": %s},\n' "$(bool $SYSTEMD_USER)" "$(str "$LINGER")"
+    "$(str "$OS_SERVICE")" "$(bool $OS_GW_CONFIG)" "$(str "$OS_GW_SOCKET")" "$(str "$OS_GW_GRPC")" "$(bool $OS_OLD_STATE)" \
+    "$(str "$SUPERVISOR_IMAGE")"
+printf '  "linux_services": {"systemd_user": %s, "xdg_runtime_dir_missing": %s, "linger": %s},\n' \
+    "$(bool $SYSTEMD_USER)" "$(bool $XDG_MISSING)" "$(str "$LINGER")"
 printf '  "tools": {"uv": %s, "python3": %s, "flox": %s, "curl": %s, "git": %s},\n' \
     "$(str "$UV_VER")" "$(str "$PY_VER")" "$(bool $FLOX)" "$(have curl && echo true || echo false)" "$(have git && echo true || echo false)"
 printf '  "helix": {"nemo_bin": %s, "install_kind": %s, "agent_hardener_plugin": %s, "health_ready_http": %s},\n' \

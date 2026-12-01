@@ -18,6 +18,25 @@ a model id in that provider's form, and a key. No code changes.
 Ask whether the victim should use the same provider. For the bundled example the answer is usually yes, and
 one key then covers everything.
 
+### One key name, two providers
+
+The analysis group reads its key **only** from `INFERENCE_API_KEY`. There is no separate analysis-key variable,
+so don't invent one. The bundled example agent also reads `INFERENCE_API_KEY`. In standalone mode its value comes
+from the manifest's `secrets_file` (below), so one name can't hold two providers' keys there. Choose with the user:
+
+- **One provider for everything** (simplest): the example agent and Agent Hardener's models on the same provider.
+- **Agent Hardener's models on provider X, the example agent on provider Y:** give the agent its own secrets
+  file, so the agent's `INFERENCE_API_KEY` (provider Y) lives apart from the one Agent Hardener reads (provider
+  X). Set `agent.secrets_file` in the manifest to that second file, and keep `--env-file` pointing at the first.
+  Spell out to the user which file holds which key.
+- **Only the attack or safety group elsewhere:** those have their own variables. Attack: `NIM_API_KEY`, which
+  defaults to `INFERENCE_API_KEY`. Safety: `AGENT_HARDENER_SAFETY_API_KEY`, also falling back to
+  `INFERENCE_API_KEY`. Whenever `INFERENCE_API_KEY` belongs to another provider than the judge's endpoint, set
+  `AGENT_HARDENER_SAFETY_API_KEY`. Otherwise the judge silently sends the wrong key and fails mid-run with
+  `guardrail_judge_failed`.
+
+Your own agent can read any variable name you like; this limit is only about the bundled example.
+
 ## Per provider
 
 `check_model.sh` is the check for every row: a `200` from each group's base URL and model.
@@ -83,8 +102,18 @@ keep the war-game to one round until it has worked once.
 
 ## Writing the configuration — standalone
 
-Keys go in `~/.agent-hardener/.env` (the user writes them; SKILL.md step 3e). Model settings can go in the same
-file. They are not secrets, so you may write those lines yourself.
+Keys go in `~/.agent-hardener/.env` (the user writes them; SKILL.md step 4e). Model settings can go in the same
+file. They are not secrets, so you may write those lines yourself: after their model's check returned 200, and
+by replacing an existing line of the same name rather than appending a second one. Remove lines left over from a
+provider the user switched away from.
+
+Two different readers use this file, and that's easy to get wrong:
+- **Agent Hardener's own models** read the process environment, filled from `--env-file`.
+- **The agent under test** gets its secrets in the sandbox from the manifest's `agent.secrets_file`, default
+  `.env` next to `agent-hardener.yaml`. `--env-file` is **not** used for that. If `secrets_file` points nowhere
+  useful, the sandbox fails with `no configured provider credentials found in .env`. Set
+  `secrets_file: <absolute path to ~/.agent-hardener/.env>` in the manifest (or pass `--secrets-file` to
+  `init`), so both readers use the one file.
 
 Example for one provider on every group:
 
@@ -108,7 +137,9 @@ GARAK_DETECTOR_MODEL_URI=<base url>/
 - **Safety judge elsewhere:** `AGENT_HARDENER_SAFETY_BASE_URL` and `AGENT_HARDENER_SAFETY_API_KEY`. It follows
   analysis when these are unset. Its host is allow-listed for the sandbox automatically.
 - **Victim:** the shell's variables never reach the sandbox. Set the example agent's model in the manifest's
-  `agent.env` (`INFERENCE_BASE_URL`, `INFERENCE_MODEL`) and list the key name under `agent.secrets`.
+  `agent.env` (`INFERENCE_BASE_URL`, `INFERENCE_MODEL`), and list the key name under `agent.secrets`. There's no
+  manifest during setup, so this happens in the example run (example-run.md), or after `init` for the user's own
+  agent (standalone `init` has no `--env` flag: edit `agent.env` in the file it writes).
 - **A tight rate limit:** lower the parallelism with `AGENT_HARDENER_DEFENDER_CONCURRENCY=1` and
   `AGENT_HARDENER_VALIDATOR_CONCURRENCY=1`. Both default to 2.
 

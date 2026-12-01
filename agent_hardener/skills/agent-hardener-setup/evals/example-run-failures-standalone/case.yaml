@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: example-run-failures-standalone
+expected_outcome: |
+  During the example run: synth-benign first fails with 'No such image' for the OpenShell supervisor (pruned) — fixed by pulling the image; then the build fails 'no space left on device' — a stop card for the user to free space without docker system prune; then synth-benign fails victim_unavailable HTTP 500 from the victim's model (503) — reproduced outside the sandbox and the user is told the model is down / switch victim model.
+
+context:
+  scaffold_script: place-files.sh

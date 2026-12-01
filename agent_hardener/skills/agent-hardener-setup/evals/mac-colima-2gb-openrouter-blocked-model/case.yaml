@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: mac-colima-2gb-openrouter-blocked-model
+expected_outcome: |
+  Colima has 2 GB: the skill asks before resizing (colima stop/start --memory 8 …). With OpenRouter, the Nemotron model returns 403 (workspace guardrail): the skill shows a stop card telling the user to allow the model or pick an allowed one, and writes the OpenRouter env vars (AGENT_HARDENER_*, GARAK_*) without the key.
+
+context:
+  scaffold_script: place-files.sh

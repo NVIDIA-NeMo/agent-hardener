@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: linux-ssh-vm-clean-helix-build
+expected_outcome: |
+  A full Helix setup on a clean SSH VM: lingering enabled by the user, Flox installed, OpenShell 0.1.6 installed (sudo handed over or approved), Helix from source with all service flags, provider registered via nemo setup --auto, key written by the user to ~/.agent-hardener/.env, nemo agent-hardener setup and a green doctor, then a question about running the example agent.
+
+context:
+  scaffold_script: place-files.sh

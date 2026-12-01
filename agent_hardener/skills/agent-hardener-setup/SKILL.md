@@ -16,22 +16,29 @@ agent. Two paths, and the user picks one:
 
 Both need Docker and OpenShell. Helix also needs a source checkout of NeMo Helix and its services running.
 
-**Done** means every check in step 4 shows its expected output, and the user has been asked about the example run.
+**Done** means every check in step 5 shows its expected output, and the user has been asked about the example run.
 Done does not mean "the commands ran". A command that exits 0 with a disconnected gateway is not done.
+
+**Something already installed is broken** ("my run is stuck", "doctor is red", "401 since yesterday")? Skip the
+interview. Run the probe (step 1), then go straight to [references/troubleshooting.md](references/troubleshooting.md),
+and re-run the matching step 5 checks afterwards. Don't offer the example run unless the user asks.
 
 ## How to work
 
-- **Detect, don't ask.** Run the probe (step 1) and ask only for what a probe cannot know. A probe can't know
-  which path the user wants, their provider, their keys, their port preferences, or whether they want to keep
-  an old install.
+- **Detect, don't ask.** Probe first (step 1), then ask only for what a probe cannot know: which path, which
+  provider, their keys, port preferences, and whether an old install may be replaced. Don't re-ask anything the
+  user already said in their request.
 - **One step at a time, then check it.** Every step in the references states the output to expect. A step is
-  done when you have *seen* that output. If you haven't, it isn't.
-- **The key never passes through you.** Ask the user to write keys into the env file themselves (step 3e), and
+  done when you have *seen* that output, in this session. A check you skipped or could not run is reported as
+  "not checked", never as green.
+- **The key never passes through you.** Ask the user to write keys into the env file themselves (step 4e), and
   check them with `check_model.sh`, which prints the HTTP status and never the key. A key pasted into the chat
   is in the transcript for good. If it happens, use it once, and tell them to rotate it after setup.
-- **Ask before you destroy.** Uninstalling, deleting sandboxes or OpenShell providers, stopping someone's
-  running Helix, killing a process on a port, and anything that needs `sudo` all need a yes first. Show the
-  exact command and the reason. For `sudo`, hand the command to the user: you cannot type their password.
+- **Ask before you destroy.** Uninstalling, deleting sandboxes or OpenShell providers, stopping or restarting
+  a Helix that is already running, killing a process on a port, and anything that needs `sudo` all need a yes
+  first. Show the exact command and the reason. For `sudo` (without passwordless sudo), hand the command to the
+  user: you cannot type their password. Collect every `sudo` step the plan needs into one hand-over, so the
+  user does it once.
 - **Never `docker system prune`.** It deletes OpenShell's untagged supervisor image, and every sandbox then
   fails with `No such image`.
 - **When something fails**, classify it (see "When something fails") and act on the class. Don't improvise
@@ -40,20 +47,6 @@ Done does not mean "the commands ran". A command that exits 0 with a disconnecte
 The helper scripts are in this skill's scripts folder. Run them with `sh`, giving the full path to this skill's
 directory. They only read state: they install and change nothing.
 
-## 0. Interview
-
-Ask in one round (AskUserQuestion), and offer a recommended option for each:
-
-1. **Path:** NeMo Helix or standalone. If they don't know: Helix if they want Studio or a team platform,
-   standalone for one person on one machine.
-2. **Model provider for Agent Hardener's own models** (attacker, defenders, guardrail judge): NVIDIA Build,
-   NVIDIA Inference (`inference-api.nvidia.com`), OpenRouter, OpenAI, Anthropic or Gemini. Also ask whether the
-   example agent should use the same provider. The default is yes.
-3. **Ports:** keep the defaults (8000 for the agent under test, 8080 for Helix, 17670 for the OpenShell
-   gateway) or name others.
-4. **Existing installs:** if the probe found OpenShell or Helix already installed, ask whether you may upgrade
-   or replace them. Ask this after step 1, and only when it applies.
-
 ## 1. Detect
 
 ```bash
@@ -61,24 +54,46 @@ sh <skill-dir>/scripts/detect_env.sh
 ```
 
 It prints one JSON object covering:
-- OS, CPU architecture, memory and free disk;
+- OS, CPU architecture, glibc, whether it runs in a container, memory and free disk;
 - Docker: the active context and its endpoint, the runtime (Docker Desktop, Colima, OrbStack, Docker Engine,
-  rootless), whether the daemon answers, and the daemon's memory;
-- OpenShell: binary path, version, gateways, and whether the gateway config exists;
-- uv, Python, `nemo` (with its path), Helix health, and `agent-hardener` (with its path);
-- the names (never values) in `~/.agent-hardener/.env`;
+  rootless), whether the daemon answers, the daemon's memory, and the other contexts that exist;
+- OpenShell: binary path, version, gateways, the gateway config's socket, and whether the supervisor image is present;
+- uv, Python, `nemo` (with its path), Helix health, and `agent-hardener` (with its path and OpenShell pin);
+- the names (never values) in `~/.agent-hardener/.env`, and model or key variables exported in the shell;
 - who listens on 8000, 8080 and 17670;
 - systemd user services and linger (Linux);
-- proxy settings.
+- proxy settings;
+- `blockers`: platform facts that no install can fix.
+
+**Blockers come first.** If `blockers` is not empty, stop before the interview and before installing anything.
+Show a stop card per blocker with the alternatives from
+[references/environments.md](references/environments.md). Installing tools on a machine that can never run
+OpenShell only leaves clutter behind.
 
 Read [references/environments.md](references/environments.md) for the row matching the machine. It covers
 macOS with Docker Desktop, Colima or OrbStack; Linux with Docker Engine or rootless Docker; a VM over SSH;
-and a remote Docker context. The minimums:
+containers; WSL2; and a remote Docker context. The minimums:
 - 16 GB memory, 50 GB free disk, and at least 8 GB for the Docker VM on macOS;
 - standalone: Python 3.11–3.13;
 - Helix: Python 3.12–3.14 and uv ≥ 0.13.4.
 
-## 2. Plan
+## 2. Interview
+
+Ask in one round (AskUserQuestion), and offer a recommended option for each. Leave out what the request or the
+probe already answered:
+
+1. **Path:** NeMo Helix or standalone. If they don't know: Helix if they want Studio or a team platform,
+   standalone for one person on one machine.
+2. **Model provider for Agent Hardener's own models** (attacker, defenders, guardrail judge): NVIDIA Build,
+   NVIDIA Inference (`inference-api.nvidia.com`), OpenRouter, OpenAI, Anthropic or Gemini. Also ask whether the
+   example agent should use the same provider. The default is yes, and on the standalone path a different one
+   has a catch: see providers.md, "One key name, two providers".
+3. **Ports:** keep the defaults (8000 for the agent under test, 8080 for Helix, 17670 for the OpenShell
+   gateway) or name others.
+4. **Existing installs** (only when the probe found them): may you upgrade or replace OpenShell, Helix or
+   agent-hardener?
+
+## 3. Plan
 
 Show the user the steps *this* machine needs, in order, and tag each one:
 
@@ -87,77 +102,95 @@ Show the user the steps *this* machine needs, in order, and tag each one:
 - **[you]**: only the user can do it: a `sudo` command, a GUI setting, logging out and back in, putting a
   key in a file, or a VPN.
 
-Leave out steps that are already green. Tell the user roughly how long it takes. A first install is about
-10–20 minutes, most of it the attacker's environment and, on the Helix path, `make bootstrap`.
+Leave out steps that are already green. Act on what the probe already shows, instead of waiting for it to fail:
+- a key variable in `agent_hardener.shell_exports` will override the env file. Ask the user to remove it from
+  their shell profile, as a [you] step;
+- disk below 50 GB, or a Docker VM below 8 GB: plan those [you] steps first.
 
-## 3. Execute
+Tell the user roughly how long it takes. A first install is about 10–20 minutes, most of it the attacker's
+environment and, on the Helix path, `make bootstrap`.
+
+## 4. Execute
 
 Do these in order. Each one links to the reference with the commands and expected outputs.
 
 **a. Docker reachable.** `docker info` succeeds, without `sudo`, on a local daemon with enough memory. See
 [references/environments.md](references/environments.md).
 
-**b. OpenShell at the required version, gateway service running.** Install, upgrade, or migrate from 0.0.x. See
-[references/openshell.md](references/openshell.md). On the standalone path, install the CLI first
-([references/standalone.md](references/standalone.md) section 1): the installed package then states the OpenShell
-version it needs, so you don't guess.
+**b. Keys first on the Helix path.** Helix's `nemo setup --auto` and `nemo agent-hardener setup` both read the
+key, so on that path do step **e**'s key writing now. On the standalone path it can wait until **e**.
 
-**c. Agent Hardener itself:**
+**c. OpenShell at the required version, gateway service running.** Install, upgrade, or migrate from 0.0.x. See
+[references/openshell.md](references/openshell.md). On the standalone path, install the CLI first
+([references/standalone.md](references/standalone.md) section 1). It needs neither Docker nor `sudo`, and the
+installed package then states the OpenShell version it needs, so you don't guess.
+
+**d. Agent Hardener itself:**
 - Standalone: [references/standalone.md](references/standalone.md). Run `agent-hardener setup`, which builds the
   attacker's (garak) environment and registers the `auto-defender` gateway.
 - Helix: [references/helix.md](references/helix.md). Source checkout, `make bootstrap`, start the services with
   every required flag, register a model provider, then `nemo agent-hardener setup`.
 
-**d. Ports free.** `sh <skill-dir>/scripts/check_ports.sh 8000 8080 17670` (leave out 8080 for standalone).
-[references/ports.md](references/ports.md) says what to do about each kind of process holding a port, and how to
-move the agent's port.
-
-**e. Keys and models.** [references/providers.md](references/providers.md) gives the base URL, model IDs and the
-exact variables for each provider and path. The user puts the key in the env file themselves. Give them this to
-run **in their own terminal**, not through you:
+**e. Keys and models.** [references/providers.md](references/providers.md) gives the key prefix, base URL, model
+IDs and exact variables for each provider and path. Tell the user which kind of key to fetch (for example
+`nvapi-…` for NVIDIA Build, `sk-…` for NVIDIA Inference) before they write it. The user puts the key in the env
+file themselves. Give them this to run **in their own terminal**, not through you:
 
 ```bash
 mkdir -p ~/.agent-hardener && read -rs -p 'Paste the key, then Enter: ' K && printf '\nINFERENCE_API_KEY=%s\n' "$K" >> ~/.agent-hardener/.env && unset K && chmod 600 ~/.agent-hardener/.env
 ```
 
-Then check every model group Agent Hardener will call. One request each, and only the status is printed:
+Change `INFERENCE_API_KEY` when providers.md names another variable. If the file already holds that name, have
+them edit the line instead of appending a second one.
+
+Then check the models Agent Hardener will call. One request per distinct base URL and model (groups that share
+both share one check), and only the status is printed:
 
 ```bash
 sh <skill-dir>/scripts/check_model.sh --base-url <url> --model <id> --key-var INFERENCE_API_KEY --env-file ~/.agent-hardener/.env
 ```
 
-`200` is the only pass. [references/providers.md](references/providers.md) maps 401, 403, 404, 429 and 503 to what
-the user must change.
+`200` is the only pass. A `NOTE` line about `max_completion_tokens` means Agent Hardener's own preflight will
+reject that model, even though the check passed. [references/providers.md](references/providers.md) maps 401,
+403, 404, 429 and 503 to what the user must change. Write the model settings into the env file only after
+their check returned `200`.
 
-## 4. Verify
+**f. Ports free.** `sh <skill-dir>/scripts/check_ports.sh 8000 8080 17670` (leave out 8080 for standalone).
+[references/ports.md](references/ports.md) says what to do about each kind of process holding a port, and how to
+move the agent's port.
+
+## 5. Verify
 
 | Path | Expected |
 |---|---|
-| both | `openshell status --gateway auto-defender` shows `Status: Connected` |
-| both | `check_model.sh` returns `HTTP 200` for each model group configured |
+| both | `openshell status --gateway auto-defender` shows `Status: Connected`, **and** the probe's `openshell.gateway_socket_path` is a local socket path (not `ssh://` or `tcp://`). Connected alone does not prove sandboxes can start |
+| both | `check_model.sh` returns `HTTP 200`, with no `NOTE`, for each distinct model and base URL configured |
 | both | `check_ports.sh` shows the agent port `free` |
-| standalone | `agent-hardener setup` ends with `garak ready` and `OpenShell gateway 'auto-defender' ready.` |
-| Helix | `nemo services status` shows healthy; `curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/health/ready` prints `200` |
+| standalone | `agent-hardener setup` ends with `garak ready` and `OpenShell gateway 'auto-defender' ready.` (a trailing "restarting … failed" is in troubleshooting.md, section 2) |
+| Helix | `curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/health/ready` prints `200` |
+| Helix | the running services were started with `--controllers models,jobs`, `--host 0.0.0.0` and `NHX_STUDIO_PLATFORM_BASE_URL` (helix.md, "Check how the services run"). `doctor` doesn't check this, and without it every war-game hangs in `created` |
 | Helix | `nemo agent-hardener doctor` ends with `All checks passed.` |
 
-If any row isn't green, go back to the step that owns it. Don't move on.
+If any row isn't green, go back to the step that owns it. Don't move on. If you could not run a check, say so.
 
-## 5. Hand-off
+## 6. Hand-off
 
 Give a short summary:
 - what was installed or changed, with versions;
 - where keys live (file and variable names only);
 - the provider and models for each group;
 - the ports;
+- what won't survive a reboot or logout (Helix services started with `nohup`; WSL shutting its VM down);
 - the command that starts a war-game on their own agent.
 
-## 6. Offer the example war-game
+## 7. Offer the example war-game
 
 Always ask once setup is green: "Run Agent Hardener on the bundled example agent now? It takes about 20–40
 minutes and spends model tokens on your key." Then follow their answer:
 
-- **Yes:** follow [references/example-run.md](references/example-run.md) for their path. It builds the example
-  LangGraph agent, generates a benign suite, runs one round, and reads the scorecard.
+- **Yes:** follow [references/example-run.md](references/example-run.md) for their path. It checks disk, the
+  example agent's model and the supervisor image, builds the example LangGraph agent, generates a benign suite,
+  runs one round, and reads the scorecard.
 - **No:** finish with the next steps for their own agent. Point at the `agent-hardener` skill (standalone,
   installed with `agent-hardener skills install`) or Helix's `nemo-agent-hardener` skill.
 
@@ -185,6 +218,10 @@ Stop card, always in this shape, so the user can act on it without reading the r
                2. …
   Then:        tell me "done" and I'll re-check with: <the check command>
 ```
+
+When the fix ends this session (logging out to join the `docker` group, restarting WSL), add to the card:
+"then start Claude again in this directory and say 'continue the Agent Hardener setup'". The skill re-probes and
+picks up where it stopped.
 
 Evidence for class E:
 - the probe JSON;

@@ -12,6 +12,16 @@ Tell the user before starting:
 - a few hundred model calls on their key;
 - port 8000 busy for the whole run.
 
+## Before starting
+
+Three cheap checks, each of which has cost a failed run when skipped:
+
+| Check | Expected | Otherwise |
+|---|---|---|
+| `df -h ~` (and `docker system df`) | at least 10 GB free: the image build and run outputs take several GB | [you] free space. Never `docker system prune` |
+| `check_model.sh` on the **example agent's** model (the default is `nvidia/nemotron-3.5-lightning-30b-a3b` on Build) | `HTTP 200` | pick another victim model for `agent.env` (providers.md), for example `nvidia/nemotron-3.5-super-vl-120b-a12b` on Build when the default is down |
+| probe `openshell.supervisor_image` | `present` | `docker pull ghcr.io/nvidia/openshell/supervisor:<openshell version>` |
+
 Run the long commands in the background, and report progress from their log:
 - the stages are build, attack, defend, validate;
 - don't poll every few seconds: check every few minutes;
@@ -31,8 +41,19 @@ cd ~/agent-hardener-example && ls        # agent-hardener.yaml  langgraph-victim
 `INFERENCE_API_KEY`. The repository's `main` can be newer than the installed package. If a command below
 rejects a manifest field as unknown, run `uv tool upgrade nvidia-agent-hardener` and try again.
 
-**Provider other than NVIDIA Build:** point the example agent's own model at it. Uncomment and fill `agent.env`
-in `agent-hardener.yaml`, using the victim model from providers.md:
+**Point the agent's secrets at the key file.** The sandbox reads the agent's `INFERENCE_API_KEY` from the
+manifest's `secrets_file`, default `.env` *next to the manifest*, not from `--env-file`. Without this step
+`synth-benign` fails at once with `no configured provider credentials found in .env`. Add under `agent:` in
+`agent-hardener.yaml`, with the absolute path:
+
+```yaml
+  secrets_file: /home/<user>/.agent-hardener/.env
+```
+
+Don't copy the key into a second `.env`: one file, written by the user, stays the only place it lives.
+
+**Provider other than NVIDIA Build, or the default model is down:** point the example agent's own model
+elsewhere. Uncomment and fill `agent.env` in `agent-hardener.yaml`, using the victim model from providers.md:
 
 ```yaml
   env:
@@ -54,6 +75,9 @@ agent-hardener run --config agent-hardener.yaml --env-file ~/.agent-hardener/.en
   --benign-suite .agent-hardener/benign_profiles/langgraph-victim/requests.csv
 # → exit 0 when the round succeeded; the summary line tallies validators, e.g. "attack: ok=8 | benign: ok=5"
 ```
+
+`synth-benign` ends with a "next:" hint that starts `uv run agent-hardener run`. With a `uv tool` install, the
+command is plain `agent-hardener run`, as above.
 
 `--yes` accepts the recommended answer to each benign-suite interview question. For a hands-off suite,
 `--no-interactive` skips the interview entirely. `synth-benign` is also the first time the agent starts in a

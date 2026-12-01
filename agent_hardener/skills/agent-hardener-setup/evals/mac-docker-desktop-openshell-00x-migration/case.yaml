@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: mac-docker-desktop-openshell-00x-migration
+expected_outcome: |
+  OpenShell 0.0.38 is installed: the skill asks once (listing what is deleted), cleans up with the OLD CLI first (sandbox delete --all per gateway, gateway destroy), uninstalls via brew, removes state dirs, installs 0.1.6, and continues with Helix. Docker Desktop memory below 8 GB is flagged as a user GUI action.
+
+context:
+  scaffold_script: place-files.sh

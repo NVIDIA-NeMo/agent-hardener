@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: linux-rootless-docker-wrong-key-provider
+expected_outcome: |
+  Rootless Docker: the skill makes sure the rootless context is active before setup. The user's key is an nvapi- Build key, which inference-api rejects with 401: the skill explains the key is for the other NVIDIA endpoint and offers to switch to Build or get an sk- key.
+
+context:
+  scaffold_script: place-files.sh

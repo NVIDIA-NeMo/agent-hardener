@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-pypi-install-port-conflicts
+expected_outcome: |
+  nemo is the PyPI package (no plugin) and an old hung Helix holds 8080; port 8000 is held by a leftover openshell forward. The skill asks before stopping the hung Helix and removing the PyPI install, installs from source, starts services with all flags, and stops the stale forward.
+
+context:
+  scaffold_script: place-files.sh

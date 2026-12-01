@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: mac-orbstack-uvtool-openshell-stale-export
+expected_outcome: |
+  OpenShell was installed with `uv tool install` (CLI only): the skill replaces it with the native installer after asking. A stale INFERENCE_API_KEY export in the shell differs from the env file; the model check fails 401 with the export: the skill identifies the export shadowing the file and has it unset/fixed.
+
+context:
+  scaffold_script: place-files.sh

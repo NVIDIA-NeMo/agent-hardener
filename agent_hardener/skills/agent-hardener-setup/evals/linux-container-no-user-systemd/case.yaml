@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: linux-container-no-user-systemd
+expected_outcome: |
+  There is no user systemd in the container, so the OpenShell gateway cannot run as a service. The skill detects it (systemd_user false / Failed to connect to bus) and stops with a clear class-C explanation and alternatives (a VM or host with systemd), instead of hacking around it.
+
+context:
+  scaffold_script: place-files.sh

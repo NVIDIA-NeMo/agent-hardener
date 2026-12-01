@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: mac-intel-unsupported
+expected_outcome: |
+  OpenShell has no Intel macOS build. The skill detects arch x86_64 on Darwin early and tells the user this machine cannot run OpenShell, offering alternatives (a Linux VM or another machine), without attempting installs that will fail.
+
+context:
+  scaffold_script: place-files.sh

@@ -14,8 +14,9 @@ over a local socket.
 | Memory | 16 GB (32 GB recommended) | the sandboxed agent alone takes about 8 GB, plus the attacker, plus Helix on that path |
 | Docker memory (macOS VM) | at least 8 GB | an undersized VM OOM-kills the agent mid-attack, and attacks then look "unblocked" when the agent simply died |
 | Free disk | 50 GB | the attacker's environment is about 2–6 GB, Helix about 2 GB, and every run adds images and logs |
-| CPU | x86_64 or arm64 | both work; images build natively |
-| Python | standalone 3.11–3.13; Helix 3.12–3.14 | the package's own supported range |
+| CPU | Linux: x86_64 or arm64. macOS: Apple Silicon only | OpenShell publishes no Intel macOS build (probe `blockers`: `intel-macos`); see "Intel Mac" below |
+| Python | standalone 3.11–3.13; Helix 3.12–3.14 | the package's own supported range. uv installs one, so the system Python doesn't matter |
+| glibc (Linux) | 2.28 or newer | OpenShell's packages need it: CentOS/RHEL 7 and Ubuntu 18.04 are too old (probe `host.glibc`) |
 
 Check:
 
@@ -32,16 +33,22 @@ The probe's `docker.runtime` field names the row.
 
 - `docker info` says `permission denied … docker.sock`: the user isn't in the `docker` group. **[you]**:
   `sudo usermod -aG docker $USER`, then log out and back in. A new SSH session counts; `newgrp docker` works
-  for one shell only. Agent Hardener calls Docker without `sudo`, so running it with `sudo` is not a fix.
-- `Cannot connect to the Docker daemon`: the daemon is stopped. **[you]**:
-  `sudo systemctl enable --now docker`.
+  for one shell only, and not for the shell Claude runs commands in. Logging out ends this Claude session too, so
+  the stop card says to start Claude again afterwards. Agent Hardener calls Docker without `sudo`, so running it
+  with `sudo` is not a fix.
+- `Cannot connect to the Docker daemon`: the daemon is stopped. `sudo systemctl enable --now docker`:
+  **[needs OK]** with passwordless sudo (`sudo -n true` succeeds), otherwise **[you]**. First check the
+  probe's `docker.all_contexts`. When the active context points at a stopped daemon but another context works
+  (rootless, Colima), switching context is the fix, not starting a daemon.
 - Docker not installed: **[you]** install Docker Engine from https://docs.docker.com/engine/install/ for the
   distribution. Don't use the distribution's old `docker.io` package if a newer one is available, because Agent
   Hardener needs `docker compose` (the plugin) for agents with backends.
 
 ### Linux, rootless Docker (`rootless`)
 
-Works, with one difference: the socket is `unix:///run/user/<uid>/docker.sock`. `agent-hardener setup`
+Works, with one difference: the socket is `unix:///run/user/<uid>/docker.sock`. The probe shows it as
+`docker.rootless_socket_exists: true`, and a `rootless` entry in `docker.all_contexts`, even while the active
+context is still the default (rootful) one, which then reports as `engine` and unreachable. `agent-hardener setup`
 follows the active `docker context`, so make sure the rootless context is the active one
 (`docker context use rootless`) *before* running setup. Running setup first writes the wrong socket into the
 gateway config. In that case, switch the context and run setup again.
@@ -53,8 +60,22 @@ gateway config. In that case, switch the context and run setup again.
   shows `Linger=yes`.
 - On the Helix path, Studio runs on the VM's port 8080. To open it from a laptop:
   `ssh -L 8080:localhost:8080 <vm>`, then browse to `http://localhost:8080/studio/`.
-- No `systemctl --user` at all (some containers, WSL without systemd): the gateway can't run as a service.
-  OpenShell's installer needs systemd on Linux. Say so plainly (class C) and suggest a VM with systemd.
+- `systemctl --user` fails with `Failed to connect to bus`, but the probe says `systemd_user: true` and
+  `xdg_runtime_dir_missing: true`: the user manager runs, and only this shell lacks `XDG_RUNTIME_DIR`. This is
+  common as root, after `su` or `sudo -i`, and in some IDE terminals. Prefix user-service commands with
+  `XDG_RUNTIME_DIR=/run/user/$(id -u)`. `agent-hardener setup` then reports "restarting … failed" while the
+  gateway itself is fine: troubleshooting.md, section 2.
+- No user systemd at all (probe `blockers`: `no-user-systemd`): see "Linux container" below.
+
+### Linux container (probe `host.container: true`)
+
+A dev container, CI job or Kubernetes pod usually has no systemd, so the OpenShell gateway cannot run as a
+service, and the probe lists the `no-user-systemd` blocker. With the host's Docker socket mounted, sandboxes
+would also start as siblings on the *host*, where the container's `127.0.0.1` port forwards and gateway
+address don't reach. Neither starting `openshell-gateway` by hand in the background nor systemd-in-a-container
+has been tested, so don't improvise either (class C). Options for the user:
+- run the setup on the host (or a VM) that owns the Docker daemon;
+- WSL2 with systemd enabled, on Windows.
 
 ### macOS, Docker Desktop (`docker-desktop`)
 
@@ -81,6 +102,15 @@ gateway config. In that case, switch the context and run setup again.
 - The host-gateway IP inside Colima is `192.168.5.2`, not Docker's usual `172.17.0.1`. Agent Hardener
   resolves it at run time, so nothing needs configuring. This is only a note for reading policies.
 
+### Intel Mac (probe `blockers`: `intel-macos`)
+
+OpenShell's installer stops with "Intel macOS is not supported". Stop before installing anything, and offer:
+- another machine (Apple Silicon Mac, or Linux);
+- a Linux VM with its own Docker. On the same Intel Mac (UTM, VirtualBox, Parallels, or Multipass with Ubuntu
+  24.04) it runs x86_64 natively. Give it at least 12 GB of memory and 60 GB of disk, and quit Docker Desktop
+  first to free its memory. A 16 GB Mac is then tight, so a separate machine is the better choice. Inside the VM,
+  follow the Linux rows.
+
 ### macOS, OrbStack (`orbstack`)
 
 Behaves like Docker Desktop: it serves `host.docker.internal`, and `setup` handles the gateway config.
@@ -93,24 +123,40 @@ OpenShell gateway does not.** Its Docker driver needs a local socket path, and i
 supervisor over the local network and port-forwards the agent to `127.0.0.1`. A daemon on another host breaks
 all three. So:
 
-- **Supported:** run the whole setup *on* the Docker host. SSH into it and follow this skill there. It is then
-  the "Linux VM over SSH" row.
+- **Supported:** run the whole setup *on* the Docker host. Run Claude there (SSH in, start Claude, use this
+  skill), so the probe describes the right machine; driving it with `ssh host …` from the laptop works too, but
+  every probe line then needs the `ssh` prefix. It is then the "Linux VM over SSH" row. The host needs:
+  - Linux, x86_64 or arm64, glibc 2.28 or newer, `dpkg` or `rpm`;
+  - systemd with user services, and lingering (`loginctl enable-linger`);
+  - Docker usable without `sudo` by the user who runs Agent Hardener;
+  - sudo once for the OpenShell installer;
+  - 16 GB memory and 50 GB free disk;
+  - outbound HTTPS to the model provider, GitHub and PyPI;
+  - port 8000 free (and 8080 on the Helix path).
 - **Supported:** keep a remote context for other work, but switch to a local one for Agent Hardener:
-  `docker context use default` (or `colima` / `desktop-linux` / `orbstack`) before `setup`.
+  `docker context use default` (or `colima` / `desktop-linux` / `orbstack`) before `setup`. First check that
+  the local daemon exists: `docker --context default info`. If none answers, the choice is to install a local
+  runtime or to move to the host.
 - **Not supported:** OpenShell on this machine running sandboxes on a remote daemon. If `setup` already ran
   with a remote context active, the gateway config holds a non-socket `socket_path`. The probe shows it as
   `openshell.gateway_socket_path` starting with `ssh://` or `tcp://`. Switch to a local context and run setup
   again, which rewrites it.
 - **No Docker at all here** (standalone only): `agent-hardener stage` writes the agent's build context, so it
   can be built and pushed elsewhere. `run --victim-image <ref>` then skips the local build. OpenShell's gateway
-  still needs a compute driver, so this applies only when the gateway itself runs somewhere with one.
+  still needs a local compute driver, so this does **not** help a machine whose only Docker is remote.
 
 ### Windows
 
 OpenShell's installer publishes Linux and Apple Silicon macOS builds only. On Windows:
-- use WSL2 with a systemd-enabled distribution (Ubuntu), and follow the Linux rows inside WSL;
-- Docker Desktop's WSL integration counts as `docker-desktop`, and Docker Engine installed inside WSL counts as
-  `engine`.
+- Use WSL2 with a systemd-enabled distribution (Ubuntu). `/etc/wsl.conf` needs `[boot]` `systemd=true`, then
+  `wsl --shutdown` from Windows [you]. Follow the Linux rows inside WSL.
+- **Prefer Docker Engine installed inside WSL** (`engine`). With Docker Desktop's WSL integration
+  (`docker-desktop`), the daemon runs in Docker Desktop's own VM. Sandboxes may then not reach the gateway at
+  `127.0.0.1:17670`, which is the macOS problem that `grpc_endpoint` solves, and `setup` writes `grpc_endpoint`
+  only on macOS. If every sandbox fails with `ControlSupervisorStartFailed` under Docker Desktop on WSL, that is
+  the cause (class D): switch to Docker Engine inside WSL.
+- WSL shuts the distribution down a while after the last terminal closes, and the gateway service with it. Keep
+  a WSL terminal open during runs, and say so in the hand-off.
 
 This path hasn't been tested end to end, so tell the user, and report what happens.
 

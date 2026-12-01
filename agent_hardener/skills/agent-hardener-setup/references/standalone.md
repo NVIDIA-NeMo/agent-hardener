@@ -18,8 +18,9 @@ agent-hardener --help          # lists init, synth-benign, run, setup, …
 - No `uv`: `curl -LsSf https://astral.sh/uv/install.sh | sh` [auto], then `export PATH="$HOME/.local/bin:$PATH"`.
 - `--python 3.12` because the package supports 3.11–3.13. uv downloads 3.12 if the machine lacks it, so the
   system Python doesn't matter.
-- Already installed: `uv tool upgrade nvidia-agent-hardener`. An old version is a common cause of "unknown
-  option" errors when following newer docs.
+- Already installed: keep it when its OpenShell pin (probe `agent_hardener.openshell_pin`) matches the installed
+  OpenShell and nothing fails. Upgrade (`uv tool upgrade nvidia-agent-hardener`) when a command rejects an
+  option or a manifest field: an old version is the usual cause. Ask first, as for any existing install.
 - A user who prefers pip: `python3.12 -m venv ~/.agent-hardener/venv && ~/.agent-hardener/venv/bin/pip install
   nvidia-agent-hardener`. Then use `~/.agent-hardener/venv/bin/agent-hardener` everywhere.
 
@@ -48,13 +49,18 @@ Standalone commands read keys from the **process environment first**, then from 
 `--env-file` is `.env` in the *current directory*, so a key in `~/.agent-hardener/.env` is only seen when you
 say so. Pick one, and keep to it:
 
-- **Recommended:** keep keys in `~/.agent-hardener/.env` (SKILL.md step 3e writes it there) and pass
+- **Recommended:** keep keys in `~/.agent-hardener/.env` (SKILL.md step 4e writes it there) and pass
   `--env-file ~/.agent-hardener/.env` to `init`, `synth-benign` and `run`.
 - Or keep a `.env` in the working directory and run every command from there.
 
 A shell `export` beats the file. If `env | grep -E '^(INFERENCE_API_KEY|NIM_API_KEY|AGENT_HARDENER_|GARAK_)'`
 lists something, it wins over the file without a word. Commands print `<KEY> is set in the environment and
 differs from <file>; using the environment value.` when they disagree. `unset` stale exports.
+
+`--env-file` feeds Agent Hardener's **own** models only. The agent under test reads its secrets from the
+manifest's `agent.secrets_file` (default `.env` next to the manifest). Point that at the same file, using an
+absolute path (`init --secrets-file`, or edit the manifest), or the sandbox fails with
+`no configured provider credentials found in .env`.
 
 `NIM_API_KEY` (garak's key) defaults to `INFERENCE_API_KEY`. Leave it unset unless the attack group uses a
 different provider than the analysis group. A stale explicit `NIM_API_KEY` wins over the copy.

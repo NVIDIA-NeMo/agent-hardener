@@ -20,17 +20,21 @@ probe's `helix.install_kind` says which install is present:
 | `pypi` | the plugin is missing (`No such command 'agent-hardener'`) | [needs OK] remove it, then install from source |
 | null | not installed | install from source |
 
-Remove a PyPI install:
+Remove a PyPI install, in this order, each step checked [needs OK]:
 
-```bash
-nemo services stop 2>/dev/null; uv tool uninstall nemo-helix 2>/dev/null; pip uninstall -y nemo-helix 2>/dev/null
-hash -r; which nemo           # prints nothing
-```
+1. Stop its services first, while its `nemo` still exists: `nemo services stop`. If it answers
+   `no services were started from this CLI` but 8080 is still held (`check_ports.sh 8080`), use
+   `nemo services stop --force`. Don't uninstall while a hung Helix still holds 8080: nothing would be left to
+   stop it cleanly.
+2. Uninstall it: `uv tool uninstall nemo-helix` if it was installed with uv, `pip uninstall -y nemo-helix` if with
+   pip. One of them reports what it removed.
+3. `hash -r; which nemo` prints nothing.
 
 Never `apt install nemo`: that package is an unrelated file manager.
 
 Install. Flox provides the toolchain versions Helix needs:
-- if `tools.flox` is false: `curl -fsSL https://get.flox.dev | sh` [auto], then open a new shell;
+- if `tools.flox` is false: `curl -fsSL https://get.flox.dev | sh` [auto], then `hash -r` and check
+  `command -v flox` (it installs to `/usr/local/bin`). Each tool call is a new shell, so nothing more is needed;
 - uv must be 0.13.4 or newer, and `make bootstrap` fails on an older one: `uv self update` [auto]. If uv came
   from a package manager, upgrade it there instead.
 
@@ -43,8 +47,9 @@ flox -q activate -- bash -c 'which nemo && nemo agent-hardener --help'
 ```
 
 `flox -q activate` opens an interactive shell. From your tool, wrap every `nemo` command as
-`flox -q activate -- bash -c '<command>'`, run from the `nemo-helix` directory. The user's own terminals need
-`cd nemo-helix && flox -q activate` once each.
+`flox -q activate -- bash -c 'export NHX_BASE_URL=http://localhost:8080; <command>'`, run from the `nemo-helix`
+directory. Leave out the export only when `nemo config` shows a saved context the user means to use. The user's
+own terminals need `cd nemo-helix && flox -q activate` once each.
 
 ## 2. Start the services
 
@@ -75,6 +80,33 @@ flox -q activate -- bash -c 'nemo services status'                              
 
 Not 200 after 3 minutes: read the last 50 lines of `~/nemo-helix-services.log`, and match them in
 troubleshooting.md under "Helix".
+
+The `nohup` form doesn't survive a reboot. Say so in the hand-off, and give the command to start the services
+again.
+
+### Check how the services run
+
+`doctor` and `/health/ready` both pass on a Helix started without the jobs controller or the Studio URL, and
+every war-game then hangs in `created`. So check the running process itself:
+
+```bash
+P=$(lsof -t -iTCP:8080 -sTCP:LISTEN | head -n1)
+ps -o args= -p "$P"                                  # must contain --controllers models,jobs and --host 0.0.0.0
+tr '\0' '\n' < /proc/"$P"/environ | grep -c '^NHX_STUDIO_PLATFORM_BASE_URL='   # 1 (Linux; on macOS ask the user how they started it)
+```
+
+### Restart services that are already running
+
+[needs OK]: it interrupts runs in progress. Find out how they were started:
+- **the `nohup` form above:** `nemo services stop`, then start them again with the full command;
+- **in the user's own terminal or tmux pane:** ask the user to press Ctrl-C there [you]. Then either they start
+  the full command in the same place, or you start it with `nohup`. Tell them which, so two copies don't fight
+  over 8080;
+- **`nemo services stop` says `no services were started from this CLI`:** `nemo services stop --force`.
+
+Then check the war-games that were stuck in `created` with `nemo agent-hardener status --limit 5`. If one is
+still `created` a few minutes after the restart, start it again. Whether a queued job is picked up after a
+restart hasn't been verified.
 
 Every terminal that runs `nemo` needs `export NHX_BASE_URL=http://localhost:8080`, unless a saved config context
 already points there (`nemo config` shows it). Don't export it over a context that points at a remote Helix the
@@ -117,7 +149,7 @@ flox -q activate -- bash -c 'nemo agent-hardener setup'
 This step:
 - installs Agent Hardener and garak in their own environments;
 - keeps an `INFERENCE_API_KEY` already in `~/.agent-hardener/.env`, otherwise takes it from the environment,
-  otherwise prompts. A prompt needs a terminal, so make sure the file holds the key first (SKILL.md step 3e);
+  otherwise prompts. A prompt needs a terminal, so make sure the file holds the key first (SKILL.md step 4e);
 - points the gateway at Docker, and registers `auto-defender`.
 
 `--force` replaces a saved key, after the user has written the new one into the file.

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-run-stuck-created-studio-blank
+expected_outcome: |
+  Both symptoms come from how the services were started: no jobs controller (runs stay created) and no NHX_STUDIO_PLATFORM_BASE_URL (Studio 404 / Invalid URL). The skill checks the running command line and restarts the services with the full command after asking.
+
+context:
+  scaffold_script: place-files.sh

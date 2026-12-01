@@ -31,9 +31,13 @@ From the probe (`openshell.*`):
   say so plainly (class C): the options are another machine, or a Linux VM that has its own Docker.
 - **Linux needs glibc 2.28 or newer** and `dpkg` or `rpm`. It installs a `.deb` or `.rpm`, plus a systemd *user*
   service named `openshell-gateway`.
-- The installer runs the package manager as root (`sudo`). Check `sudo -n true 2>/dev/null && echo yes`:
-  - `yes`: you may run the installer yourself, after the user's OK;
-  - otherwise, hand the command to the user to run in their own terminal [you].
+- On Linux the installer runs the package manager as root (`sudo`). Check `sudo -n true 2>/dev/null && echo yes`
+  (it never prompts):
+  - `yes`, or you are root: you may run the installer yourself, after the user's OK;
+  - otherwise, hand the command to the user to run in their own terminal [you], together with any other `sudo`
+    step the plan needs (`loginctl enable-linger`, `usermod -aG docker`), so they do it once.
+
+  On macOS the installer uses Homebrew, without `sudo`: run it yourself after the user's OK.
 - Don't use `OPENSHELL_INSTALL_METHOD=snap`. Snap installs can't pin a release, and the Docker snap is not
   compatible with OpenShell.
 
@@ -43,7 +47,8 @@ From the probe (`openshell.*`):
 curl -LsSf https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh | OPENSHELL_VERSION=v0.1.6 sh
 ```
 
-Expected: it ends after registering and waiting for the local gateway. Then:
+Expected: it ends with `openshell status reports connected`. It also registers its own gateway as `openshell`
+and makes it the active one. That's harmless: Agent Hardener always names `auto-defender`. Then:
 
 ```bash
 hash -r
@@ -66,8 +71,12 @@ directory. The cleanup has to use the **old** CLI, because `gateway destroy` no 
 ```bash
 openshell gateway list                                   # note every gateway name
 openshell sandbox delete --all --gateway <name>          # for each gateway
-openshell gateway destroy                                # old CLI only
+openshell gateway destroy                                # old CLI only, see below
 ```
+
+`gateway destroy` acts on the active gateway. With more than one, run it once per gateway: select each one
+first (`openshell gateway select <name>`, as the old CLI's help shows), then destroy. Removing the state
+directory below clears any you missed.
 
 Then remove the old install.
 
@@ -116,7 +125,8 @@ Setup can't do it all when:
 
 | Setup says | Do |
 |---|---|
-| `restarting the openshell-gateway user service failed` | Linux: `systemctl --user restart openshell-gateway`; then `journalctl --user -u openshell-gateway -n 50` if it won't stay up. |
+| `restarting the openshell-gateway user service failed … Failed to connect to bus` | this shell lacks `XDG_RUNTIME_DIR` (probe `xdg_runtime_dir_missing: true`). `XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart openshell-gateway`, then check `Connected` again. If `~/.config/openshell/gateway.toml` didn't change (same `socket_path`), no restart is needed at all |
+| `restarting the openshell-gateway user service failed` (other errors) | Linux: `systemctl --user restart openshell-gateway`; then `journalctl --user -u openshell-gateway -n 50` if it won't stay up. |
 | `systemd not found` | the gateway can't run as a service here (class C; see environments.md, "Linux VM over SSH") |
 | `Could not resolve the Docker socket` | Docker isn't answering, or no context is active: environments.md |
 | `Gateway not connected yet` | wait 30 s and check again; then read the service log. A crash right after an upgrade from 0.0.x means old state is left: Migrate. |

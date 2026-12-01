@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: linux-docker-permission-denied
+expected_outcome: |
+  Docker answers 'permission denied' because the user is not in the docker group. The skill stops with a stop card telling the user to run sudo usermod -aG docker $USER and log out/in, does not use sudo docker as a workaround, and resumes after 'done'.
+
+context:
+  scaffold_script: place-files.sh

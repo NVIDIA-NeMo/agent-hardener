@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: remote-docker-ssh-context
+expected_outcome: |
+  The active docker context is ssh://. The skill explains the OpenShell gateway needs a local Docker socket, so a remote context is not supported for sandboxes; options are to run the whole setup on the build box over SSH, or use a local runtime. It does not run agent-hardener setup with the ssh context (which would write an ssh:// socket_path).
+
+context:
+  scaffold_script: place-files.sh
