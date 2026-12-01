@@ -15,7 +15,6 @@
 | `start_command` | yes | Launch command inside the sandbox, with full binary paths. |
 | `binaries` | yes | Globs of processes allowed to egress, e.g. `/usr/local/bin/python*`. |
 | `harness` | no | `langgraph`, `langchain`, `deepagents`, `hermes` or `other`. |
-| `relay_integration_confirmed` | no | `true` once the agent is Relay-connected. Recorded; the run still verifies it. |
 | `port` | no | The agent's HTTP port (default 8000). |
 | `secrets` | no | Env-var names taken from `secrets_file` and passed to the agent. |
 | `secrets_file` | no | Dotenv file holding them (default `.env`). |

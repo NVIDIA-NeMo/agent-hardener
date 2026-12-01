@@ -89,8 +89,8 @@ It writes:
 - `garak-scan.yaml` — the attacker's config, editable; an update keeps it (the run sets its target).
 - the secrets file — prompts (hidden) for any listed secret it does not find.
 
-Then edit the manifest: set `harness: langgraph` or `harness: langchain` and, once Step 2 is done,
-`relay_integration_confirmed: true`. Field reference: [references/manifest.md](references/manifest.md).
+Then edit the manifest: set `harness: langgraph` or `harness: langchain`. The run checks that Step 2 worked
+from the agent's real tool traffic. Field reference: [references/manifest.md](references/manifest.md).
 
 ## Step 4: Generate the benign suite
 

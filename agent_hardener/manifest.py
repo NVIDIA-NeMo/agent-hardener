@@ -109,10 +109,6 @@ class AgentSpec(AgentHardenerModel):
     #: launched the same way — but the run needs it for the two things it cannot infer: which
     #: harnesses cannot be guarded at all, and whether Hermes' extra wiring has to be staged.
     harness: Literal["deepagents", "hermes", "langchain", "langgraph", "other"] | None = None
-    #: The author's answer to "do this agent's tool calls pass through Relay?". A promise rather
-    #: than proof — the run verifies it from real attack traffic — but it is recorded so an
-    #: unguardable victim can be traced back to an answer instead of looking like weak defenders.
-    relay_integration_confirmed: bool = False
     relay_artifacts: str = "artifacts/relay"
     port: int = Field(default=8000, gt=0, le=65535)
     secrets: list[str] = Field(default_factory=list)
@@ -121,6 +117,18 @@ class AgentSpec(AgentHardenerModel):
     guardrails_tool: str | None = None
     egress: list[str] = Field(default_factory=list)
     discover_egress: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_relay_confirmation(cls, data: Any) -> Any:
+        """Accept the retired ``relay_integration_confirmed`` so saved manifests still load.
+
+        The run verifies Relay from real tool traffic, so the author's promise was never read.
+        """
+        if isinstance(data, dict) and "relay_integration_confirmed" in data:
+            logger.warning("agent.relay_integration_confirmed is deprecated and ignored; remove it from the manifest")
+            data = {key: value for key, value in data.items() if key != "relay_integration_confirmed"}
+        return data
 
 
 class AgentManifest(AgentHardenerModel):

@@ -116,5 +116,4 @@ Then set in the manifest:
 ```yaml
 agent:
   harness: langgraph               # or langchain, deepagents, hermes
-  relay_integration_confirmed: true
 ```

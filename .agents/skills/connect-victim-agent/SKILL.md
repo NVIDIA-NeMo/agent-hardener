@@ -107,7 +107,6 @@ Then edit the fields `init` doesn't set:
 | Field | Set it to |
 |---|---|
 | `harness` | `langgraph`, `langchain`, `deepagents`, `hermes` or `other`. Needed for Hermes wiring and for the guardability preflight. |
-| `relay_integration_confirmed` | `true` once the agent's tool calls go through Relay (`nemo-relay`). The run still verifies it from real traffic. |
 | `binaries` | Globs for the processes allowed to egress, e.g. `["/usr/local/bin/python*"]`. Agent Hardener can't infer an image layout. |
 | `env` | Non-secret env for the agent. Rewrite `localhost` backend URLs to `host.docker.internal`. |
 | `relay_artifacts` | A **relative host** path (default `artifacts/relay`). An absolute `/home/...` path fails on macOS. |
