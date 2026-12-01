@@ -29,6 +29,44 @@ a failed command also writes its classified error there.
 | Warning about image digest drift | `--victim-image` built from another manifest or version | Re-run `agent-hardener stage`, rebuild, push. |
 | No garak / attacker fails to start | `setup` never ran | `agent-hardener setup` (`--force` to rebuild garak's venv). |
 
+## Error categories
+
+A failed command names a category. To check a host before a run, run `agent-hardener preflight`: it checks
+OpenShell and its gateway, Docker when the gateway needs it, and garak. With `--config agent-hardener.yaml`
+it runs the full pre-run check, including a one-token test call to each model. It reports every failed check
+in one error, so fix them all before retrying.
+
+| Category | Cause | Fix |
+| --- | --- | --- |
+| `config` | A file the run names is missing: the env file, `secrets_file`, a backend compose file, or the garak interpreter. | Fix the path in the manifest or on the command line. |
+| `setup` | `agent-hardener setup` could not build the garak venv, often network or proxy access to PyPI. | Fix the cause in the error, then `agent-hardener setup --force`. |
+| `model_unavailable` | Wrong model id, URL or key, or no `INFERENCE_API_KEY`. A busy provider (429 after the retry budget) also fails the check. Also raised when the attacker's own model is unusable. | Pick a model from the list the error prints, fix the key, or retry later. |
+| `sandbox` | Docker is down, the gateway is not connected or too old, or the victim's host port is taken. | Start Docker, `openshell status`, free the port or set another `agent.port`. |
+| `victim_unavailable` | The victim could not be built, did not become healthy, or stopped answering. In validation: HTTP 5xx on 5 prompts in a row over at least 30 seconds. From the attack stage: the victim did not answer garak, or one turn took longer than `garak.request_timeout`. | Read the victim's log. A malformed guardrail or policy often stops it loading. Raise `garak.request_timeout` if turns are legitimately long. |
+| `victim_not_instrumented` | Relay is not attached, never started, or tool calls bypass it. | See relay-connection.md. |
+| `atof_sync_failed` | The victim's `events.atof.jsonl` could not be copied out of the sandbox. | `openshell sandbox list` to check it is running; check the victim writes the file to its artifacts directory. |
+| `attack_no_tool_traffic` | Relay traced the attacks but the model never asked for a tool, so there is nothing to guard. | Raise `attack_intensity` or `garak.max_attempts_per_tool`; check the attacker sees the victim's tools. |
+| `attacker_failed` | garak timed out on a heavy agent, or crashed. | Raise `garak.timeout_s`, lower `attack_intensity`, then rerun. |
+| `benign_suite_failed` | No usable benign suite. | `agent-hardener synth-benign`, then `--benign-suite PATH`. |
+| `defenders_failed` | No defender produced a mitigation. | Check the analysis model and key and the per-defender errors in the round log. |
+| `attacks_out_of_scope` | Every defender abstained: the attacks are outside what the configured defenders can mitigate. | Add a defender that covers them, or aim the attacks at the protected surface. |
+| `guardrail_judge_failed` | The guardrails' safety judge failed on most guarded calls (over half, at least 3), so they were allowed unscored. | Check `AGENT_HARDENER_SAFETY_API_KEY` and `AGENT_HARDENER_SAFETY_BASE_URL` (or the inference key and endpoint they fall back to), and that the sandbox can reach that endpoint. |
+| `unexpected` | An error that is not classified. | Read the command's log for the traceback. |
+
+## Where a run can stop
+
+In order. If a later round stops the run, the report for the rounds already finished is still written.
+
+| Stage | Categories it can raise | Fix |
+| --- | --- | --- |
+| Preflight (host tools, then models) | `sandbox`, `config`, `model_unavailable` | `agent-hardener preflight --config <manifest>` lists each with its fix. |
+| Benign suite load | `benign_suite_failed` | `agent-hardener synth-benign`, then `--benign-suite`. |
+| Backends and victim sandbox start (build, health, Relay probe) | `sandbox`, `victim_unavailable`, `victim_not_instrumented` | Rows above. |
+| Attack | `attacker_failed`, `model_unavailable`, `victim_unavailable`, `atof_sync_failed`, `victim_not_instrumented`, `attack_no_tool_traffic` (the tool-path check runs after the first round's attacks) | Rows above. |
+| Defense | `defenders_failed`, `attacks_out_of_scope` | Fix the defenders' model, or add a defender. |
+| Deploy | None: a failed deploy does not stop the run; it marks the round failed in the report. | Read the deploy output in the round log. |
+| Validation | `victim_unavailable`, `guardrail_judge_failed` | Rows above. |
+
 ## Installing OpenShell
 
 ```bash

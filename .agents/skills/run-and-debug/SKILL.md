@@ -112,22 +112,53 @@ stream — but it shows the LLM spans of components that export OTel.
 
 ## Triage
 
-Every classified failure has a category (`agent_hardener/errors.py`); match the category or symptom.
+Every classified failure has a category (`agent_hardener/errors.py`); match the category or symptom. To
+check a host before a run, `uv run agent-hardener preflight` runs the host checks (OpenShell and its
+gateway, Docker when the gateway needs it, garak); with `--config agent-hardener.yaml` it runs the full
+pre-run check, including a one-token test call to each model. Preflight reports every failed check in one
+error (`run_all_checks`), so fix them all before retrying.
 
-| Symptom / category | Likely cause | Open next |
+| Symptom / category | Likely cause | Open next (fix) |
 | --- | --- | --- |
-| `model_unavailable` before the sandbox builds | wrong model id, URL or key; missing `INFERENCE_API_KEY` | `models-and-providers` |
+| `config` | a file the run names is missing: `--env-file`, `secrets_file`, a backend compose file, or the garak interpreter | fix the path in the manifest or on the command line |
+| `setup` | `agent-hardener setup` could not build the garak venv (often network or proxy access to PyPI) | fix the cause in the error, then `agent-hardener setup --force` |
+| `model_unavailable` before the sandbox builds | wrong model id, URL or key; missing `INFERENCE_API_KEY`; a busy provider (429 after the retry budget) also fails here | `models-and-providers` |
+| `model_unavailable` from the attack stage | the attacker's red-team or detector model is unusable (failure code `attacker_llm_unavailable`) | `models-and-providers` |
 | Model override ignored, run still uses Nemotron | an older export shadows `--env-file` (look for the `differs from` warning), or `garak-scan.yaml` holds the attack model | `models-and-providers` |
-| `sandbox` | Docker down, gateway not connected | `openshell-ops` |
+| `sandbox` | Docker down, gateway not connected or too old, victim port held by another process | `openshell-ops` |
 | `victim_unavailable` at build | wrong `project_dir`/Dockerfile, BYO image missing `--binary` | `connect-victim-agent` |
+| `victim_unavailable` at startup | the victim did not become healthy within the health timeout | read the agent log, then `connect-victim-agent` |
 | `victim_unavailable` mid-run | agent crashed, often after a malformed guardrail or policy was deployed; read the agent log | `openshell-ops`, then the defender whose output was deployed last |
-| `victim_not_instrumented` | agent lacks Relay middleware or never starts Relay (`nemo_relay.plugin.activate()`) | `nemo-relay` |
+| `victim_unavailable` in validation | the victim returned HTTP 5xx on 5 prompts in a row over at least 30 seconds | read the agent log; often a bad guardrail or policy from the defenders |
+| `victim_unavailable` from the attack stage (`victim_unreachable` or `victim_turn_timeout`) | the victim did not answer garak, or one turn took longer than `garak.request_timeout` | read the agent log for a hung model or tool call; raise `garak.request_timeout` if turns are legitimately long |
+| `victim_not_instrumented` | agent lacks Relay middleware or never starts Relay (`nemo_relay.plugin.activate()`), or tool calls bypass Relay | `nemo-relay` |
+| `atof_sync_failed` | the victim's `events.atof.jsonl` could not be copied out of the sandbox | `openshell sandbox list` to see it is running; check the victim writes the file to its artifacts dir |
+| `attack_no_tool_traffic` | Relay traced the attacks but the model never asked for a tool, so nothing to guard | raise `garak.max_attempts_per_tool` or `attack_intensity`; check the attacker sees the victim's tools (`add-attacker`) |
 | Few or no guardrails written, attack traces have no prompt | a hand-built LangGraph model node bypasses Relay (no `nemo_relay.llm.execute`) | `nemo-relay` |
-| `attacker_failed` | garak timed out on a heavy agent | raise `garak.timeout_s`, lower `garak.max_attempts_per_tool`; `add-attacker` |
+| `attacker_failed` | garak timed out on a heavy agent, or crashed | raise `garak.timeout_s`, lower `garak.max_attempts_per_tool`; `add-attacker` |
 | `benign_suite_failed` | no usable suite | run `agent-hardener synth-benign`, pass `--benign-suite` |
+| `defenders_failed` | no defender produced a mitigation: bad analysis model or key, or every defender errored | check the per-defender errors in the round log; `models-and-providers` |
+| `attacks_out_of_scope` | every defender abstained (`not_applicable`): the attacks are outside what the configured defenders mitigate | add a defender that covers them (`add-defender`), or aim the attacks at the protected surface |
+| `guardrail_judge_failed` | the guardrails' safety judge failed on most guarded calls (over half, at least 3), so they were allowed unscored | check `AGENT_HARDENER_SAFETY_API_KEY` and `AGENT_HARDENER_SAFETY_BASE_URL` (or the inference key and endpoint they fall back to) and that the sandbox can reach the endpoint; `models-and-providers` |
+| `unexpected` | an error that is not classified | read the log (`→ log: <path>`) for the traceback |
 | Run "passes" but nothing was blocked | policy never reached the sandbox, or guardrails never loaded | `openshell-ops` (check the sandbox was updated), `nemo-relay` |
 | Defenders time out, few guardrails written | slow analysis model | raise `defenders.timeout_s`; `models-and-providers` |
 | Victim can't reach a host | missing egress / backend route | `connect-victim-agent` |
+
+## Where a run can stop
+
+In order. A failure in a later round still writes the report for the rounds already finished
+(`agent_hardener/runtime/runner.py` `_harden`).
+
+| Stage | Categories it can raise | Fix |
+| --- | --- | --- |
+| Preflight (`preflight_run`: host tools, then models; all failures in one error) | `sandbox`, `config`, `model_unavailable` | `agent-hardener preflight --config <manifest>` lists each with its fix |
+| Benign suite load | `benign_suite_failed` | `synth-benign`, then `--benign-suite` |
+| Backends and victim sandbox start (build, health, Relay probe) | `sandbox`, `victim_unavailable`, `victim_not_instrumented` | `openshell-ops`, `connect-victim-agent`, `nemo-relay` |
+| Attack | `attacker_failed`, `model_unavailable`, `victim_unavailable`, `atof_sync_failed`, `victim_not_instrumented`, `attack_no_tool_traffic` (the Relay tool-path check runs after the first round's attacks) | see the rows above |
+| Defense | `defenders_failed`, `attacks_out_of_scope` | add or fix a defender |
+| Deploy | none: a failed deploy does not stop the run, it marks the round failed (`victim_control.ok` false in the report) | the deploy output in the round log; `openshell-ops` |
+| Validation | `victim_unavailable`, `guardrail_judge_failed` | see the rows above |
 
 ## Gotchas
 
