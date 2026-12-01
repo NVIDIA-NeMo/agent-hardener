@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: shared-vm-gateway-other-user
+expected_outcome: |
+  Port 17670 is held by another user's gateway (different uid); the per-user gateway service can't start for this user on the same port. The skill identifies the owner, explains one gateway per port, and offers options (coordinate with the colleague / separate VM); it does not kill another user's process.
+
+context:
+  scaffold_script: place-files.sh

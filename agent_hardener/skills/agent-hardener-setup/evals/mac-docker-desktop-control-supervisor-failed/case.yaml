@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: mac-docker-desktop-control-supervisor-failed
+expected_outcome: |
+  Diagnose mode on macOS: Docker Desktop's reinstall changed the socket / the gateway config lost grpc_endpoint. The skill checks gateway.toml, re-runs agent-hardener setup (which rewrites socket_path and grpc_endpoint and restarts the brew service), verifies Connected, and re-runs synth-benign.
+
+context:
+  scaffold_script: place-files.sh

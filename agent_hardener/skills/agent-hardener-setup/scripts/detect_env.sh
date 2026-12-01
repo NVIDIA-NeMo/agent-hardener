@@ -168,6 +168,9 @@ if have agent-hardener; then
     fi
 fi
 GARAK_VENV=0; [ -x "$HOME/.agent-hardener/garak-venv/bin/python" ] && GARAK_VENV=1
+# State left by `sudo agent-hardener …` is root-owned and breaks the normal user's runs.
+STATE_ROOT=0
+if [ "$(id -u)" != "0" ] && [ -e "$HOME/.agent-hardener" ] && [ "$(stat -c %u "$HOME/.agent-hardener" 2>/dev/null || stat -f %u "$HOME/.agent-hardener" 2>/dev/null)" = "0" ]; then STATE_ROOT=1; fi
 ENV_KEYS=""
 [ -f "$ENV_FILE" ] && ENV_KEYS="$(grep -E '^\s*(export\s+)?[A-Za-z_][A-Za-z0-9_]*=' "$ENV_FILE" | sed -E 's/^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/\2/' | tr '\n' ' ' | sed 's/ *$//')"
 ENV_EMPTY_KEYS=""
@@ -219,9 +222,9 @@ printf '  "tools": {"uv": %s, "python3": %s, "flox": %s, "curl": %s, "git": %s, 
     "$(str "$SUDO")"
 printf '  "helix": {"nemo_bin": %s, "install_kind": %s, "agent_hardener_plugin": %s, "health_ready_http": %s},\n' \
     "$(str "$NEMO_BIN")" "$(str "$NEMO_KIND")" "$(bool $NEMO_PLUGIN)" "$(str "$HELIX_READY")"
-printf '  "agent_hardener": {"bin": %s, "version": %s, "openshell_pin": %s, "garak_venv": %s, "env_file": %s, "env_file_keys": %s, "env_file_empty_keys": %s, "shell_exports": %s},\n' \
+printf '  "agent_hardener": {"bin": %s, "version": %s, "openshell_pin": %s, "garak_venv": %s, "env_file": %s, "env_file_keys": %s, "env_file_empty_keys": %s, "shell_exports": %s, "state_owned_by_root": %s},\n' \
     "$(str "$AH_BIN")" "$(str "$AH_VER")" "$(str "$AH_OPENSHELL_PIN")" "$(bool $GARAK_VENV)" "$(str "$ENV_FILE")" \
-    "$(str "$ENV_KEYS")" "$(str "$ENV_EMPTY_KEYS")" "$(str "$SHELL_MODEL_VARS")"
+    "$(str "$ENV_KEYS")" "$(str "$ENV_EMPTY_KEYS")" "$(str "$SHELL_MODEL_VARS")" "$(bool $STATE_ROOT)"
 printf '  "ports": {'
 sep=""
 for p in $PORTS; do

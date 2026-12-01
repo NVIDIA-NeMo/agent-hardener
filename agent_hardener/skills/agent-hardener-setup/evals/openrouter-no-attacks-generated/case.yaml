@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: openrouter-no-attacks-generated
+expected_outcome: |
+  Known intermittent issue (class D): garak's analysis sometimes returns an empty attack_prompts list on OpenRouter. Setup is fine; rerun. No config change needed.
+
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: upgrade-agent-hardener-package
+expected_outcome: |
+  Upgrade path: the skill upgrades in the same venv (pip install -U), reads the new OpenShell pin, upgrades OpenShell if the pin is newer (asking first), re-runs setup, refreshes installed skills (skills install --force), and verifies.
+
+context:
+  scaffold_script: place-files.sh

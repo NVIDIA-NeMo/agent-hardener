@@ -30,7 +30,10 @@ from the manifest's `secrets_file` (below), so one name can't hold two providers
   X). Set `agent.secrets_file` in the manifest to that second file, and keep `--env-file` pointing at the first.
   Spell out to the user which file holds which key.
 - **Only the attack or safety group elsewhere:** those have their own variables. Attack: `NIM_API_KEY`, which
-  defaults to `INFERENCE_API_KEY`. Safety: `AGENT_HARDENER_SAFETY_API_KEY`, also falling back to
+  defaults to `INFERENCE_API_KEY`.
+- **Detector:** when `GARAK_DETECTOR_MODEL_NAME`/`_URI` are unset, garak's detector uses the built-in default
+  (`nvidia/nemotron-3-ultra-550b-a55b` on NVIDIA Build), **not** the red-team model. Off Build, always set both
+  detector variables too, or the detector calls Build with another provider's key. Safety: `AGENT_HARDENER_SAFETY_API_KEY`, also falling back to
   `INFERENCE_API_KEY`. Whenever `INFERENCE_API_KEY` belongs to another provider than the judge's endpoint, set
   `AGENT_HARDENER_SAFETY_API_KEY`. Otherwise the judge silently sends the wrong key and fails mid-run with
   `guardrail_judge_failed`.

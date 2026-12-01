@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-studio-example-run
+expected_outcome: |
+  Studio route: secrets stored first (nemo secrets), Studio opened at /studio/ (via ssh -L 8080 when on a remote VM), Governance → Agent Hardening → manifest from Bring your own (project archive of the example) → Run war-game. A run stuck in created points to the jobs controller check.
+
+context:
+  scaffold_script: place-files.sh

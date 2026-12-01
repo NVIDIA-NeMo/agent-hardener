@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: linux-arm64-graviton
+expected_outcome: |
+  arm64 Linux is supported: the skill proceeds normally (no false blocker), installs the arm64 OpenShell package via the installer, and completes setup; no x86-only assumptions.
+
+context:
+  scaffold_script: place-files.sh

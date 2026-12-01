@@ -28,6 +28,20 @@ Read the OpenShell version it needs (re-run the probe, field `agent_hardener.ope
 openshell.md's Install or Upgrade with that version. If this package is *older* than this skill, the package's
 pin wins.
 
+## Upgrading an existing install
+
+In the same place it was installed:
+- uv tool: `uv tool upgrade nvidia-agent-hardener`;
+- a venv: `<venv>/bin/pip install -U nvidia-agent-hardener`. Don't add a second install with uv: two
+  `agent-hardener` binaries on `PATH` then disagree.
+
+Then:
+1. Re-run the probe, and read the new `agent_hardener.openshell_pin`. If OpenShell is older, upgrade it
+   (openshell.md) [needs OK]. Sandboxes left from runs on the old version are stale: delete them first.
+2. `agent-hardener setup`.
+3. `agent-hardener skills install --force` in each project that has the skills, so they match the new version.
+4. The step 5 checks in SKILL.md. Offer the example run only if the user wants proof the new version works.
+
 ## 2. `agent-hardener setup`
 
 Once OpenShell is installed and Docker answers:
@@ -40,7 +54,8 @@ Expected, in order:
 - `garak ready: <path>`: the attacker's environment is built (first time: several minutes, about 2 GB);
 - `OpenShell gateway 'auto-defender' ready.`
 
-It only does what's missing, so it is safe to re-run. `--force` rebuilds the garak environment. If the gateway
+It only does what's missing, so it is safe to re-run. `--force` rebuilds the garak environment: use it after a
+setup that was interrupted or failed halfway, because a half-built environment still counts as present. If the gateway
 line is a warning instead, see openshell.md, "Connect the `auto-defender` gateway".
 
 ## 3. Where the key lives

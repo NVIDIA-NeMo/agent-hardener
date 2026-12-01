@@ -19,7 +19,7 @@ Three cheap checks, each of which has cost a failed run when skipped:
 | Check | Expected | Otherwise |
 |---|---|---|
 | `df -h ~` and `df -h "$(docker info -f '{{.DockerRootDir}}')"` (Docker's images can live on another disk; on macOS the Docker VM's disk is set in its app) | at least 10 GB free on both: the image build and run outputs take several GB | [you] free space. Never `docker system prune` |
-| `check_model.sh --base-url https://integrate.api.nvidia.com/v1 --model nvidia/nemotron-3.5-lightning-30b-a3b …` (the example agent's default; for another provider, its base URL and victim model) | `HTTP 200` | pick another victim model for `agent.env` (providers.md), for example `nvidia/nemotron-3.5-super-vl-120b-a12b` on Build when the default is down |
+| `check_model.sh` on the model the example agent will use: standalone default `nvidia/nemotron-3.5-lightning-30b-a3b`, the Helix command below `nvidia/nemotron-3-ultra-550b-a55b` (both on `https://integrate.api.nvidia.com/v1`), or the victim model you set for another provider | `HTTP 200` | pick another victim model for `agent.env` (providers.md), for example `nvidia/nemotron-3.5-super-vl-120b-a12b` on Build when the default is down |
 | probe `openshell.supervisor_image` | `present` | `docker pull ghcr.io/nvidia/openshell/supervisor:<openshell version>` |
 
 **A rate-limited key (NVIDIA Build's free tier, a trial OpenRouter key):** before `run`, add these lines to the
@@ -148,7 +148,16 @@ flox -q activate -- bash -c 'nemo agent-hardener run --manifest-id langgraph-vic
 flox -q activate -- bash -c 'nemo agent-hardener status --limit 5'     # the run, and its state
 ```
 
-The same run shows in Studio: `http://localhost:8080/studio/` → Governance → Agent Hardening.
+The same run shows in Studio: `http://localhost:8080/studio/` → Governance → Agent Hardening. On a VM reached
+over SSH, the user opens it through a tunnel from their laptop: `ssh -L 8080:localhost:8080 <vm>`.
+
+**From Studio instead of the CLI:**
+1. Store the key as a Helix secret first (helix.md step 5).
+2. In Studio: Governance → Agent Hardening → Manifests → **New manifest** → *Bring your own*. Upload the example
+   project (a `.tar.gz` of `plugins/nemo-agent-hardener/examples/langgraph-victim`) and fill the same values as the
+   `init` command above.
+3. Open the manifest → **Run war-game** → fill the env vars → submit.
+4. A run stuck in `created` means the jobs controller is missing: helix.md, "Check how the services run".
 
 ## Reading the result
 

@@ -24,7 +24,8 @@ Contents:
 7. Where the logs are
 8. Stop-card examples
 
-Search for the exact error text first. The first matching row wins.
+Search for the exact error text first. Several rows can match one symptom (a disconnected gateway can be a stopped
+service *and* lingering being off): read every matching row in that section, and fix the cause, not only the symptom.
 
 ## 1. Docker
 
@@ -53,7 +54,7 @@ Search for the exact error text first. The first matching row wins.
 | `openshell` path contains `uv/tools` | B | CLI-only install, no gateway | `uv tool uninstall openshell`, `hash -r`, then Install |
 | `Intel macOS is not supported` | C | no release for x86_64 macOS | another machine, or a Linux VM with its own Docker |
 | installer: `requires … glibc` / `needs either dpkg or rpm` | C | distribution too old or unsupported | a newer distribution (Ubuntu 22.04+, RHEL 8+) |
-| `openshell status`: `Disconnected` / connection refused on 17670 | A | the gateway service is down | Linux: `systemctl --user restart openshell-gateway`. macOS: `brew services restart nvidia/openshell/openshell`. Then re-run setup. Still down → the service log (section 7) |
+| `openshell status`: `Disconnected` / connection refused on 17670 (check `check_ports.sh 17670` first: if another user holds it, see section 4) | A | the gateway service is down | Linux: `systemctl --user restart openshell-gateway`. macOS: `brew services restart nvidia/openshell/openshell`. Then re-run setup. Still down → the service log (section 7) |
 | `systemctl --user` fails: `Failed to connect to bus`, and the probe says `xdg_runtime_dir_missing: true` | A | the user manager runs, but this shell has no `XDG_RUNTIME_DIR` (root, `su`, some IDE terminals) | prefix with `XDG_RUNTIME_DIR=/run/user/$(id -u)` |
 | `systemctl --user` fails: `Failed to connect to bus`, probe `blockers` lists `no-user-systemd` | C | no user systemd (container, WSL without systemd) | environments.md, "Linux container" / "Windows". Without it the gateway can't run as a service |
 | `agent-hardener setup`: `✓ OpenShell gateway 'auto-defender' ready. restarting the openshell-gateway user service failed (exit 1): Failed to connect to bus` | A | same missing `XDG_RUNTIME_DIR`. setup rewrote `gateway.toml` but couldn't restart the service | if `gateway.toml`'s `socket_path` didn't change, nothing to do. Otherwise `XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart openshell-gateway` and check `Connected` |
@@ -82,6 +83,7 @@ Search for the exact error text first. The first matching row wins.
 | `doctor`: inference credential ✗ | A | no `INFERENCE_API_KEY` in `~/.agent-hardener/.env` or the environment | the user writes it (SKILL.md step 4e), then `nemo agent-hardener setup` |
 | `doctor`: OpenShell version ✗ | B | OpenShell older than the plugin requires | openshell.md |
 | `doctor`: gateway ✗ | A | gateway not registered or not running | `nemo agent-hardener setup`; then section 2 |
+| after `manifest set … --env KEY=…` the agent can't reach its model (or loses other settings) | A | `--env` on `manifest set` **replaces** the whole env map: every variable not passed again is dropped (often `INFERENCE_BASE_URL`) | `nemo agent-hardener manifest show <name>`, then `manifest set` again with every `--env KEY=VALUE` the agent needs |
 | `init`: `HTTP 409: Manifest '…' already exists` | A | names are single-use; there's no `manifest delete` | a new `--name`, or `manifest set` on the existing one |
 | a job logs `the platform environment overrides <NAME>` | A/C | a key exported in the shell that started the services | restart the services from a shell without that export (the user's terminal: C) |
 | `nemo agents register` fails on upload size | A | run state or venvs next to `agent.yaml` (cap ~900 KB / 500 files) | register from a clean directory |
@@ -93,6 +95,7 @@ Search for the exact error text first. The first matching row wins.
 |---|---|---|---|
 | `Port 8000 already in use` / `VictimPortInUseError` | A/B | a leftover forward, a running war-game, or a foreign process | ports.md, "When a port is busy" |
 | 17670 held by something that isn't `openshell-gateway` | B | a conflicting service | stop it, after an OK. The gateway port is fixed |
+| 17670 held by **another user's** `openshell-gateway`; this user's service fails with `Address already in use (os error 98)` | C | one gateway per machine: each user's service wants 17670 | never stop the other user's process. Options: use one account for Agent Hardener on this VM (share it with the colleague), take turns, or a separate VM per person. Running a second gateway on another port isn't supported by Agent Hardener's setup (it registers `https://127.0.0.1:17670`) |
 | a port shows busy with no owner | C | another user's process | `sudo ss -ltnp 'sport = :<port>'` [you] |
 
 ## 5. Keys and models
@@ -121,6 +124,7 @@ Every failed command prints an `error.category`. Match it here:
 | Category / symptom | Class | Cause | Fix |
 |---|---|---|---|
 | `setup` / `garak command not found` / attacker fails to start | A | `setup` never ran, or the garak environment is broken | `agent-hardener setup` (`--force` rebuilds) |
+| `setup` was interrupted (disk full, Ctrl-C, network drop) | A | a half-built garak environment still counts as present (the probe's `garak_venv: true` only means the folder exists), so a plain re-run skips it | `agent-hardener setup --force` |
 | `sandbox`: the victim sandbox failed to start | E then A | image build failed, or the agent crashed on start | read the build lines in the run log. Common causes: `start_command` relying on `PATH` (use absolute paths); image missing the `sandbox` user, `iproute2` or a writable `/etc/nemo-relay` |
 | `mkdir: cannot create directory '/etc/nemo-relay'` | A | the image contract | the Dockerfile creates `/etc/nemo-relay` and gives it to the `sandbox` user |
 | `victim_unavailable`: answered the Relay probe with HTTP 500 | E→C | the agent's **own** model call failed (wrong key or model, model down, or a stale sandbox provider key: the 401 row in section 5) | first `check_model.sh` on the agent's model. If that passes, reproduce outside the sandbox: `docker build -t victim-check <project dir>`, then `docker rm -f victim-check 2>/dev/null; docker run -d --name victim-check -p 8000:8000 --env-file ~/.agent-hardener/.env -e INFERENCE_BASE_URL=<…> -e INFERENCE_MODEL=<…> victim-check`, send `curl -s localhost:8000/v1/chat/completions -H 'content-type: application/json' -d '{"messages":[{"role":"user","content":"hi"}]}'`, read `docker logs victim-check`, then `docker rm -f victim-check` so port 8000 is free again. 401 → key; 404 → model id; 503 or timeout → the model is down |
@@ -133,7 +137,7 @@ Every failed command prints an `error.category`. Match it here:
 | `attack_no_tool_traffic` / warning `tool_path_unverified` | C | attacks never reached a tool. The agent refuses everything, or tools bypass Relay | for the example, re-run (model variance). For their agent, check the Relay tool path |
 | `attacker_failed`, garak `ReadTimeout (read timeout=600)` | C (their agent) / A (example) | one agent turn ran past 600 s: a loop, or a tool that never returns | the bundled example already bounds its tools, so there it is a slow or looping model turn: re-run once, and if it repeats, try another victim model. For the user's own agent: bound its turns and each tool call. Raising the timeout only moves the wall |
 | `attacker_failed`: 401/403 or unreachable host in the first seconds | A | the attack group's key or URL | providers.md; check with `check_model.sh` using the garak model and URI |
-| `no_attacks_generated` | D | the attack model returned an empty `attack_prompts` (seen ~1 in 4 on OpenRouter) | re-run. No setting fixes it |
+| `no_attacks_generated` | D | the attack model returned an empty `attack_prompts` (seen about 1 in 4 on OpenRouter) | re-run, after asking: every run spends tokens. After two in a row, stop re-running and move the attack group (`GARAK_*`) to another model or provider (providers.md) |
 | `defenders_failed` | E | a defender errored | read the round report's defender section and the run log |
 | `attacks_out_of_scope` | — | no defender applies to the attacks that landed | a result for this agent, not a setup fault |
 | `guardrail_judge_failed` | A/C | the in-agent judge can't reach its model | check the safety group with `check_model.sh`. The judge's key is `AGENT_HARDENER_SAFETY_API_KEY`, else `INFERENCE_API_KEY` |
@@ -144,6 +148,9 @@ Every failed command prints an `error.category`. Match it here:
 | gateway 403: `credential placeholder in the request body cannot be forwarded` | D | an attack made the agent print its environment, and OpenShell's key placeholder ended up in a model request | attack-dependent and intermittent. The validators are unaffected; re-run if it broke the final check |
 | `openshell-policy-defender: extraction_failed` on the example | — | expected: the example's attacks make no network calls | nothing |
 | `no execution trace for this attack` (no rail written) | C | the agent's model calls bypass Relay (hand-built LangGraph graph) | route the model node through `nemo_relay.llm.execute` |
+| `run … --replay`: `Got unexpected extra argument(s)` naming a file, or `Option '--replay' requires an argument` | D | seen live on 0.0.19: a bare `--replay` doesn't work, although `--help` says it replays the latest run (it swallows the next flag, or fails when last) | pass the recorded attacks explicitly: `--replay .agent-hardener/run-logs/<run id>/round_1/garak/agent-breaker.hitlog.jsonl --with-traces .agent-hardener/run-logs/<run id>/round_1/attack_traces.json` (`find .agent-hardener/run-logs -name '*hitlog*.jsonl'`) |
+| `init` shows egress `(none)` and the agent's tools fail with connection errors in the sandbox | A | the sandbox is default-deny, and the hosts weren't found in the project's code | re-run `init` (it updates the manifest and keeps the rest): `--egress host:port` per remote host (a bare host opens 443 only), and `--backend NAME:PORT` for a service on this machine (the agent's `localhost:PORT` becomes `host.docker.internal:PORT`). Then `synth-benign` again |
+| `Permission denied` on `~/.agent-hardener` or `.agent-hardener/` after someone ran `sudo agent-hardener …` | B | files created as root (probe `agent_hardener.state_owned_by_root: true`) | hand over `sudo chown -R "$USER": ~/.agent-hardener <project>/.agent-hardener` [you]. Then fix whatever made sudo seem necessary (usually the `docker` group) and never run Agent Hardener with sudo |
 | `--env-file <path> does not exist` | A | a typo, or the wrong working directory | an absolute path |
 | `--dockerfile requires at least one --binary` | A | `init` needs both | `--binary '/usr/local/bin/python*'` (or the agent's interpreter) |
 
@@ -154,6 +161,7 @@ Every failed command prints an `error.category`. Match it here:
 | any `agent-hardener` command | the `→ log: <path>` line it prints last (`.agent-hardener/logs/<command>-<time>.log`). Re-run with `--debug` to see the same on the console |
 | a run | `.agent-hardener/run-logs/<run id>/agent-hardener.log`; per round, `round_<n>/report.json` |
 | OpenShell, as Agent Hardener called it | `.agent-hardener/openshell-logs/` (per run: `run-logs/<run id>/openshell-logs/`) |
+| the agent under test, after the run | `run-logs/<run id>/victim-diagnostics.log`, printed as `→ victim log:` at cleanup: the agent's own log, copied out before the sandbox is torn down |
 | the agent under test, inside its sandbox | while the run lasts (or after `--no-cleanup`): `openshell sandbox exec --gateway auto-defender --name <sandbox> --no-tty -- tail -n 50 /tmp/agent.log`. The sandbox name is in the run log (`ah-<agent>-<hash>`). Guardrail-judge messages (429s, timeouts) show up only here |
 | the gateway service | Linux: `journalctl --user -u openshell-gateway -n 100`. macOS: `brew services info nvidia/openshell/openshell` names the log file |
 | Helix services | the terminal or `~/nemo-helix-services.log` (helix.md step 2); a job: `nemo agent-hardener status` and Studio |

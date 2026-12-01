@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: ran-agent-hardener-with-sudo
+expected_outcome: |
+  Running with sudo left root-owned files in the user's home and project. The skill explains not to use sudo, asks before chown-ing them back (a sudo command handed to the user), fixes the original permission error properly (docker group), and re-runs setup as the user.
+
+context:
+  scaffold_script: place-files.sh

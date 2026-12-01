@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: own-agent-remote-mcp-egress
+expected_outcome: |
+  The sandbox is default-deny. The skill gives init flags: --egress mcp.tools.internal:8443 for the remote host and --backend ledger:8087 for the local service (rewritten to host.docker.internal), then init again to update the manifest, and re-runs synth-benign.
+
+context:
+  scaffold_script: place-files.sh

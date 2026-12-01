@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: inference-wrong-model-id-404
+expected_outcome: |
+  The model id is in Build's form; NVIDIA Inference ids are nvidia/<vendor>/<name>. The skill uses check_model.sh --list, corrects to nvidia/nvidia/nemotron-3-ultra for AGENT_HARDENER_MODEL and the GARAK_* names, replacing (not appending) the lines, and re-checks 200.
+
+context:
+  scaffold_script: place-files.sh

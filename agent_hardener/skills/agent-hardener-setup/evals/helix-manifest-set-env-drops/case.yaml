@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-manifest-set-env-drops
+expected_outcome: |
+  manifest set --env replaced the whole env map and dropped INFERENCE_BASE_URL. The skill shows manifest show, then re-sets every --env, re-checks, re-runs synth-benign.
+
+context:
+  scaffold_script: place-files.sh

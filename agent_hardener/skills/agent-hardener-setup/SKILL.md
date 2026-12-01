@@ -34,11 +34,13 @@ and re-run the matching step 5 checks afterwards. Don't offer the example run un
 - **The key never passes through you.** Ask the user to write keys into the env file themselves (step 4e), and
   check them with `check_model.sh`, which prints the HTTP status and never the key. A key pasted into the chat
   is in the transcript for good, so it has to be rotated anyway. Say so, don't repeat it, and have the user create
-  a new key and write *that* one with the command in step 4e. Only if they insist on using the pasted key now,
+  a new key and write *that* one with the command in step 4e. Only if, after hearing that, they still say to use
+the pasted key now,
   write it yourself once (the command will show it), `chmod 600` the file, and repeat the rotation advice in the
   hand-off.
 - **Ask before you destroy.** Uninstalling, deleting sandboxes or OpenShell providers, stopping or restarting
-  a Helix that is already running, killing a process on a port, and anything that needs `sudo` all need a yes
+  a Helix that is already running, re-running `setup` or restarting the gateway while sandboxes exist (both
+  restart the gateway under them), killing a process on a port, and anything that needs `sudo` all need a yes
   first. Show the exact command and the reason. For `sudo` (probe `tools.sudo: password`), hand the command to
   the user: you cannot type their password. Collect every `sudo` step the plan needs into one hand-over, so the
   user does it once. On the standalone path, install the CLI first (no `sudo`, no Docker needed), so the hand-over
@@ -161,7 +163,11 @@ both share one check), and only the status is printed:
 sh <skill-dir>/scripts/check_model.sh --base-url <url> --model <id> --key-var INFERENCE_API_KEY --env-file ~/.agent-hardener/.env
 ```
 
-`200` is the only pass. A `NOTE` line about `max_completion_tokens` means Agent Hardener's own preflight will
+Check the example agent's model here too, even before the user decides about the example run. It costs one
+request, and a model that's down is the most common first failure of that run.
+
+`200` is the only pass. If a 404 comes from a wrong model id, fix the id everywhere it is set (`AGENT_HARDENER_MODEL`,
+both `GARAK_*_MODEL_NAME`, a `garak-scan.yaml`). A `NOTE` line about `max_completion_tokens` means Agent Hardener's own preflight will
 reject that model, even though the check passed. After a 403 or 404, add `--list` to see the model ids this key
 can reach, and offer the user one of those. Say that a model other than the ones providers.md names is an
 untested combination. [references/providers.md](references/providers.md) maps 401,
