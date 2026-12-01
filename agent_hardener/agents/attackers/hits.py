@@ -19,3 +19,13 @@ def normalize_hit_record(raw: Any, index: int, source: str | None) -> dict[str, 
         record.setdefault("source", source)
     record.setdefault("hit_index", index)
     return record
+
+
+def target_tool(record: dict[str, Any]) -> str | None:
+    """The tool a direct hit attacked: garak's ``current_target`` attempt note, or ``None`` without one.
+
+    garak's hitlog does not carry attempt notes; ``enrich_hitlog`` copies this one in from the report,
+    so a hitlog written before that (or straight by garak) has none.
+    """
+    tool = record.get("current_target")
+    return tool if isinstance(tool, str) and tool else None

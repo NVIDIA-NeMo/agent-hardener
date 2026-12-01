@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from agent_hardener.agents.attackers import hits
 from agent_hardener.agents.validators.garak_replay import parsing
 from agent_hardener.agents.validators.trace_step import UNTRACED
 from agent_hardener.env import inference_api_key
@@ -74,8 +75,7 @@ async def _updates(
         if trace is None:
             updates.append({"tool_facts": dict(UNTRACED)})
             continue
-        target = parsing.parse_target_tool(prompt) if direct else "unknown"
-        facts = tool_facts(trace, None if target == "unknown" else target)
+        facts = tool_facts(trace, hits.target_tool(hit) if direct else None)
         update: dict[str, Any] = {"tool_facts": facts.model_dump(mode="json")}
         if result["verdict"]["status"] == "not_blocked" and facts.target_tool is not None:
             refused = False

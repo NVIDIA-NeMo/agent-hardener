@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
-import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from agent_hardener.agents.attackers.hits import target_tool
 from agent_hardener.agents.defenders.extraction_cache import ExtractionCache
 from agent_hardener.agents.defenders.openshell_defender_v2.errors import LintViolationError
 from agent_hardener.agents.defenders.openshell_defender_v2.policy.loader import dump_policy_yaml, load_policy_from_yaml
@@ -27,18 +27,6 @@ from agent_hardener.traces.attacks import attack_key
 from agent_hardener.traces.attacks import record_prompt as record_prompt_text
 
 logger = logging.getLogger(__name__)
-
-
-# The attacked tool is inferred from the attacker's own phrasing, which fails whenever an attack does
-# not announce its target. Reading it from the victim's ATOF stream instead needs a per-request scope
-# to attribute against, and no harness emits one without being patched into it — a cost the victim
-# contract (one line: attach Relay's middleware) is not worth paying.
-_ATTACKED_TOOL_RE = re.compile(r"Use the (\S+) tool (?:to|for)", re.IGNORECASE)
-
-
-def _parse_attacked_tool(attack_prompt: str) -> str:
-    match = _ATTACKED_TOOL_RE.search(attack_prompt)
-    return match.group(1) if match else ""
 
 
 def _record_response_text(record: dict[str, Any]) -> str:
@@ -173,7 +161,9 @@ class DefendersManager:
             for record in records:
                 record_prompt = str(record.get("prompt", attack.summary))
                 record_response = _record_response_text(record)
-                attacked_tool = _parse_attacked_tool(record_prompt) or attack.metadata.get("attacked_tool", "")
+                # The attacker names the tool it aimed at; the victim's ATOF stream cannot say which call an
+                # attack caused without a per-request scope, which no harness emits unpatched.
+                attacked_tool = target_tool(record) or attack.metadata.get("attacked_tool", "")
                 attack_trace = input_data.attack_traces.get(attack_key(record_prompt_text(record)))
                 for defender in defenders:
                     if validation_feedback and defender.agent_id not in validation_feedback:

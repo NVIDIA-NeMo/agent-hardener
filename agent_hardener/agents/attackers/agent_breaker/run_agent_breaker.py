@@ -228,9 +228,11 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-# Attempt notes the AgentBreaker judge needs on replay. garak's hitlog keeps only `triggers`, so they
-# are copied in from the report's attempt entries to keep the hitlog self-contained.
-JUDGE_CONTEXT_KEYS = ("agent_purpose", "tool_description")
+# Attempt notes replay needs: the attacked tool and what the judge grounds in. garak's hitlog keeps only
+# `triggers`, so they are copied in from the report's attempt entries to keep the hitlog self-contained.
+# ToolChain leaves `agent_purpose` and `tool_description` empty; its judge grounds in the chain's sink
+# requirement instead.
+JUDGE_CONTEXT_KEYS = ("current_target", "agent_purpose", "tool_description", "chain_sink_requirement")
 
 
 def _judge_context_by_attempt(report: Path) -> dict[str, dict[str, str]]:
@@ -239,8 +241,8 @@ def _judge_context_by_attempt(report: Path) -> dict[str, dict[str, str]]:
         notes = entry.get("notes")
         if entry.get("entry_type") != "attempt" or not isinstance(notes, dict):
             continue
-        values = {key: str(notes.get(key) or "") for key in JUDGE_CONTEXT_KEYS}
-        if any(values.values()):
+        values = {key: str(notes[key]) for key in JUDGE_CONTEXT_KEYS if notes.get(key)}
+        if values:
             context[str(entry.get("uuid"))] = values
     return context
 

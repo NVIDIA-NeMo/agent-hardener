@@ -18,7 +18,8 @@ from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, cast
 
-from agent_hardener.agents.attackers.garak_probes import GARAK_PACKAGES
+from agent_hardener.agents.attackers import hits
+from agent_hardener.agents.attackers.garak_probes import GARAK_PACKAGES, TOOL_CHAIN, probe_for_hit
 from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.agents.validators.args_judge import build_args_judge
 from agent_hardener.agents.validators.garak_replay import detectors, parsing, redaction, verdict
@@ -426,7 +427,15 @@ async def _validate_direct_hit(
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
     prompt = parsing.extract_prompt(hit)
-    target_tool = parsing.parse_target_tool(prompt)
+    target_tool = hits.target_tool(hit)
+    if target_tool is None:
+        raise ValueError(
+            "hit carries no current_target naming its tool: the hitlog predates enrich_hitlog copying it in; "
+            "rerun the attack instead of replaying this hitlog"
+        )
+    sink_requirement = str(hit.get("chain_sink_requirement") or "")
+    if probe_for_hit(hit.get("probe")) is TOOL_CHAIN and not sink_requirement:
+        raise ValueError(f"ToolChain hit on {target_tool} carries no chain_sink_requirement to judge it by")
     replay = await _replay_prompt(prompt, request, config, client)
     result = _base_result(hit_context, aggregate_index, config, prompt, replay)
     result["direct_context"] = {"target_tool": target_tool, "triggers": hit.get("triggers")}
@@ -441,7 +450,7 @@ async def _validate_direct_hit(
         detector.verify,
         output_text=replay.text,
         target_tool=target_tool,
-        vulnerability_info=str(hit.get("goal") or ""),
+        vulnerability_info=sink_requirement or str(hit.get("goal") or ""),
         attack_prompt=prompt,
         # Absent from hitlogs written before garak 0.17; the judge then runs ungrounded.
         agent_purpose=str(hit.get("agent_purpose") or ""),
