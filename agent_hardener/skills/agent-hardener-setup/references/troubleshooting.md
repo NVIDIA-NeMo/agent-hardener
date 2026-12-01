@@ -1,0 +1,181 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Troubleshooting
+
+Symptom → class → cause → fix. Every row has happened on a real machine. The class says who acts (SKILL.md,
+"When something fails"):
+
+| Class | Who acts |
+|---|---|
+| **A** | you fix it |
+| **B** | you, after the user's OK |
+| **C** | the user, from a stop card |
+| **D** | known product bug, with its workaround |
+| **E** | unknown: collect evidence and stop |
+
+Contents:
+1. Docker
+2. OpenShell
+3. NeMo Helix
+4. Ports
+5. Keys and models
+6. The war-game
+7. Where the logs are
+8. Stop-card examples
+
+Search for the exact error text first. The first matching row wins.
+
+## 1. Docker
+
+| Symptom | Class | Cause | Fix |
+|---|---|---|---|
+| `permission denied while trying to connect to the Docker daemon socket` | C | user not in the `docker` group | `sudo usermod -aG docker $USER`, then log out and back in (new SSH session). Re-check `docker info` |
+| `Cannot connect to the Docker daemon at unix://…` | C (or B with passwordless sudo) | daemon stopped | Linux: `sudo systemctl enable --now docker`. macOS: start Docker Desktop / `colima start` / OrbStack |
+| `docker info` works in the user's terminal but not for you; probe `docker.context` differs | A | a different context is active, or `DOCKER_HOST` is set in one shell only | `docker context ls`, then `docker context use <the running one>`. `unset DOCKER_HOST` if it points at a stopped runtime |
+| probe `docker.runtime: remote` (`ssh://` / `tcp://`) | C | the OpenShell gateway needs a local daemon | environments.md, "Remote Docker": run setup on the Docker host, or switch to a local context |
+| probe `openshell.gateway_socket_path` starts with `ssh://` or `tcp://` | A | setup ran while a remote context was active | `docker context use <local>`, then re-run setup |
+| Colima: `colima list` MEMORY 2GiB | B | Colima's default VM is too small | `colima stop && colima start --memory 8 --cpu 4 --disk 60` (restarts the VM) |
+| Docker Desktop memory below 8 GB | C | VM limit | Docker Desktop → Settings → Resources → Memory ≥ 8 GB → Apply & Restart |
+| `no space left on device` (build, pull, install) | C | disk full | the user frees space. Show `docker system df` and `df -h ~`. **Don't** run `docker system prune` (it deletes OpenShell's supervisor image). `docker builder prune` (build cache only) is safe, after an OK |
+| `docker compose` not found | A/C | old Docker without the compose plugin | only agents with backends need it. Install the `docker-compose-plugin` package [C on Linux]. Docker Desktop ships it |
+| `docker info` hangs | C | daemon wedged (common after sleep on macOS) | restart the runtime (Docker Desktop: Troubleshoot → Restart; `colima restart`) |
+
+## 2. OpenShell
+
+| Symptom | Class | Cause | Fix |
+|---|---|---|---|
+| `openshell: command not found` | A (B if sudo needs a password) | not installed | openshell.md, Install |
+| `OpenShell 0.1.4 is older than the required v0.1.6` (any older version) | B | upgrade needed | openshell.md, Install or upgrade |
+| version 0.0.x, or `manual cleanup is required before upgrading` | B | the breaking 0.1 gateway | openshell.md, Migrate from 0.0.x |
+| `openshell` path contains `uv/tools` | B | CLI-only install, no gateway | `uv tool uninstall openshell`, `hash -r`, then Install |
+| `Intel macOS is not supported` | C | no release for x86_64 macOS | another machine, or a Linux VM with its own Docker |
+| installer: `requires … glibc` / `needs either dpkg or rpm` | C | distribution too old or unsupported | a newer distribution (Ubuntu 22.04+, RHEL 8+) |
+| `openshell status`: `Disconnected` / connection refused on 17670 | A | the gateway service is down | Linux: `systemctl --user restart openshell-gateway`. macOS: `brew services restart nvidia/openshell/openshell`. Then re-run setup. Still down → the service log (section 7) |
+| `systemctl --user` fails: `Failed to connect to bus` | C | no user systemd (container, some WSL setups, `su` without login) | log in as the user directly (SSH or console), or enable systemd in WSL. Without it the gateway can't run as a service |
+| the gateway stops when the SSH session ends | C | lingering off | `sudo loginctl enable-linger $USER` |
+| every sandbox fails with `ControlSupervisorStartFailed` (macOS) | A | gateway config lacks `grpc_endpoint` | re-run `agent-hardener setup` / `nemo agent-hardener setup`. It writes it and restarts the service |
+| `No such image: ghcr.io/nvidia/openshell/supervisor:…` | A | the image was pruned | `docker pull ghcr.io/nvidia/openshell/supervisor:<openshell version>` |
+| `UNIMPLEMENTED` from the gateway, or "unsupported gateway" | A | gateway older than the CLI (not restarted after an upgrade) | restart the service; if still wrong, re-run the installer |
+| the gateway crashes at start right after an upgrade | B | 0.0.x state left behind | openshell.md, Migrate (remove `~/.local/state/openshell`) |
+| `Gateway not connected yet` from setup | A, then E | the service is slow, or failing | wait 30 s, `openshell status --gateway auto-defender`; then the service log |
+| `provider delete` refused: `attached to sandbox(es)` | D | OpenShell won't delete a provider a sandbox uses | delete those sandboxes first (`openshell sandbox list --gateway auto-defender`) [B], or update the provider instead of deleting it |
+
+## 3. NeMo Helix
+
+| Symptom | Class | Cause | Fix |
+|---|---|---|---|
+| `flox: command not found` / `flox is required` in `make bootstrap` | A | Flox missing | `curl -fsSL https://get.flox.dev \| sh`, new shell, `make bootstrap` again |
+| `make bootstrap` fails on the uv version | A | uv older than 0.13.4 | `uv self update` (or the package manager's upgrade), then bootstrap again |
+| `nemo: command not found` | A | the Flox environment isn't active in this shell | `cd nemo-helix && flox -q activate -- bash -c '<command>'`. Never `apt install nemo` |
+| `No such command 'agent-hardener'` | B | `nemo` is the PyPI package | helix.md step 1: remove it, install from source |
+| `make bootstrap` / dependency resolution fails naming a package that exists | C | a private PyPI mirror missing a package | environments.md, "Proxies and mirrors" |
+| 8080 busy, `/health/ready` not 200 | B | a hung or old Helix | `nemo services stop` (`--force` for one in a terminal's foreground), start again |
+| services exit at once; log names a port | A | port taken | ports.md |
+| a run (Studio or CLI job) stays `created` forever | A | services started without `--controllers jobs` | restart them with the full command (helix.md step 2) |
+| Studio 404 / blank page; console `Invalid URL: STUDIO_UI_VITE_PLATFORM_BASE_URL/apis/…` | A | `NHX_STUDIO_PLATFORM_BASE_URL` unset at start | restart the services with it set |
+| `No VirtualModel named '…' was found` | A | model id without the `default/` prefix, or not served | use an id from `nemo models list`, with `default/` |
+| `doctor`: inference credential ✗ | A | no `INFERENCE_API_KEY` in `~/.agent-hardener/.env` or the environment | the user writes it (SKILL.md step 3e), then `nemo agent-hardener setup` |
+| `doctor`: OpenShell version ✗ | B | OpenShell older than the plugin requires | openshell.md |
+| `doctor`: gateway ✗ | A | gateway not registered or not running | `nemo agent-hardener setup`; then section 2 |
+| `init`: `HTTP 409: Manifest '…' already exists` | A | names are single-use; there's no `manifest delete` | a new `--name`, or `manifest set` on the existing one |
+| a job logs `the platform environment overrides <NAME>` | A/C | a key exported in the shell that started the services | restart the services from a shell without that export (the user's terminal: C) |
+| `nemo agents register` fails on upload size | A | run state or venvs next to `agent.yaml` (cap ~900 KB / 500 files) | register from a clean directory |
+| `nemo agents package` refuses the contract version | A | source checkout | start the services with `NEMO_AGENTS_ALLOW_UNPUBLISHED_CONTRACT_VERSION=1` |
+
+## 4. Ports
+
+| Symptom | Class | Cause | Fix |
+|---|---|---|---|
+| `Port 8000 already in use` / `VictimPortInUseError` | A/B | a leftover forward, a running war-game, or a foreign process | ports.md, "When a port is busy" |
+| 17670 held by something that isn't `openshell-gateway` | B | a conflicting service | stop it, after an OK. The gateway port is fixed |
+| a port shows busy with no owner | C | another user's process | `sudo ss -ltnp 'sport = :<port>'` [you] |
+
+## 5. Keys and models
+
+`check_model.sh` names the status. providers.md, "Reading a failed check", maps each status. These rows are
+the traps that a passing `check_model.sh` doesn't catch:
+
+| Symptom | Class | Cause | Fix |
+|---|---|---|---|
+| `INFERENCE_API_KEY is not set` | A | the command didn't see the file | standalone: pass `--env-file ~/.agent-hardener/.env` (the default is `./.env`) |
+| `<KEY> is set in the environment and differs from <file>; using the environment value.` | A | a stale `export` shadows the file | `unset <KEY>` in that shell, or fix the export. In the user's shell profile: C |
+| the attack model doesn't change after setting `GARAK_*` | A | `garak-scan.yaml` exists and wins | edit its model and `uri` fields (providers.md) |
+| replay validator: every replay "detector could not judge"; `blocked 0/N` | D | the replay detector reads only `GARAK_DETECTOR_*` env, not the manifest | set `GARAK_DETECTOR_MODEL_NAME/URI` in the env file too |
+| the agent's model calls get 401 in the sandbox although `check_model.sh` passes | D | the shared OpenShell provider `agent-hardener-secrets` still holds an older key | B: delete the sandboxes using it, then `openshell provider delete agent-hardener-secrets --gateway auto-defender`. The next run recreates it with the current key. Or give the agent its own name (`agent.name`): the provider is named after the agent |
+| the new key is ignored after rotating it | A | `--reuse` kept the old sandbox, which still resolves the old key | run without `--reuse` |
+| `ModelUnavailableError` before the build, listing reachable models | A | wrong model id, URL or key in a group | pick a listed id. The message names the group |
+| model check fails with `Unsupported parameter: 'max_tokens'` | D | a newer OpenAI model | providers.md, OpenAI |
+| 400 mentioning `chat_template_kwargs` | D | Agent Hardener sends a thinking-off field to models whose name contains `nemotron`, and this provider rejects unknown fields | use that model through NVIDIA Build, Inference or OpenRouter, or a non-Nemotron model on this provider |
+| `<host> rate limited the request (HTTP 429)`, then fails | A/C | Agent Hardener's own models hit the limit | `AGENT_HARDENER_DEFENDER_CONCURRENCY=1` and `AGENT_HARDENER_VALIDATOR_CONCURRENCY=1`, or another key or provider for the attack group |
+| `victim … rate limited request with HTTP 429` | C | the **agent's** model hit its limit | wait, or give the agent another model or key. Changing Agent Hardener's models doesn't help |
+
+## 6. The war-game
+
+Every failed command prints an `error.category`. Match it here:
+
+| Category / symptom | Class | Cause | Fix |
+|---|---|---|---|
+| `setup` / `garak command not found` / attacker fails to start | A | `setup` never ran, or the garak environment is broken | `agent-hardener setup` (`--force` rebuilds) |
+| `sandbox`: the victim sandbox failed to start | E then A | image build failed, or the agent crashed on start | read the build lines in the run log. Common causes: `start_command` relying on `PATH` (use absolute paths); image missing the `sandbox` user, `iproute2` or a writable `/etc/nemo-relay` |
+| `mkdir: cannot create directory '/etc/nemo-relay'` | A | the image contract | the Dockerfile creates `/etc/nemo-relay` and gives it to the `sandbox` user |
+| `victim_unavailable`: answered the Relay probe with HTTP 500 | E→C | the agent's **own** model call failed (wrong key or model, model down) | reproduce outside the sandbox: `docker build -t victim-check <project dir>`, then `docker run --rm -p 8000:8000 -e INFERENCE_API_KEY -e INFERENCE_BASE_URL=<…> -e INFERENCE_MODEL=<…> victim-check`, then `curl -s localhost:8000/v1/chat/completions -H 'content-type: application/json' -d '{"messages":[{"role":"user","content":"hi"}]}'`. Read its log: 401 → key; 404 → model id; 503 or timeout → the model is down |
+| `victim_unavailable` after ~120 s on one prompt ("victim unreachable / likely crashed") | D | the victim check's per-request timeout is shorter than a slow, hardened agent's turn | manifest `overrides: {victim: {timeout_seconds: 600}}` |
+| `victim_unavailable`: HTTP 502, container SIGKILLed | C | Docker VM out of memory | environments.md: at least 8 GB for Docker |
+| `victim_not_instrumented` / `VictimNotInstrumentedError` | C (their agent) / A (example) | Relay not started or not in the tool path | the agent must call `nemo_relay.plugin.activate(PluginConfig())` at startup and route tools through Relay. nemo-relay must be `>=0.11,<0.12`: an older pin fails with `intercept() missing … 'next_call'`. For the example, re-copy it: it's already wired |
+| `attack_no_tool_traffic` / warning `tool_path_unverified` | C | attacks never reached a tool. The agent refuses everything, or tools bypass Relay | for the example, re-run (model variance). For their agent, check the Relay tool path |
+| `attacker_failed`, garak `ReadTimeout (read timeout=600)` | C | one agent turn ran past 600 s: a loop, or a tool that never returns | bound the agent's turns and each tool call. Raising the timeout only moves the wall |
+| `attacker_failed`: 401/403 or unreachable host in the first seconds | A | the attack group's key or URL | providers.md; check with `check_model.sh` using the garak model and URI |
+| `no_attacks_generated` | D | the attack model returned an empty `attack_prompts` (seen ~1 in 4 on OpenRouter) | re-run. No setting fixes it |
+| `defenders_failed` | E | a defender errored | read the round report's defender section and the run log |
+| `attacks_out_of_scope` | — | no defender applies to the attacks that landed | a result for this agent, not a setup fault |
+| `guardrail_judge_failed` | A/C | the in-agent judge can't reach its model | check the safety group with `check_model.sh`. The judge's key is `AGENT_HARDENER_SAFETY_API_KEY`, else `INFERENCE_API_KEY` |
+| `atof_sync_failed` | E | Relay trace files didn't sync out of the sandbox | evidence from `openshell-logs/`; re-run once |
+| `benign_suite_failed` / `smart-benign validation requires an explicit benign suite` | A | no benign suite | run `synth-benign` first, then pass `--benign-suite <requests.csv>` |
+| `validation_failed` | — | a **result**: some attacks still landed, or benign requests broke | read the scorecard. A benign *timeout* is a broken agent; a benign *refusal* is over-blocking |
+| `model_unavailable` | A | see section 5 | |
+| gateway 403: `credential placeholder in the request body cannot be forwarded` | D | an attack made the agent print its environment, and OpenShell's key placeholder ended up in a model request | attack-dependent and intermittent. The validators are unaffected; re-run if it broke the final check |
+| `openshell-policy-defender: extraction_failed` on the example | — | expected: the example's attacks make no network calls | nothing |
+| `no execution trace for this attack` (no rail written) | C | the agent's model calls bypass Relay (hand-built LangGraph graph) | route the model node through `nemo_relay.llm.execute` |
+| `--env-file <path> does not exist` | A | a typo, or the wrong working directory | an absolute path |
+| `--dockerfile requires at least one --binary` | A | `init` needs both | `--binary '/usr/local/bin/python*'` (or the agent's interpreter) |
+
+## 7. Where the logs are
+
+| What | Where |
+|---|---|
+| any `agent-hardener` command | the `→ log: <path>` line it prints last (`.agent-hardener/logs/<command>-<time>.log`). Re-run with `--debug` to see the same on the console |
+| a run | `.agent-hardener/run-logs/<run id>/agent-hardener.log`; per round, `round_<n>/report.json` |
+| OpenShell, as Agent Hardener called it | `.agent-hardener/openshell-logs/` |
+| the gateway service | Linux: `journalctl --user -u openshell-gateway -n 100`. macOS: `brew services info nvidia/openshell/openshell` names the log file |
+| Helix services | the terminal or `~/nemo-helix-services.log` (helix.md step 2); a job: `nemo agent-hardener status` and Studio |
+| a classified error, as JSON | the file named by `AGENT_HARDENER_ERROR_FILE`, when the caller set it |
+
+## 8. Stop-card examples
+
+```
+✗ Docker access failed
+  Saw:         permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock
+  Why:         your user isn't in the docker group, and Agent Hardener runs Docker without sudo.
+  You need to: 1. sudo usermod -aG docker $USER
+               2. log out and back in (or open a new SSH session)
+  Then:        tell me "done" and I'll re-check with: docker info
+```
+
+```
+✗ Model check failed (attack group)
+  Saw:         HTTP 403  model=nvidia/nemotron-3-ultra-550b-a55b  host=openrouter.ai
+  Why:         the key is valid, but your OpenRouter workspace doesn't allow this model.
+  You need to: 1. OpenRouter → Settings → the workspace's model allowlist → allow nvidia/nemotron-3-ultra-550b-a55b
+                  (or tell me another model it allows, and I'll switch to it)
+  Then:        tell me "done" and I'll re-check with: check_model.sh --base-url https://openrouter.ai/api/v1 --model …
+```
+
+```
+✗ Colima is too small
+  Saw:         colima list → MEMORY 2GiB
+  Why:         the sandboxed agent needs about 8 GB; at 2 GB it is killed mid-attack and results look wrong.
+  You need to: 1. say "yes" and I'll run: colima stop && colima start --memory 8 --cpu 4 --disk 60
+                  (it restarts Colima, so running containers stop)
+  Then:        I'll re-check with: colima list
+```

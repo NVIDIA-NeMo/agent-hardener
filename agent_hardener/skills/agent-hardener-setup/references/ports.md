@@ -1,0 +1,59 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Ports
+
+| Port | Who uses it | Must be |
+|---|---|---|
+| 8000 | the agent under test. Agent Hardener runs it in the sandbox and forwards it to `127.0.0.1:8000` on this machine, during `synth-benign` and `run` | **free** before each run. Don't start the agent yourself: Agent Hardener runs its own sandboxed copy |
+| 8080 | NeMo Helix API and Studio (Helix path) | free before `nemo services run`, then held by Helix |
+| 17670 | the OpenShell gateway | held by `openshell-gateway`. That's correct, and a free 17670 means the gateway is down |
+| 4318, 6006 | optional observability (OpenTelemetry collector, Phoenix) | free only if the user turns observability on |
+
+Check them all:
+
+```bash
+sh <skill-dir>/scripts/check_ports.sh 8000 8080 17670
+```
+
+On Linux, a busy port whose owner shows as unknown belongs to another user. `sudo ss -ltnp 'sport = :8000'`
+[you] shows who.
+
+## When a port is busy
+
+Act on who holds it. `check_ports.sh` labels the common cases:
+
+| Holder | What it is | Do |
+|---|---|---|
+| `openshell … forward` (left behind) | a port forward from an earlier run that didn't clean up | [auto] `openshell forward list`, then `openshell forward stop <port> <sandbox>`. Or, standalone, `agent-hardener down` in that run's directory [needs OK: it deletes that sandbox] |
+| another `agent-hardener` process | a war-game in progress | [you] wait for it, or run this one on another port (below). Two war-games on one port can't both run |
+| `docker-proxy` / Docker Desktop / Colima | a container publishing the port | [needs OK] `docker ps --filter publish=8000`, then stop that container |
+| NeMo Helix on 8080, healthy | Helix is already running | nothing to do: use it, with `NHX_BASE_URL` pointed at it |
+| NeMo Helix on 8080, `/health/ready` not 200 | a hung or old Helix | [needs OK] `nemo services stop` (`--force` for one running in a terminal's foreground), then start it again |
+| anything else | the user's own process | [needs OK] stop it, or move Agent Hardener to another port |
+
+Never kill a process the user didn't agree to stop. Moving the port is always an option.
+
+## Moving the agent's port
+
+Standalone, at init (stored in the manifest as `agent.port`):
+
+```bash
+agent-hardener init … --port 8001
+```
+
+For a manifest that already exists, edit `agent.port` in `agent-hardener.yaml`. If the agent reads its port
+from `PORT` (the bundled example does), also set it in `agent.env`:
+
+```yaml
+agent:
+  port: 8001
+  env:
+    PORT: "8001"
+```
+
+Helix: `nemo agent-hardener run --manifest-id <name> --port 8001`. Helix's own port is `--port` on
+`nemo services run`. If it changes, `NHX_BASE_URL` and `NHX_STUDIO_PLATFORM_BASE_URL` must change to match.
+
+Port 17670 can't move: OpenShell's installer and `auto-defender` both use it. If something else holds 17670,
+that process has to stop [needs OK].

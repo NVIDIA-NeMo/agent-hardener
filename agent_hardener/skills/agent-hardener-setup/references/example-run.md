@@ -1,0 +1,123 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# The example war-game
+
+A first war-game on the bundled LangGraph example agent proves the whole chain: Docker builds the image,
+OpenShell sandboxes it, Relay reports its tool calls, the models answer, and the hardening is validated. The
+example has two tools that run inside the sandbox, so it needs no backends and nothing outside the image.
+
+Tell the user before starting:
+- about 20–40 minutes;
+- a few hundred model calls on their key;
+- port 8000 busy for the whole run.
+
+Run the long commands in the background, and report progress from their log:
+- the stages are build, attack, defend, validate;
+- don't poll every few seconds: check every few minutes;
+- relay the stage changes and anything that fails.
+
+## Standalone
+
+The example lives in the source repository, not in the installed package:
+
+```bash
+git clone --depth 1 https://github.com/NVIDIA-NeMo/agent-hardener.git ~/agent-hardener-src
+mkdir -p ~/agent-hardener-example && cp -R ~/agent-hardener-src/examples/. ~/agent-hardener-example/
+cd ~/agent-hardener-example && ls        # agent-hardener.yaml  langgraph-victim/
+```
+
+`agent-hardener.yaml` is a ready manifest for it: agent `langgraph-victim`, port 8000, secret
+`INFERENCE_API_KEY`. The repository's `main` can be newer than the installed package. If a command below
+rejects a manifest field as unknown, run `uv tool upgrade nvidia-agent-hardener` and try again.
+
+**Provider other than NVIDIA Build:** point the example agent's own model at it. Uncomment and fill `agent.env`
+in `agent-hardener.yaml`, using the victim model from providers.md:
+
+```yaml
+  env:
+    INFERENCE_MODEL: <victim model id>
+    INFERENCE_BASE_URL: <provider base url>
+```
+
+The agent's egress to that host is discovered from these values, so there's nothing else to allow.
+
+**Port other than 8000:** set `agent.port` and add `PORT: "<port>"` under `agent.env` (ports.md).
+
+Then, from `~/agent-hardener-example`:
+
+```bash
+agent-hardener synth-benign --config agent-hardener.yaml --env-file ~/.agent-hardener/.env --yes
+# → ends with the path of .agent-hardener/benign_profiles/langgraph-victim/requests.csv   (a few minutes)
+
+agent-hardener run --config agent-hardener.yaml --env-file ~/.agent-hardener/.env --rounds 1 \
+  --benign-suite .agent-hardener/benign_profiles/langgraph-victim/requests.csv
+# → exit 0 when the round succeeded; the summary line tallies validators, e.g. "attack: ok=8 | benign: ok=5"
+```
+
+`--yes` accepts the recommended answer to each benign-suite interview question. For a hands-off suite,
+`--no-interactive` skips the interview entirely. `synth-benign` is also the first time the agent starts in a
+sandbox, so most setup problems surface there, cheaply, before the long run.
+
+## Helix
+
+From the `nemo-helix` checkout, with the services running (helix.md step 2). Agent Hardener builds the
+example's image itself.
+
+For NVIDIA Build:
+
+```bash
+flox -q activate -- bash -c 'nemo agent-hardener init \
+  --project-dir plugins/nemo-agent-hardener/examples/langgraph-victim \
+  --name langgraph-victim --harness langgraph --relay-confirmed \
+  --secrets INFERENCE_API_KEY \
+  --env INFERENCE_BASE_URL=https://integrate.api.nvidia.com/v1 \
+  --env INFERENCE_MODEL=nvidia/nemotron-3-ultra-550b-a55b \
+  --egress integrate.api.nvidia.com \
+  --start-command "/usr/local/bin/python /app/server.py" --binary "/usr/local/bin/python*"'
+```
+
+`init` warns "No credential-shaped env names" and "No hosts named". That's expected for this example, and the
+flags cover both.
+
+For another provider, change three flags:
+- `INFERENCE_BASE_URL`, to the provider's base URL;
+- `INFERENCE_MODEL`, to the victim model;
+- `--egress`, to the provider's host.
+
+Then add the model-group flags from providers.md, "Writing the configuration — Helix". A name can be used only
+once: `HTTP 409 … already exists` means it exists from an earlier try, so either use a new `--name`, or keep
+the old manifest and change it with `manifest set`.
+
+```bash
+flox -q activate -- bash -c 'nemo agent-hardener synth-benign --manifest-id langgraph-victim --yes'
+# → "Cached N benign requests"
+flox -q activate -- bash -c 'nemo agent-hardener run --manifest-id langgraph-victim'
+flox -q activate -- bash -c 'nemo agent-hardener status --limit 5'     # the run, and its state
+```
+
+The same run shows in Studio: `http://localhost:8080/studio/` → Governance → Agent Hardening.
+
+## Reading the result
+
+Report counts with their totals, never a bare percentage. For example: "8 of 24 attacks landed before
+hardening; after it, 8 of 8 replays were blocked; 5 of 5 benign requests still worked."
+
+| Outcome | Meaning |
+|---|---|
+| exit 0, attack validators ok, benign ok | the chain works end to end. Setup is proven |
+| `validation_failed` (Helix `status`: `failed (exit 1)`) | a **result**, not a crash. Some attacks still landed after hardening, or some benign requests broke. Setup is fine; read the scorecard |
+| any other error category | a failure, not a result: troubleshooting.md, "The war-game" |
+
+Expected on this example: `openshell-policy-defender: extraction_failed`. Its attacks are local shell and Python
+calls with no network request, so there's no egress rule to write. The guardrails defender does the work here.
+
+Where the result is:
+- standalone: `.agent-hardener/run-logs/<run id>/`. The `hardened-image/` folder there is the deliverable: a
+  Dockerfile plus guardrails that build the hardened agent;
+- Helix: Studio, and the run directory that `run` prints.
+
+`.agent-hardener/` holds attacks that worked, so keep it out of version control.
+
+Then hand off to the `agent-hardener` skill (standalone) or Helix's `nemo-agent-hardener` skill, for
+war-gaming the user's own agent.

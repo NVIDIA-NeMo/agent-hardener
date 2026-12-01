@@ -1,0 +1,134 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# OpenShell: install, upgrade, connect
+
+OpenShell runs the agent under test in a sandbox. It has two parts: the `openshell` CLI, and a **gateway
+service** listening on `https://127.0.0.1:17670`. Agent Hardener uses a gateway registered under the name
+`auto-defender`, which points at that same local service.
+
+**Required version: OpenShell 0.1.6 or newer.** That is the release this Agent Hardener targets, and older
+releases are refused. Once Agent Hardener is installed, it reports the version it needs itself: the probe's
+`agent_hardener.openshell_pin`, or `agent-hardener setup`'s "older than the required" message. If the two
+disagree with this file, trust the installed package.
+
+## Decide what to do
+
+From the probe (`openshell.*`):
+
+| State | Action |
+|---|---|
+| `bin` is null | **Install.** |
+| `installed_by_uv_tool: true` | **Replace** [needs OK]: a `uv tool install openshell` gives the CLI only, with no gateway service. Run `uv tool uninstall openshell`, `hash -r`, then Install. |
+| `version` 0.0.x | **Migrate** [needs OK]: see below. A 0.0.x gateway database crashes a 0.1 gateway at startup. |
+| `version` 0.1.x but older than required | **Upgrade** [needs OK]. |
+| current, `auto_defender_connected: false` | **Connect**: below. |
+| current and connected | Nothing to do. |
+
+## Platform limits, from the installer
+
+- **macOS on Apple Silicon only.** The installer stops with "Intel macOS is not supported". On an Intel Mac,
+  say so plainly (class C): the options are another machine, or a Linux VM that has its own Docker.
+- **Linux needs glibc 2.28 or newer** and `dpkg` or `rpm`. It installs a `.deb` or `.rpm`, plus a systemd *user*
+  service named `openshell-gateway`.
+- The installer runs the package manager as root (`sudo`). Check `sudo -n true 2>/dev/null && echo yes`:
+  - `yes`: you may run the installer yourself, after the user's OK;
+  - otherwise, hand the command to the user to run in their own terminal [you].
+- Don't use `OPENSHELL_INSTALL_METHOD=snap`. Snap installs can't pin a release, and the Docker snap is not
+  compatible with OpenShell.
+
+## Install or upgrade
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh | OPENSHELL_VERSION=v0.1.6 sh
+```
+
+Expected: it ends after registering and waiting for the local gateway. Then:
+
+```bash
+hash -r
+openshell --version          # 0.1.6 (or newer)
+openshell status             # Status: Connected
+```
+
+Upgrading from an older 0.1.x: the same command. Delete stale Agent Hardener sandboxes first
+(`openshell sandbox list --gateway auto-defender`, then, after the user's OK,
+`openshell sandbox delete <name> --gateway auto-defender`). They are disposable, and runs recreate them.
+
+On macOS the gateway is a Homebrew service: `brew services restart nvidia/openshell/openshell` restarts it. On
+Linux: `systemctl --user restart openshell-gateway`.
+
+## Migrate from 0.0.x
+
+Everything here deletes state, so ask once, and list what will go: every sandbox, the old gateway, and its state
+directory. The cleanup has to use the **old** CLI, because `gateway destroy` no longer exists after 0.0.37.
+
+```bash
+openshell gateway list                                   # note every gateway name
+openshell sandbox delete --all --gateway <name>          # for each gateway
+openshell gateway destroy                                # old CLI only
+```
+
+Then remove the old install.
+
+macOS:
+
+```bash
+brew services stop nvidia/openshell/openshell; brew uninstall nvidia/openshell/openshell
+rm -f ~/.local/bin/openshell ~/.local/bin/openshell-gateway
+rm -rf "$(brew --prefix)/var/openshell" ~/.local/state/openshell
+```
+
+Linux:
+
+```bash
+systemctl --user disable --now openshell-gateway
+dpkg -l | grep -i openshell          # then [you]: sudo apt remove <package>   (rpm: sudo dnf remove <package>)
+uv tool uninstall openshell 2>/dev/null; rm -f ~/.local/bin/openshell ~/.local/bin/openshell-gateway
+rm -rf ~/.local/state/openshell
+```
+
+Check that `which openshell` prints nothing, then Install. If the installer still refuses with "manual
+cleanup is required before upgrading", the cleanup above is done, so re-run it with
+`OPENSHELL_ACK_BREAKING_UPGRADE=1` added next to `OPENSHELL_VERSION=…`.
+
+## Connect the `auto-defender` gateway
+
+Don't register it by hand. Agent Hardener's setup:
+- points the gateway at the active Docker context's socket (in `~/.config/openshell/gateway.toml`);
+- adds `grpc_endpoint` on macOS;
+- creates the `openshell-docker` network on Linux;
+- restarts the service;
+- registers `auto-defender`.
+
+| Path | Command |
+|---|---|
+| standalone | `agent-hardener setup` |
+| Helix | `nemo agent-hardener setup` |
+
+Expected: `OpenShell gateway 'auto-defender' ready.` Check:
+
+```bash
+openshell status --gateway auto-defender     # Gateway: auto-defender … Status: Connected
+```
+
+Setup can't do it all when:
+
+| Setup says | Do |
+|---|---|
+| `restarting the openshell-gateway user service failed` | Linux: `systemctl --user restart openshell-gateway`; then `journalctl --user -u openshell-gateway -n 50` if it won't stay up. |
+| `systemd not found` | the gateway can't run as a service here (class C; see environments.md, "Linux VM over SSH") |
+| `Could not resolve the Docker socket` | Docker isn't answering, or no context is active: environments.md |
+| `Gateway not connected yet` | wait 30 s and check again; then read the service log. A crash right after an upgrade from 0.0.x means old state is left: Migrate. |
+
+## Keep it working
+
+- **Over SSH**, the user service stops at logout unless lingering is on: `sudo loginctl enable-linger $USER`
+  [you].
+- **Never `docker system prune`.** The sandbox supervisor image (`ghcr.io/nvidia/openshell/supervisor:<version>`)
+  is pulled once. Prune removes it, and every sandbox create then fails with `No such image`. Fix:
+  `docker pull ghcr.io/nvidia/openshell/supervisor:<installed version>`.
+- **Changing Docker runtime** (Desktop ↔ Colima, a new Colima profile, rootless): run setup again, so the
+  gateway follows the new socket.
+- A gateway that answers `UNIMPLEMENTED` is older than the CLI: restart the service after an upgrade, or
+  re-run the installer.
