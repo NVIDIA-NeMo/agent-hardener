@@ -18,7 +18,7 @@ Three cheap checks, each of which has cost a failed run when skipped:
 
 | Check | Expected | Otherwise |
 |---|---|---|
-| `df -h ~` (and `docker system df`) | at least 10 GB free: the image build and run outputs take several GB | [you] free space. Never `docker system prune` |
+| `df -h ~` and `df -h "$(docker info -f '{{.DockerRootDir}}')"` (Docker's images can live on another disk; on macOS the Docker VM's disk is set in its app) | at least 10 GB free on both: the image build and run outputs take several GB | [you] free space. Never `docker system prune` |
 | `check_model.sh` on the **example agent's** model (the default is `nvidia/nemotron-3.5-lightning-30b-a3b` on Build) | `HTTP 200` | pick another victim model for `agent.env` (providers.md), for example `nvidia/nemotron-3.5-super-vl-120b-a12b` on Build when the default is down |
 | probe `openshell.supervisor_image` | `present` | `docker pull ghcr.io/nvidia/openshell/supervisor:<openshell version>` |
 
@@ -50,7 +50,9 @@ manifest's `secrets_file`, default `.env` *next to the manifest*, not from `--en
   secrets_file: /home/<user>/.agent-hardener/.env
 ```
 
-Don't copy the key into a second `.env`: one file, written by the user, stays the only place it lives.
+Don't copy the key into a second `.env`: one file, written by the user, stays the only place it lives. The one
+exception is when the example agent uses a different provider than Agent Hardener's models. There the agent's key
+needs a file of its own (providers.md, "One key name, two providers"), which the user writes the same way.
 
 **Provider other than NVIDIA Build, or the default model is down:** point the example agent's own model
 elsewhere. Uncomment and fill `agent.env` in `agent-hardener.yaml`, using the victim model from providers.md:
@@ -64,6 +66,13 @@ elsewhere. Uncomment and fill `agent.env` in `agent-hardener.yaml`, using the vi
 The agent's egress to that host is discovered from these values, so there's nothing else to allow.
 
 **Port other than 8000:** set `agent.port` and add `PORT: "<port>"` under `agent.env` (ports.md).
+
+After editing the manifest, check that the edit landed where it counts. A misplaced or still-commented `env:`
+is silently ignored, and the run then fails late on the default model:
+
+```bash
+python3 -c "import yaml; a = yaml.safe_load(open('agent-hardener.yaml'))['agent']; print(a.get('port'), a.get('secrets_file'), a.get('env'))"
+```
 
 Then, from `~/agent-hardener-example`:
 
@@ -79,7 +88,8 @@ agent-hardener run --config agent-hardener.yaml --env-file ~/.agent-hardener/.en
 `synth-benign` ends with a "next:" hint that starts `uv run agent-hardener run`. With a `uv tool` install, the
 command is plain `agent-hardener run`, as above.
 
-`--yes` accepts the recommended answer to each benign-suite interview question. For a hands-off suite,
+`--yes` accepts the recommended answer to each benign-suite interview question. A "quick" run is still about
+20 minutes: `--rounds 1` is the minimum, and the image build, the attack stage and validation can't be skipped. For a hands-off suite,
 `--no-interactive` skips the interview entirely. `synth-benign` is also the first time the agent starts in a
 sandbox, so most setup problems surface there, cheaply, before the long run.
 

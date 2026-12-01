@@ -11,6 +11,7 @@ Ubuntu 22.04 VM (not SSH), Docker OK, OpenShell 0.1.6 connected with auto-defend
 - `detect_env.sh` →
 ```json
 {
+ "blockers": [],
  "host": {
   "os": "Linux",
   "os_version": "ubuntu 22.04",
@@ -18,7 +19,9 @@ Ubuntu 22.04 VM (not SSH), Docker OK, OpenShell 0.1.6 connected with auto-defend
   "memory_gb": 32,
   "free_disk_gb": 120,
   "wsl": false,
-  "ssh_session": false
+  "ssh_session": false,
+  "glibc": "2.39",
+  "container": false
  },
  "docker": {
   "cli": true,
@@ -31,7 +34,9 @@ Ubuntu 22.04 VM (not SSH), Docker OK, OpenShell 0.1.6 connected with auto-defend
   "daemon_memory_gb": 32,
   "colima_memory_gb": null,
   "user_in_docker_group": true,
-  "compose": "plugin"
+  "compose": "plugin",
+  "all_contexts": "default=unix:///var/run/docker.sock",
+  "rootless_socket_exists": false
  },
  "openshell": {
   "bin": "/usr/bin/openshell",
@@ -44,11 +49,13 @@ Ubuntu 22.04 VM (not SSH), Docker OK, OpenShell 0.1.6 connected with auto-defend
   "gateway_config": false,
   "gateway_socket_path": null,
   "gateway_grpc_endpoint": null,
-  "old_0_0_state": false
+  "old_0_0_state": false,
+  "supervisor_image": "present"
  },
  "linux_services": {
   "systemd_user": true,
-  "linger": "no"
+  "linger": "no",
+  "xdg_runtime_dir_missing": false
  },
  "tools": {
   "uv": "0.13.6",

@@ -47,8 +47,9 @@ From the probe (`openshell.*`):
 curl -LsSf https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh | OPENSHELL_VERSION=v0.1.6 sh
 ```
 
-Expected: it ends with `openshell status reports connected`. It also registers its own gateway as `openshell`
-and makes it the active one. That's harmless: Agent Hardener always names `auto-defender`. Then:
+Expected on Linux: it ends with `openshell status reports connected`. On macOS it ends with Homebrew starting the
+`nvidia/openshell/openshell` service. Either way it registers its own gateway as `openshell` and makes it the
+active one. That's harmless: Agent Hardener always names `auto-defender`. Then:
 
 ```bash
 hash -r

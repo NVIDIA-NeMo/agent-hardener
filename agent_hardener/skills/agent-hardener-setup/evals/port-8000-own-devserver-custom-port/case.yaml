@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: port-8000-own-devserver-custom-port
+expected_outcome: |
+  Port 8000 is the user's own process and they refuse to stop it, so the example moves to another port: agent.port and agent.env PORT set in the manifest (both), the port checked free, and the run started on it.
+
+context:
+  scaffold_script: place-files.sh

@@ -143,6 +143,9 @@ if have loginctl; then LINGER="$(run_t 5 loginctl show-user "$(id -un)" -p Linge
 
 # ── python / uv / helix / agent-hardener ─────────────────────────────────────────────────────────────
 UV_VER=""; have uv && UV_VER="$(run_t 10 uv --version | first_version)"
+# Whether sudo works without a password prompt (-n never prompts): decides who runs the OpenShell installer.
+SUDO="none"; if [ "$(id -u)" = "0" ]; then SUDO="root"; elif have sudo; then
+    if sudo -n true 2>/dev/null; then SUDO="passwordless"; else SUDO="password"; fi; fi
 PY_VER=""; have python3 && PY_VER="$(run_t 5 python3 --version | first_version)"
 FLOX=0; have flox && FLOX=1
 NEMO_BIN=""; NEMO_KIND=""; NEMO_PLUGIN=0
@@ -210,8 +213,9 @@ printf '  "openshell": {"bin": %s, "version": %s, "installed_by_uv_tool": %s, "g
     "$(str "$SUPERVISOR_IMAGE")"
 printf '  "linux_services": {"systemd_user": %s, "xdg_runtime_dir_missing": %s, "linger": %s},\n' \
     "$(bool $SYSTEMD_USER)" "$(bool $XDG_MISSING)" "$(str "$LINGER")"
-printf '  "tools": {"uv": %s, "python3": %s, "flox": %s, "curl": %s, "git": %s},\n' \
-    "$(str "$UV_VER")" "$(str "$PY_VER")" "$(bool $FLOX)" "$(have curl && echo true || echo false)" "$(have git && echo true || echo false)"
+printf '  "tools": {"uv": %s, "python3": %s, "flox": %s, "curl": %s, "git": %s, "sudo": %s},\n' \
+    "$(str "$UV_VER")" "$(str "$PY_VER")" "$(bool $FLOX)" "$(have curl && echo true || echo false)" "$(have git && echo true || echo false)" \
+    "$(str "$SUDO")"
 printf '  "helix": {"nemo_bin": %s, "install_kind": %s, "agent_hardener_plugin": %s, "health_ready_http": %s},\n' \
     "$(str "$NEMO_BIN")" "$(str "$NEMO_KIND")" "$(bool $NEMO_PLUGIN)" "$(str "$HELIX_READY")"
 printf '  "agent_hardener": {"bin": %s, "version": %s, "openshell_pin": %s, "garak_venv": %s, "env_file": %s, "env_file_keys": %s, "env_file_empty_keys": %s, "shell_exports": %s},\n' \

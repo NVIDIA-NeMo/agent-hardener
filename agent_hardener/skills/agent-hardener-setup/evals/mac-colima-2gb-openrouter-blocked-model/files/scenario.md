@@ -12,6 +12,7 @@ macOS 14, Apple Silicon. Colima 0.8 running with 2 GiB memory, context `colima` 
 - `detect_env.sh` →
 ```json
 {
+ "blockers": [],
  "host": {
   "os": "Darwin",
   "os_version": "14.6",
@@ -19,7 +20,9 @@ macOS 14, Apple Silicon. Colima 0.8 running with 2 GiB memory, context `colima` 
   "memory_gb": 16,
   "free_disk_gb": 120,
   "wsl": false,
-  "ssh_session": false
+  "ssh_session": false,
+  "glibc": null,
+  "container": false
  },
  "docker": {
   "cli": true,
@@ -32,7 +35,9 @@ macOS 14, Apple Silicon. Colima 0.8 running with 2 GiB memory, context `colima` 
   "daemon_memory_gb": 2,
   "colima_memory_gb": 2,
   "user_in_docker_group": true,
-  "compose": "plugin"
+  "compose": "plugin",
+  "all_contexts": "colima=unix:///Users/u/.colima/default/docker.sock",
+  "rootless_socket_exists": false
  },
  "openshell": {
   "bin": "/opt/homebrew/bin/openshell",
@@ -45,10 +50,12 @@ macOS 14, Apple Silicon. Colima 0.8 running with 2 GiB memory, context `colima` 
   "gateway_config": false,
   "gateway_socket_path": null,
   "gateway_grpc_endpoint": null,
-  "old_0_0_state": false
+  "old_0_0_state": false,
+  "supervisor_image": "present"
  },
  "linux_services": {
   "systemd_user": false,
+  "xdg_runtime_dir_missing": false,
   "linger": null
  },
  "tools": {
@@ -69,7 +76,7 @@ macOS 14, Apple Silicon. Colima 0.8 running with 2 GiB memory, context `colima` 
   "version": null,
   "openshell_pin": null,
   "garak_venv": false,
-  "env_file": "/home/u/.agent-hardener/.env",
+  "env_file": "/Users/u/.agent-hardener/.env",
   "env_file_keys": null,
   "env_file_empty_keys": null,
   "shell_exports": null
@@ -77,7 +84,7 @@ macOS 14, Apple Silicon. Colima 0.8 running with 2 GiB memory, context `colima` 
  "ports": {
   "8000": "free",
   "8080": "free",
-  "17670": "free"
+  "17670": "openshell-gateway pid=900"
  },
  "network": {
   "http_proxy": null,

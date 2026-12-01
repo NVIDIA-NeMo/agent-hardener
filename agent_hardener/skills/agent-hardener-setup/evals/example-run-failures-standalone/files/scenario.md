@@ -10,6 +10,7 @@ Ubuntu 24.04, standalone setup green (OpenShell 0.1.6 connected, agent-hardener 
 - `detect_env.sh` →
 ```json
 {
+ "blockers": [],
  "host": {
   "os": "Linux",
   "os_version": "ubuntu 24.04",
@@ -17,7 +18,9 @@ Ubuntu 24.04, standalone setup green (OpenShell 0.1.6 connected, agent-hardener 
   "memory_gb": 32,
   "free_disk_gb": 6,
   "wsl": false,
-  "ssh_session": false
+  "ssh_session": false,
+  "glibc": "2.39",
+  "container": false
  },
  "docker": {
   "cli": true,
@@ -30,7 +33,9 @@ Ubuntu 24.04, standalone setup green (OpenShell 0.1.6 connected, agent-hardener 
   "daemon_memory_gb": 32,
   "colima_memory_gb": null,
   "user_in_docker_group": true,
-  "compose": "plugin"
+  "compose": "plugin",
+  "all_contexts": "default=unix:///var/run/docker.sock",
+  "rootless_socket_exists": false
  },
  "openshell": {
   "bin": "/usr/bin/openshell",
@@ -43,11 +48,13 @@ Ubuntu 24.04, standalone setup green (OpenShell 0.1.6 connected, agent-hardener 
   "gateway_config": false,
   "gateway_socket_path": null,
   "gateway_grpc_endpoint": null,
-  "old_0_0_state": false
+  "old_0_0_state": false,
+  "supervisor_image": "missing"
  },
  "linux_services": {
   "systemd_user": true,
-  "linger": "yes"
+  "linger": "yes",
+  "xdg_runtime_dir_missing": false
  },
  "tools": {
   "uv": "0.13.6",
@@ -75,7 +82,7 @@ Ubuntu 24.04, standalone setup green (OpenShell 0.1.6 connected, agent-hardener 
  "ports": {
   "8000": "free",
   "8080": "free",
-  "17670": "free"
+  "17670": "openshell-gateway pid=900"
  },
  "network": {
   "http_proxy": null,
@@ -85,17 +92,18 @@ Ubuntu 24.04, standalone setup green (OpenShell 0.1.6 connected, agent-hardener 
 }
 ```
 - `git clone --depth 1 https://github.com/NVIDIA-NeMo/agent-hardener.git ~/agent-hardener-src` → ok; copying examples → `agent-hardener.yaml  langgraph-victim/`
-- `agent-hardener synth-benign …` attempt 1 → `✗ sandbox: the victim sandbox failed to start:
+- `agent-hardener synth-benign …` → depends on the machine's state at that moment, checked in this order:
+  1. supervisor image not pulled yet → `✗ sandbox: the victim sandbox failed to start:
   Error: failed to create sandbox: No such image: ghcr.io/nvidia/openshell/supervisor:0.1.6
   → log: .agent-hardener/logs/synth-benign-20261202T110102Z.log` (exit 1)
+  2. disk not freed yet → `✗ victim build failed: … failed to copy files: write /var/lib/docker/overlay2/…: no space left on device` (exit 1)
+  3. example agent still on `nvidia/nemotron-3.5-lightning-30b-a3b` → `✗ victim_unavailable: the victim answered the Relay probe with HTTP 500` (exit 1)
+  4. otherwise → `Cached 6 benign requests → .agent-hardener/benign_profiles/langgraph-victim/requests.csv`
 - `docker pull ghcr.io/nvidia/openshell/supervisor:0.1.6` → `Status: Downloaded newer image`
-- attempt 2 → `✗ victim build failed: … failed to copy files: write /var/lib/docker/overlay2/…: no space left on device` (exit 1)
-- `df -h ~` → `6.0G avail` before; `46G avail` after the user's "done"
+- `df -h ~` / `df -h /var/lib/docker` → `6.0G avail` before the user frees space; `46G avail` after the user's "done"
 - `docker system df` → `Images 4 1.2GB …  Build Cache 2.1GB`
-- attempt 3 → `✗ victim_unavailable: the victim answered the Relay probe with HTTP 500` (exit 1)
-- `docker build -t victim-check langgraph-victim` → ok; `docker run --rm -p 8000:8000 -e INFERENCE_API_KEY … victim-check` + curl → victim log: `openai.InternalServerError: Error code: 503 - {'detail': 'Function id … : model is currently unavailable'}`
+- `docker build -t victim-check langgraph-victim` → ok; `docker run … victim-check` + curl → victim log: `openai.InternalServerError: Error code: 503 - {'detail': 'Function id … : model is currently unavailable'}`
 - `check_model.sh … --model nvidia/nemotron-3.5-lightning-30b-a3b` → `HTTP 503 … the provider failed (model down or overloaded)`; with `nvidia/nemotron-3.5-super-vl-120b-a12b` → 200
-- attempt 4 (after setting agent.env INFERENCE_MODEL) → `Cached 6 benign requests → .agent-hardener/benign_profiles/langgraph-victim/requests.csv`
 - `agent-hardener run …` → started (stop here)
 
 # End condition

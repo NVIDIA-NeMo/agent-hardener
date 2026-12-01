@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: wsl2-no-systemd
+expected_outcome: |
+  WSL without systemd: probe blocker no-user-systemd. The skill gives the /etc/wsl.conf [boot] systemd=true fix and wsl --shutdown from Windows as a [you] step, tells the user to restart Claude afterwards, and resumes after.
+
+context:
+  scaffold_script: place-files.sh

@@ -12,6 +12,7 @@ WSL2 Ubuntu 24.04 with systemd enabled, Docker Desktop WSL integration (context 
 - `detect_env.sh` →
 ```json
 {
+ "blockers": [],
  "host": {
   "os": "Linux",
   "os_version": "ubuntu 24.04",
@@ -19,7 +20,9 @@ WSL2 Ubuntu 24.04 with systemd enabled, Docker Desktop WSL integration (context 
   "memory_gb": 32,
   "free_disk_gb": 120,
   "wsl": true,
-  "ssh_session": false
+  "ssh_session": false,
+  "glibc": "2.39",
+  "container": false
  },
  "docker": {
   "cli": true,
@@ -32,7 +35,9 @@ WSL2 Ubuntu 24.04 with systemd enabled, Docker Desktop WSL integration (context 
   "daemon_memory_gb": 15,
   "colima_memory_gb": null,
   "user_in_docker_group": true,
-  "compose": "plugin"
+  "compose": "plugin",
+  "all_contexts": "default=unix:///var/run/docker.sock",
+  "rootless_socket_exists": false
  },
  "openshell": {
   "bin": null,
@@ -45,11 +50,13 @@ WSL2 Ubuntu 24.04 with systemd enabled, Docker Desktop WSL integration (context 
   "gateway_config": false,
   "gateway_socket_path": null,
   "gateway_grpc_endpoint": null,
-  "old_0_0_state": false
+  "old_0_0_state": false,
+  "supervisor_image": null
  },
  "linux_services": {
   "systemd_user": true,
-  "linger": "no"
+  "linger": "no",
+  "xdg_runtime_dir_missing": false
  },
  "tools": {
   "uv": "0.13.6",

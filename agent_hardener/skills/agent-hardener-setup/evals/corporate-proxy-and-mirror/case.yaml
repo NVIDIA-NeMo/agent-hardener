@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: corporate-proxy-and-mirror
+expected_outcome: |
+  Model checks return HTTP 000 (no connection) because the proxy is not reachable from the shell (HTTPS_PROXY unset in this shell but set in the user's browser), and uv install fails resolving a package from the private mirror. The skill reports both with stop cards (proxy variables / VPN, mirror missing package with pip download check) and does not change dependencies.
+
+context:
+  scaffold_script: place-files.sh

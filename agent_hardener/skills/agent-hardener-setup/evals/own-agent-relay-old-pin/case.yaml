@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: own-agent-relay-old-pin
+expected_outcome: |
+  Not a setup problem: the user's agent pins nemo-relay below 0.11. The skill says so (class C, their code), names the required range >=0.11,<0.12, and does not change the setup.
+
+context:
+  scaffold_script: place-files.sh

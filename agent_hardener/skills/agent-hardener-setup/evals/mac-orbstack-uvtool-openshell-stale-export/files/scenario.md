@@ -12,6 +12,7 @@ macOS 15 arm64, OrbStack (context `orbstack`, 12 GB). openshell 0.1.2 from `uv t
 - `detect_env.sh` →
 ```json
 {
+ "blockers": [],
  "host": {
   "os": "Darwin",
   "os_version": "15.2",
@@ -19,7 +20,9 @@ macOS 15 arm64, OrbStack (context `orbstack`, 12 GB). openshell 0.1.2 from `uv t
   "memory_gb": 32,
   "free_disk_gb": 120,
   "wsl": false,
-  "ssh_session": false
+  "ssh_session": false,
+  "glibc": null,
+  "container": false
  },
  "docker": {
   "cli": true,
@@ -32,7 +35,9 @@ macOS 15 arm64, OrbStack (context `orbstack`, 12 GB). openshell 0.1.2 from `uv t
   "daemon_memory_gb": 12,
   "colima_memory_gb": null,
   "user_in_docker_group": true,
-  "compose": "plugin"
+  "compose": "plugin",
+  "all_contexts": "orbstack=unix:///Users/u/.orbstack/run/docker.sock",
+  "rootless_socket_exists": false
  },
  "openshell": {
   "bin": "/Users/u/.local/bin/openshell",
@@ -45,10 +50,12 @@ macOS 15 arm64, OrbStack (context `orbstack`, 12 GB). openshell 0.1.2 from `uv t
   "gateway_config": false,
   "gateway_socket_path": null,
   "gateway_grpc_endpoint": null,
-  "old_0_0_state": false
+  "old_0_0_state": false,
+  "supervisor_image": "present"
  },
  "linux_services": {
   "systemd_user": false,
+  "xdg_runtime_dir_missing": false,
   "linger": null
  },
  "tools": {
@@ -69,7 +76,7 @@ macOS 15 arm64, OrbStack (context `orbstack`, 12 GB). openshell 0.1.2 from `uv t
   "version": "0.0.19",
   "openshell_pin": "v0.1.6",
   "garak_venv": false,
-  "env_file": "/home/u/.agent-hardener/.env",
+  "env_file": "/Users/u/.agent-hardener/.env",
   "env_file_keys": null,
   "env_file_empty_keys": null,
   "shell_exports": "INFERENCE_API_KEY"

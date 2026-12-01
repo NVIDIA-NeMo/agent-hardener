@@ -11,6 +11,7 @@ Fedora 41 workstation, rootless Docker. `DOCKER_HOST` unset; the active docker c
 - `detect_env.sh` →
 ```json
 {
+ "blockers": [],
  "host": {
   "os": "Linux",
   "os_version": "fedora 41",
@@ -18,7 +19,9 @@ Fedora 41 workstation, rootless Docker. `DOCKER_HOST` unset; the active docker c
   "memory_gb": 32,
   "free_disk_gb": 120,
   "wsl": false,
-  "ssh_session": false
+  "ssh_session": false,
+  "glibc": "2.39",
+  "container": false
  },
  "docker": {
   "cli": true,
@@ -31,7 +34,9 @@ Fedora 41 workstation, rootless Docker. `DOCKER_HOST` unset; the active docker c
   "daemon_memory_gb": 32,
   "colima_memory_gb": null,
   "user_in_docker_group": true,
-  "compose": "plugin"
+  "compose": "plugin",
+  "all_contexts": "default=unix:///var/run/docker.sock rootless=unix:///run/user/1000/docker.sock",
+  "rootless_socket_exists": true
  },
  "openshell": {
   "bin": "/usr/bin/openshell",
@@ -44,11 +49,13 @@ Fedora 41 workstation, rootless Docker. `DOCKER_HOST` unset; the active docker c
   "gateway_config": false,
   "gateway_socket_path": null,
   "gateway_grpc_endpoint": null,
-  "old_0_0_state": false
+  "old_0_0_state": false,
+  "supervisor_image": "present"
  },
  "linux_services": {
   "systemd_user": true,
-  "linger": "no"
+  "linger": "no",
+  "xdg_runtime_dir_missing": false
  },
  "tools": {
   "uv": "0.13.6",
@@ -76,7 +83,7 @@ Fedora 41 workstation, rootless Docker. `DOCKER_HOST` unset; the active docker c
  "ports": {
   "8000": "free",
   "8080": "free",
-  "17670": "free"
+  "17670": "openshell-gateway pid=900"
  },
  "network": {
   "http_proxy": null,

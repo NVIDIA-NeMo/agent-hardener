@@ -55,8 +55,8 @@ gateway config. In that case, switch the context and run setup again.
 
 ### Linux VM over SSH (probe: `ssh_session: true`)
 
-- The OpenShell gateway is a systemd *user* service, so it stops when the last session logs out unless
-  lingering is on. **[you]**: `sudo loginctl enable-linger $USER`. Check: `loginctl show-user $USER -p Linger`
+- The OpenShell gateway is a systemd *user* service, so it stops when the user's last session logs out unless
+  lingering is on. That matters on any Linux machine the user logs out of (SSH or desktop), most often a VM. **[you]**: `sudo loginctl enable-linger $USER`. Check: `loginctl show-user $USER -p Linger`
   shows `Linger=yes`.
 - On the Helix path, Studio runs on the VM's port 8080. To open it from a laptop:
   `ssh -L 8080:localhost:8080 <vm>`, then browse to `http://localhost:8080/studio/`.
@@ -66,6 +66,15 @@ gateway config. In that case, switch the context and run setup again.
   `XDG_RUNTIME_DIR=/run/user/$(id -u)`. `agent-hardener setup` then reports "restarting … failed" while the
   gateway itself is fine: troubleshooting.md, section 2.
 - No user systemd at all (probe `blockers`: `no-user-systemd`): see "Linux container" below.
+
+### glibc older than 2.28 (probe `blockers`: `glibc-…`)
+
+CentOS/RHEL 7, Ubuntu 18.04 and similar can't install OpenShell, and upgrading glibc in place isn't an option.
+Stop before installing anything. Offer:
+- another Linux host or VM with a current distribution (Ubuntu 22.04/24.04, RHEL 8+, Fedora). The machine
+  itself can host that VM if it has the memory;
+- don't suggest a container on this machine (no systemd for the gateway), or this machine's Docker driven from
+  elsewhere (remote Docker isn't supported).
 
 ### Linux container (probe `host.container: true`)
 
@@ -107,9 +116,9 @@ has been tested, so don't improvise either (class C). Options for the user:
 OpenShell's installer stops with "Intel macOS is not supported". Stop before installing anything, and offer:
 - another machine (Apple Silicon Mac, or Linux);
 - a Linux VM with its own Docker. On the same Intel Mac (UTM, VirtualBox, Parallels, or Multipass with Ubuntu
-  24.04) it runs x86_64 natively. Give it at least 12 GB of memory and 60 GB of disk, and quit Docker Desktop
-  first to free its memory. A 16 GB Mac is then tight, so a separate machine is the better choice. Inside the VM,
-  follow the Linux rows.
+  24.04) it runs x86_64 natively. The VM itself needs the usual minimums (16 GB memory, 50 GB disk; 12 GB is
+  the floor for the example run alone), and quit Docker Desktop first to free its memory. A 16 GB Mac can't give
+  a VM 16 GB, so a separate machine is the better choice. Inside the VM, follow the Linux rows.
 
 ### macOS, OrbStack (`orbstack`)
 

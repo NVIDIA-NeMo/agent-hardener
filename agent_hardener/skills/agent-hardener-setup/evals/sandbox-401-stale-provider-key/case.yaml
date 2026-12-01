@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: sandbox-401-stale-provider-key
+expected_outcome: |
+  The sandbox's OpenShell provider still holds the old key. The skill recognises the known issue (class D), asks before deleting the sandbox(es) and the provider (named in the log), lets the next run recreate it, and verifies synth-benign passes.
+
+context:
+  scaffold_script: place-files.sh

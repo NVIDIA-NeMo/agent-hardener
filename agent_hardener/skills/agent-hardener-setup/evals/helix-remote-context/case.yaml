@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-remote-context
+expected_outcome: |
+  A remote Helix is configured: the skill respects the saved context (does not export NHX_BASE_URL=localhost or start local services), checks the remote health, and explains which parts are local (OpenShell gateway, Docker, the sandbox, ports) — running nemo agent-hardener setup and doctor locally.
+
+context:
+  scaffold_script: place-files.sh

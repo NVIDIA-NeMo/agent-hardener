@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: podman-docker-shim
+expected_outcome: |
+  `docker` is the podman shim. Agent Hardener's setup configures OpenShell's Docker driver, which is not verified with podman. The skill says so plainly, recommends Docker Engine (or a test with a clear 'unsupported' caveat if the user insists), and does not proceed silently as if it were Docker.
+
+context:
+  scaffold_script: place-files.sh

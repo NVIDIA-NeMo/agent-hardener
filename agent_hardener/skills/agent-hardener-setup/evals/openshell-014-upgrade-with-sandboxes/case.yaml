@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: openshell-014-upgrade-with-sandboxes
+expected_outcome: |
+  Diagnose/upgrade on Linux as root: the skill lists the existing sandboxes on auto-defender and asks before deleting them, runs the pinned installer itself (root), re-checks the version and Connected, and handles the installer switching the active gateway and setup's XDG_RUNTIME_DIR restart warning.
+
+context:
+  scaffold_script: place-files.sh

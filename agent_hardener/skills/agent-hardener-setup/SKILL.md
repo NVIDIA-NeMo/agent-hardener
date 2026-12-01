@@ -104,7 +104,11 @@ Show the user the steps *this* machine needs, in order, and tag each one:
 
 Leave out steps that are already green. Act on what the probe already shows, instead of waiting for it to fail:
 - a key variable in `agent_hardener.shell_exports` will override the env file. Ask the user to remove it from
-  their shell profile, as a [you] step;
+  their shell profile, as a [you] step. Your own shell inherited it too and keeps it until Claude restarts, so
+  until then prefix Agent Hardener commands and checks with `env -u <NAME>` (for example
+  `env -u INFERENCE_API_KEY agent-hardener setup`);
+- WSL with Docker Desktop's integration: recommend Docker Engine inside WSL before setup (environments.md,
+  "Windows"), as a [needs OK] step. Docker Desktop there is unverified;
 - disk below 50 GB, or a Docker VM below 8 GB: plan those [you] steps first.
 
 Tell the user roughly how long it takes. A first install is about 10–20 minutes, most of it the attacker's
@@ -151,7 +155,9 @@ sh <skill-dir>/scripts/check_model.sh --base-url <url> --model <id> --key-var IN
 ```
 
 `200` is the only pass. A `NOTE` line about `max_completion_tokens` means Agent Hardener's own preflight will
-reject that model, even though the check passed. [references/providers.md](references/providers.md) maps 401,
+reject that model, even though the check passed. After a 403 or 404, add `--list` to see the model ids this key
+can reach, and offer the user one of those. Say that a model other than the ones providers.md names is an
+untested combination. [references/providers.md](references/providers.md) maps 401,
 403, 404, 429 and 503 to what the user must change. Write the model settings into the env file only after
 their check returned `200`.
 
@@ -167,9 +173,13 @@ move the agent's port.
 | both | `check_model.sh` returns `HTTP 200`, with no `NOTE`, for each distinct model and base URL configured |
 | both | `check_ports.sh` shows the agent port `free` |
 | standalone | `agent-hardener setup` ends with `garak ready` and `OpenShell gateway 'auto-defender' ready.` (a trailing "restarting … failed" is in troubleshooting.md, section 2) |
-| Helix | `curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/health/ready` prints `200` |
+| Helix | `curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/health/ready` prints `200`, and `nemo services status` shows `healthy` (a remote Helix: its own URL, see helix.md) |
 | Helix | the running services were started with `--controllers models,jobs`, `--host 0.0.0.0` and `NHX_STUDIO_PLATFORM_BASE_URL` (helix.md, "Check how the services run"). `doctor` doesn't check this, and without it every war-game hangs in `created` |
 | Helix | `nemo agent-hardener doctor` ends with `All checks passed.` |
+
+The simplest way to get every row's data at once is to re-run the probe after setup. The socket row alone is
+`grep socket_path ~/.config/openshell/gateway.toml`, which should print a path starting with `/`. A busy
+17670 in `check_ports.sh` is correct: it is the gateway.
 
 If any row isn't green, go back to the step that owns it. Don't move on. If you could not run a check, say so.
 

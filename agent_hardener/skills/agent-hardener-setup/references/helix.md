@@ -38,9 +38,12 @@ Install. Flox provides the toolchain versions Helix needs:
 - uv must be 0.13.4 or newer, and `make bootstrap` fails on an older one: `uv self update` [auto]. If uv came
   from a package manager, upgrade it there instead.
 
+Clone it into the user's home (or where they keep code), and remember the path: every later `nemo` command runs
+from there.
+
 ```bash
-git clone https://github.com/NVIDIA-NeMo/nemo-helix.git
-cd nemo-helix
+git clone https://github.com/NVIDIA-NeMo/nemo-helix.git ~/nemo-helix
+cd ~/nemo-helix
 make bootstrap                # several minutes; ends with "bootstrap completed"
 flox -q activate -- bash -c 'which nemo && nemo agent-hardener --help'
 # → …/nemo-helix/.venv/bin/nemo, and a help listing setup, doctor, init, synth-benign, run, status
@@ -119,7 +122,7 @@ the key from the environment. Load it from the env file in the same command, so 
 
 | Provider | Variables `nemo setup --auto` reads |
 |---|---|
-| NVIDIA Build | `NEMO_DEFAULT_INFERENCE_KEY`, `NEMO_DEFAULT_INFERENCE_BASE_URL=https://integrate.api.nvidia.com` |
+| NVIDIA Build | `NEMO_DEFAULT_INFERENCE_KEY`, `NEMO_DEFAULT_INFERENCE_BASE_URL=https://integrate.api.nvidia.com` (no `/v1`: that is Helix's form, as its own setup guide writes it; Agent Hardener's model groups take the `/v1` URL from providers.md) |
 | NVIDIA Inference | `NEMO_DEFAULT_INFERENCE_KEY`, plus `--inference-base-url https://inference-api.nvidia.com/v1` |
 | OpenRouter | `OPENROUTER_API_KEY` |
 | OpenAI | `OPENAI_API_KEY` |

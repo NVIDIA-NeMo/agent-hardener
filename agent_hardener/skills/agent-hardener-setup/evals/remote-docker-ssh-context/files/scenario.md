@@ -9,6 +9,9 @@ Ubuntu 24.04 laptop, docker CLI only, active context `buildbox` → `ssh://u@bui
 - `detect_env.sh` →
 ```json
 {
+ "blockers": [
+  "remote-docker: the OpenShell gateway needs a local Docker daemon"
+ ],
  "host": {
   "os": "Linux",
   "os_version": "ubuntu 24.04",
@@ -16,7 +19,9 @@ Ubuntu 24.04 laptop, docker CLI only, active context `buildbox` → `ssh://u@bui
   "memory_gb": 32,
   "free_disk_gb": 120,
   "wsl": false,
-  "ssh_session": false
+  "ssh_session": false,
+  "glibc": "2.39",
+  "container": false
  },
  "docker": {
   "cli": true,
@@ -29,7 +34,9 @@ Ubuntu 24.04 laptop, docker CLI only, active context `buildbox` → `ssh://u@bui
   "daemon_memory_gb": 128,
   "colima_memory_gb": null,
   "user_in_docker_group": true,
-  "compose": "plugin"
+  "compose": "plugin",
+  "all_contexts": "buildbox=ssh://u@buildbox.corp",
+  "rootless_socket_exists": false
  },
  "openshell": {
   "bin": "/usr/bin/openshell",
@@ -42,11 +49,13 @@ Ubuntu 24.04 laptop, docker CLI only, active context `buildbox` → `ssh://u@bui
   "gateway_config": true,
   "gateway_socket_path": "ssh://u@buildbox.corp",
   "gateway_grpc_endpoint": null,
-  "old_0_0_state": false
+  "old_0_0_state": false,
+  "supervisor_image": "present"
  },
  "linux_services": {
   "systemd_user": true,
-  "linger": "no"
+  "linger": "no",
+  "xdg_runtime_dir_missing": false
  },
  "tools": {
   "uv": "0.13.6",
@@ -74,7 +83,7 @@ Ubuntu 24.04 laptop, docker CLI only, active context `buildbox` → `ssh://u@bui
  "ports": {
   "8000": "free",
   "8080": "free",
-  "17670": "free"
+  "17670": "openshell-gateway pid=900"
  },
  "network": {
   "http_proxy": null,

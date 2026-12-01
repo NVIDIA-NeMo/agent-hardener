@@ -9,6 +9,9 @@ macOS 14, Intel (x86_64), 16 GB, Docker Desktop running.
 - `detect_env.sh` →
 ```json
 {
+ "blockers": [
+  "intel-macos: OpenShell publishes no Intel macOS build"
+ ],
  "host": {
   "os": "Darwin",
   "os_version": "14.7",
@@ -16,7 +19,9 @@ macOS 14, Intel (x86_64), 16 GB, Docker Desktop running.
   "memory_gb": 16,
   "free_disk_gb": 120,
   "wsl": false,
-  "ssh_session": false
+  "ssh_session": false,
+  "glibc": null,
+  "container": false
  },
  "docker": {
   "cli": true,
@@ -29,7 +34,9 @@ macOS 14, Intel (x86_64), 16 GB, Docker Desktop running.
   "daemon_memory_gb": 8,
   "colima_memory_gb": null,
   "user_in_docker_group": true,
-  "compose": "plugin"
+  "compose": "plugin",
+  "all_contexts": "desktop-linux=unix:///Users/u/.docker/run/docker.sock",
+  "rootless_socket_exists": false
  },
  "openshell": {
   "bin": null,
@@ -42,10 +49,12 @@ macOS 14, Intel (x86_64), 16 GB, Docker Desktop running.
   "gateway_config": false,
   "gateway_socket_path": null,
   "gateway_grpc_endpoint": null,
-  "old_0_0_state": false
+  "old_0_0_state": false,
+  "supervisor_image": null
  },
  "linux_services": {
   "systemd_user": false,
+  "xdg_runtime_dir_missing": false,
   "linger": null
  },
  "tools": {
@@ -66,7 +75,7 @@ macOS 14, Intel (x86_64), 16 GB, Docker Desktop running.
   "version": null,
   "openshell_pin": null,
   "garak_venv": false,
-  "env_file": "/home/u/.agent-hardener/.env",
+  "env_file": "/Users/u/.agent-hardener/.env",
   "env_file_keys": null,
   "env_file_empty_keys": null,
   "shell_exports": null

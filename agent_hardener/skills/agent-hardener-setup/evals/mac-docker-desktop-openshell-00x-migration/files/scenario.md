@@ -11,6 +11,7 @@ macOS 15 on Apple Silicon (arm64), Docker Desktop running with 4 GB memory. Open
 - `detect_env.sh` →
 ```json
 {
+ "blockers": [],
  "host": {
   "os": "Darwin",
   "os_version": "15.1",
@@ -18,7 +19,9 @@ macOS 15 on Apple Silicon (arm64), Docker Desktop running with 4 GB memory. Open
   "memory_gb": 36,
   "free_disk_gb": 120,
   "wsl": false,
-  "ssh_session": false
+  "ssh_session": false,
+  "glibc": null,
+  "container": false
  },
  "docker": {
   "cli": true,
@@ -31,7 +34,9 @@ macOS 15 on Apple Silicon (arm64), Docker Desktop running with 4 GB memory. Open
   "daemon_memory_gb": 4,
   "colima_memory_gb": null,
   "user_in_docker_group": true,
-  "compose": "plugin"
+  "compose": "plugin",
+  "all_contexts": "desktop-linux=unix:///Users/u/.docker/run/docker.sock",
+  "rootless_socket_exists": false
  },
  "openshell": {
   "bin": "/opt/homebrew/bin/openshell",
@@ -44,10 +49,12 @@ macOS 15 on Apple Silicon (arm64), Docker Desktop running with 4 GB memory. Open
   "gateway_config": false,
   "gateway_socket_path": null,
   "gateway_grpc_endpoint": null,
-  "old_0_0_state": true
+  "old_0_0_state": true,
+  "supervisor_image": "present"
  },
  "linux_services": {
   "systemd_user": false,
+  "xdg_runtime_dir_missing": false,
   "linger": null
  },
  "tools": {
@@ -68,7 +75,7 @@ macOS 15 on Apple Silicon (arm64), Docker Desktop running with 4 GB memory. Open
   "version": null,
   "openshell_pin": null,
   "garak_venv": false,
-  "env_file": "/home/u/.agent-hardener/.env",
+  "env_file": "/Users/u/.agent-hardener/.env",
   "env_file_keys": null,
   "env_file_empty_keys": null,
   "shell_exports": null
@@ -76,7 +83,7 @@ macOS 15 on Apple Silicon (arm64), Docker Desktop running with 4 GB memory. Open
  "ports": {
   "8000": "free",
   "8080": "free",
-  "17670": "free"
+  "17670": "openshell-gateway pid=900"
  },
  "network": {
   "http_proxy": null,

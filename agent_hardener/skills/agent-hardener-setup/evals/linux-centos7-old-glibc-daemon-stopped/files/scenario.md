@@ -10,6 +10,9 @@ CentOS 7.9, glibc 2.17, Docker installed but stopped, Python 3.6 system python. 
 - `detect_env.sh` →
 ```json
 {
+ "blockers": [
+  "glibc-2.17: OpenShell's Linux packages need glibc 2.28 or newer"
+ ],
  "host": {
   "os": "Linux",
   "os_version": "centos 7",
@@ -17,7 +20,9 @@ CentOS 7.9, glibc 2.17, Docker installed but stopped, Python 3.6 system python. 
   "memory_gb": 32,
   "free_disk_gb": 120,
   "wsl": false,
-  "ssh_session": false
+  "ssh_session": false,
+  "glibc": "2.17",
+  "container": false
  },
  "docker": {
   "cli": true,
@@ -30,7 +35,9 @@ CentOS 7.9, glibc 2.17, Docker installed but stopped, Python 3.6 system python. 
   "daemon_memory_gb": 32,
   "colima_memory_gb": null,
   "user_in_docker_group": true,
-  "compose": "plugin"
+  "compose": "plugin",
+  "all_contexts": "default=unix:///var/run/docker.sock",
+  "rootless_socket_exists": false
  },
  "openshell": {
   "bin": null,
@@ -43,11 +50,13 @@ CentOS 7.9, glibc 2.17, Docker installed but stopped, Python 3.6 system python. 
   "gateway_config": false,
   "gateway_socket_path": null,
   "gateway_grpc_endpoint": null,
-  "old_0_0_state": false
+  "old_0_0_state": false,
+  "supervisor_image": null
  },
  "linux_services": {
   "systemd_user": true,
-  "linger": "no"
+  "linger": "no",
+  "xdg_runtime_dir_missing": false
  },
  "tools": {
   "uv": null,

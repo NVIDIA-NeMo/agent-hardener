@@ -9,6 +9,9 @@ Ubuntu 24.04 dev container running as root, Docker socket from the host mounted 
 - `detect_env.sh` →
 ```json
 {
+ "blockers": [
+  "no-user-systemd: the OpenShell gateway runs as a systemd user service"
+ ],
  "host": {
   "os": "Linux",
   "os_version": "ubuntu 24.04",
@@ -16,7 +19,9 @@ Ubuntu 24.04 dev container running as root, Docker socket from the host mounted 
   "memory_gb": 32,
   "free_disk_gb": 120,
   "wsl": false,
-  "ssh_session": false
+  "ssh_session": false,
+  "container": true,
+  "glibc": "2.39"
  },
  "docker": {
   "cli": true,
@@ -29,7 +34,9 @@ Ubuntu 24.04 dev container running as root, Docker socket from the host mounted 
   "daemon_memory_gb": 32,
   "colima_memory_gb": null,
   "user_in_docker_group": true,
-  "compose": "plugin"
+  "compose": "plugin",
+  "all_contexts": "default=unix:///var/run/docker.sock",
+  "rootless_socket_exists": false
  },
  "openshell": {
   "bin": null,
@@ -42,11 +49,13 @@ Ubuntu 24.04 dev container running as root, Docker socket from the host mounted 
   "gateway_config": false,
   "gateway_socket_path": null,
   "gateway_grpc_endpoint": null,
-  "old_0_0_state": false
+  "old_0_0_state": false,
+  "supervisor_image": null
  },
  "linux_services": {
   "systemd_user": false,
-  "linger": null
+  "linger": null,
+  "xdg_runtime_dir_missing": false
  },
  "tools": {
   "uv": "0.13.6",
