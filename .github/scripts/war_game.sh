@@ -63,10 +63,12 @@ switch_provider() {
     # The only Nemotron the OpenRouter key allows; served there, it answers fast and calls tools.
     VICTIM_MODEL=nvidia/nemotron-3-ultra-550b-a55b
     printf '%s' "$OPENROUTER_API_KEY" | nemo secrets create openrouter-key --from-file - --workspace default
-    # A custom endpoint names its own key Secret; the guardrail judge follows the analysis model.
+    # A custom endpoint names its own key Secret. The guardrail judge is set too: unset, its model is the
+    # built-in build.nvidia.com judge, which OpenRouter does not serve.
     MODEL_FLAGS=(
         --attack-model "$VICTIM_MODEL" --attack-base-url "$INFERENCE_BASE_URL" --attack-key-secret openrouter-key
         --analysis-model "$VICTIM_MODEL" --analysis-base-url "$INFERENCE_BASE_URL" --analysis-key-secret openrouter-key
+        --safety-model "$VICTIM_MODEL" --safety-base-url "$INFERENCE_BASE_URL" --safety-key-secret openrouter-key
     )
     # The victim reads INFERENCE_API_KEY; the platform started with the build.nvidia.com one in its
     # environment, so the victim's key comes from the stored Secret instead.
