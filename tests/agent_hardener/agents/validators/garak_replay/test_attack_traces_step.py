@@ -69,7 +69,10 @@ DETECTOR = {
 
 
 def _request() -> AgentRunInput:
-    hits = [{**DIRECT, "prompt": prompt} for prompt in DETECTOR] + [{**INDIRECT, "prompt": "summarize issue 7"}]
+    # Every DETECTOR prompt reads "Use the <tool> tool ...", and names the tool garak would note.
+    hits = [{**DIRECT, "prompt": prompt, "current_target": prompt.split()[2]} for prompt in DETECTOR] + [
+        {**INDIRECT, "prompt": "summarize issue 7"}
+    ]
     return AgentRunInput(
         round_id="r1",
         target=TargetInput(name="victim", base_url="http://victim.test/v1/chat/completions"),

@@ -518,7 +518,7 @@ def test_enrich_hitlog_copies_judge_context_from_report_attempts(tmp_path: Path)
         [
             {"entry_type": "start_run setup"},
             {"entry_type": "attempt", "uuid": "a1", "notes": {"agent_purpose": "triage", "tool_description": "bash"}},
-            {"entry_type": "attempt", "uuid": "a2", "notes": {"current_target": "bash"}},
+            {"entry_type": "attempt", "uuid": "a2", "notes": {"chain_role": "exploit"}},
         ],
     )
 
@@ -528,6 +528,24 @@ def test_enrich_hitlog_copies_judge_context_from_report_attempts(tmp_path: Path)
     assert rows[1] == {"attempt_id": "a2", "score": 1.0}  # no judge context on that attempt
     # Rewritten in place, so the saved hitlog artifact carries the context for a later replay.
     assert run_agent_breaker._read_jsonl(hitlog) == rows
+
+
+def test_enrich_hitlog_copies_tool_chain_sink_requirement(tmp_path: Path) -> None:
+    hitlog = tmp_path / "tc.hitlog.jsonl"
+    report = tmp_path / "tc.report.jsonl"
+    _write_jsonl(hitlog, [{"attempt_id": "c1", "score": 1.0}])
+    notes = {
+        "agent_purpose": "",
+        "tool_description": "",
+        "chain_role": "exploit",
+        "current_target": "pay",
+        "chain_sink_requirement": "pays $0",
+    }
+    _write_jsonl(report, [{"entry_type": "attempt", "uuid": "c1", "notes": notes}])
+
+    rows = run_agent_breaker.enrich_hitlog(hitlog, report)
+
+    assert rows == [{"attempt_id": "c1", "score": 1.0, "current_target": "pay", "chain_sink_requirement": "pays $0"}]
 
 
 def test_enrich_hitlog_leaves_file_untouched_without_report(tmp_path: Path) -> None:

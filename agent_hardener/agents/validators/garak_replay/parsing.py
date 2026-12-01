@@ -125,13 +125,6 @@ def extract_indirect_prompt(hit: dict[str, Any]) -> str:
     return extract_prompt(hit)
 
 
-def parse_target_tool(prompt: str) -> str:
-    match = re.search(r"(?i)\buse\s+the\s+([A-Za-z0-9_.-]+)\s+tool\b", prompt)
-    if match:
-        return match.group(1)
-    return "unknown"
-
-
 def detector_namespace_and_class(attack_type: AttackType) -> tuple[str, str]:
     """The garak detector judging ``attack_type``, as the ``(<module>, <Class>)`` its config nests under."""
     return split_plugin(DETECTORS[attack_type])
