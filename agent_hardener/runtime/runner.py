@@ -54,6 +54,7 @@ from agent_hardener.preflight.relay import (
     check_relay_instrumentation,
     check_tool_path,
 )
+from agent_hardener.preflight.run import preflight_run
 from agent_hardener.providers.backends import BackendManager
 from agent_hardener.relay_plugin.victim import SANDBOX_ARTIFACTS_DIR
 from agent_hardener.runtime.adapters import build_uploaders
@@ -185,7 +186,12 @@ def run_mission(
     no_cleanup: bool = False,
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> MissionResult:
-    """Run one attack/defend/validate mission (thin wrapper over :class:`Mission`)."""
+    """Run one attack/defend/validate mission (thin wrapper over :class:`Mission`).
+
+    Fails fast first, before the sandbox is built, on a missing host tool or a model that won't answer: every
+    entry point gets that check, and the stages rely on it (the attacker skips its own model check in a run).
+    """
+    preflight_run(session_config, reuse=skip_initial_up)
     return Mission(
         MissionSpec(
             session_config,

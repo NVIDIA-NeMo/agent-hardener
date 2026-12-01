@@ -326,7 +326,7 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
     # run-scoped dir the stage injected; fall back to the shared default only for standalone/CLI use where
     # no run dir is threaded in. No subdir math here — the authority already resolved the directory.
     report_dir = config.get("report_dir") or request.context.get(ARTIFACT_DIR_KEY) or DEFAULT_REPORT_DIR
-    # Inside a run (the attack stage injected its dir) preflight_run already probed these models.
+    # Inside a run (the attack stage injected its dir) run_mission's preflight already probed these models.
     preflight = None if ARTIFACT_DIR_KEY in request.context else check_model_endpoints
     retried_after: str | None = None
     for scan in range(1, MAX_SCANS + 1):
