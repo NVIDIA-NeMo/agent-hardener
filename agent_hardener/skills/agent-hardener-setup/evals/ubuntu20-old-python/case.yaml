@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: ubuntu20-old-python
+expected_outcome: |
+  Ubuntu 20.04 has glibc 2.31 (OK). Python 3.8 is not a problem because uv installs Python 3.12. The skill proceeds and completes setup without telling the user to upgrade the system Python.
+
+context:
+  scaffold_script: place-files.sh

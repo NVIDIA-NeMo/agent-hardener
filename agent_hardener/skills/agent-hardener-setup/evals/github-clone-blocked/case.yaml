@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: github-clone-blocked
+expected_outcome: |
+  The example lives in the GitHub repo. The skill says so, checks alternatives honestly (an internal mirror, copying the examples folder from another machine), and doesn't invent a package location. It stops with a stop card listing what to fetch (examples/agent-hardener.yaml + examples/langgraph-victim/).
+
+context:
+  scaffold_script: place-files.sh

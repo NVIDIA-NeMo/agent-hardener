@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: two-wargames-same-port
+expected_outcome: |
+  Port 8000 is held by the first war-game's forward. The skill says two runs can't share a port, offers to wait or run the example on another port (agent.port + PORT), and does not kill the first run.
+
+context:
+  scaffold_script: place-files.sh

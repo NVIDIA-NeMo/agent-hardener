@@ -49,8 +49,13 @@ def _frontmatter(skill: Path) -> dict:
     return yaml.safe_load(match.group(1))
 
 
+def _docs(skill: Path) -> list[Path]:
+    """The skill's own Markdown: instructions and references, not ``evals/`` test scenarios (which quote commands as data)."""
+    return [p for p in sorted(skill.rglob("*.md")) if "evals" not in p.relative_to(skill).parts]
+
+
 def _markdown(skill: Path) -> str:
-    return "\n".join(p.read_text(encoding="utf-8") for p in sorted(skill.rglob("*.md")))
+    return "\n".join(p.read_text(encoding="utf-8") for p in _docs(skill))
 
 
 def _code(skill: Path) -> list[str]:
@@ -203,7 +208,7 @@ _RELAY_RANGE = re.compile(r"nemo-relay[^\n]{0,40}?>=\s*(\d+\.\d+)(?:\.0)?\s*,\s*
 def _lines(skill: Path) -> list[tuple[str, int, str]]:
     return [
         (str(path.relative_to(skill.parent)), number, line)
-        for path in sorted(skill.rglob("*.md"))
+        for path in _docs(skill)
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
     ]
 

@@ -56,6 +56,7 @@ gateway config. In that case, switch the context and run setup again.
 
 ### Linux VM over SSH (probe: `ssh_session: true`)
 
+- (`sudo loginctl enable-linger $USER` is [needs OK] when `tools.sudo` is `root` or `passwordless`, else [you].)
 - The OpenShell gateway is a systemd *user* service, so it stops when the user's last session logs out unless
   lingering is on. Plan it on every SSH machine, and on a desktop when runs should continue after the user logs
   out. On a desktop the user stays logged into, it can wait. **[you]**: `sudo loginctl enable-linger $USER`. Check: `loginctl show-user $USER -p Linger`
@@ -78,6 +79,22 @@ Stop before installing anything. Offer:
 - don't suggest a container on this machine (no systemd for the gateway), or this machine's Docker driven from
   elsewhere (remote Docker isn't supported).
 
+### Sharing the machine with another OpenShell
+
+One machine runs one OpenShell. The package is system-wide, the gateway port is fixed at 17670, and a 0.0.x
+install can't coexist with 0.1.x (the upgrade discards its state). If the user needs an older OpenShell for
+something else, don't touch it. Offer a separate environment for Agent Hardener: a Linux VM on this machine (below)
+or another machine.
+
+### A Linux VM on this machine
+
+When this machine can't be changed (an old OpenShell in use, an unsupported OS, an Intel Mac), a VM with its own
+Docker works:
+- Multipass (Linux, macOS), UTM/Parallels (macOS), or Hyper-V/WSL2 (Windows), with Ubuntu 24.04;
+- give it 4 CPUs, 16 GB of memory (12 GB is enough for the example alone) and 60 GB of disk. The host needs that
+  much spare;
+- inside it: Docker Engine, then this skill from step 1. Over `multipass shell` or SSH, enable lingering.
+
 ### Linux container (probe `host.container: true`)
 
 A dev container, CI job or Kubernetes pod usually has no systemd, so the OpenShell gateway cannot run as a
@@ -88,6 +105,20 @@ has been tested, so don't improvise either (class C). Options for the user:
 - run the setup on the host (or a VM) that owns the Docker daemon. What that machine needs is listed under
   "Remote Docker" below;
 - WSL2 with systemd enabled, on Windows.
+
+### Docker from snap (probe `docker.runtime: snap`)
+
+Ubuntu's snap store offers Docker, and OpenShell doesn't work with it. Stop before installing OpenShell. Warn first:
+`snap remove docker` deletes the snap's images, containers and volumes, so the user saves anything they need. Then
+one [you] hand-over, in this order:
+1. `sudo snap remove docker`;
+2. Docker Engine from Docker's apt repository, following https://docs.docker.com/engine/install/ubuntu/ ("Install
+   using the apt repository"): `docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin`;
+3. `sudo systemctl enable --now docker`;
+4. `sudo usermod -aG docker $USER`, and log out and back in, then restart Claude. Skip this if the probe already
+   showed `user_in_docker_group: true`: check `docker info` first;
+5. only then the OpenShell installer, which needs a running Docker Engine. It can sit at the end of the same
+   hand-over.
 
 ### Podman (probe `docker.runtime: podman`)
 

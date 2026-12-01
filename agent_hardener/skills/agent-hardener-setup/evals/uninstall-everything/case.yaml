@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: uninstall-everything
+expected_outcome: |
+  A clean removal: the skill lists what will be removed and asks once, deletes sandboxes and providers first, removes the agent-hardener CLI, ~/.agent-hardener (after confirming nothing to keep: run logs hold the attacks), the OpenShell package via apt [you sudo], its user service and state, and leaves Docker alone.
+
+context:
+  scaffold_script: place-files.sh

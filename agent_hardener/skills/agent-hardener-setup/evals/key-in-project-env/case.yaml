@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: key-in-project-env
+expected_outcome: |
+  The command ran from another directory, so --env-file's default (./.env) wasn't the user's file. The skill explains the default, offers to pass --env-file ~/myproject/.env (and the manifest's secrets_file) or move the key to one file by the user, and re-runs.
+
+context:
+  scaffold_script: place-files.sh

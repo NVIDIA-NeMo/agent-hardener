@@ -1,0 +1,35 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Removing Agent Hardener
+
+Run the probe first, then list for the user what exists and what will go, and ask once [needs OK]. Two things to
+point out before anything is deleted:
+- `.agent-hardener/run-logs/` holds the results and the attacks that worked against their agent. Some users want
+  to keep the reports or the `hardened-image/` bundles;
+- `~/.agent-hardener/.env` holds their keys. Removing the file doesn't revoke them.
+
+Remove in this order. Each later step depends on the earlier ones.
+
+1. **Sandboxes, then providers**, while OpenShell still runs:
+   ```bash
+   openshell sandbox list --gateway auto-defender          # delete each: openshell sandbox delete <name> --gateway auto-defender
+   openshell provider list --gateway auto-defender         # delete each: openshell provider delete <name> --gateway auto-defender
+   ```
+2. **Helix** (Helix path): `nemo services stop` from the checkout, then remove the checkout folder (`~/nemo-helix`)
+   after the user confirms nothing local is needed. Secrets and manifests live in Helix's own data under that
+   checkout, unless the services pointed elsewhere.
+3. **Agent Hardener**: `uv tool uninstall nvidia-agent-hardener`, or remove the venv it was installed into. Then
+   `rm -rf ~/.agent-hardener` (garak environment, key file) and each project's `.agent-hardener/` and
+   `.claude/skills/agent-hardener*`.
+4. **OpenShell**, only if nothing else uses it (ask: other projects may):
+   - Linux: `systemctl --user disable --now openshell-gateway`, then [you] `sudo apt remove openshell` (or
+     `sudo dnf remove openshell`), then `rm -rf ~/.local/state/openshell ~/.config/openshell`;
+   - macOS: `brew services stop nvidia/openshell/openshell && brew uninstall nvidia/openshell/openshell`, then
+     `rm -rf "$(brew --prefix)/var/openshell" ~/.local/state/openshell ~/.config/openshell`;
+   - the supervisor images: `docker image ls 'ghcr.io/nvidia/openshell/*'`, then `docker image rm` those (not a prune);
+   - the Docker network the Linux driver created: `docker network rm openshell-docker`.
+5. **Leave Docker, uv, Flox and lingering alone** unless the user asks. Other tools use them.
+
+Check: `which openshell nemo agent-hardener` prints nothing for what was removed, and `check_ports.sh 8000 8080 17670`
+shows them free. Remind the user to revoke the API keys at their provider if they won't use them again.

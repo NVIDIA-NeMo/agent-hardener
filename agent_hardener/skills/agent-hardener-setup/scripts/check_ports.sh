@@ -13,6 +13,11 @@ set -u
 [ $# -eq 0 ] && set -- 8000 8080 17670
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# A port forward belongs to a war-game still in progress when an Agent Hardener command is running.
+# Shells whose command line merely mentions it (`sh -c '… agent-hardener run …'`) don't count.
+ACTIVE_AH="$(ps -eo args= 2>/dev/null | grep -Ev '^(/[^ ]*/)?(ba|da|z)?sh -c|grep' \
+    | grep -E 'agent-hardener[^ ]* (run|synth-benign|up)( |$)|nemo agent-hardener (run|synth-benign)' | head -n1 | cut -c1-120)"
+
 busy=0
 for port in "$@"; do
     owner=""; pid=""
@@ -37,7 +42,9 @@ for port in "$@"; do
     [ -n "$pid" ] && cmd="$(ps -o args= -p "$pid" 2>/dev/null | cut -c1-160)"
     hint=""
     case "$cmd" in
-        *openshell*forward*|*"openshell"*"port-forward"*) hint="a leftover OpenShell port forward (a previous run)" ;;
+        *openshell*forward*|*"openshell"*"port-forward"*|*ssh-proxy*--sandbox*)
+            if [ -n "$ACTIVE_AH" ]; then hint="the port forward of a war-game in progress ($ACTIVE_AH)"
+            else hint="a leftover OpenShell port forward (no Agent Hardener command is running)"; fi ;;
         *openshell-gateway*|*openshell*gateway*) hint="the OpenShell gateway" ;;
         *"nemo services"*|*nemo_platform*|*nhx*) hint="NeMo Helix services" ;;
         *agent-hardener*) hint="another Agent Hardener command (a war-game in progress?)" ;;

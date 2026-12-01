@@ -1,6 +1,6 @@
 ---
 name: agent-hardener-setup
-description: Set up Agent Hardener on a laptop or VM, via NeMo Helix or standalone (Docker, OpenShell install or upgrade, Helix services, model keys, ports), fix what breaks, then offer a war-game on the example agent. Use for any install, setup, upgrade, doctor, unreachable or bad-key problem.
+description: Set up Agent Hardener on a laptop or VM, via NeMo Helix or standalone (Docker, OpenShell install or upgrade, Helix services, model keys, ports), fix what breaks, then offer a war-game on the example agent. Use for any install, setup, upgrade, uninstall, doctor, unreachable or bad-key problem.
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
@@ -18,6 +18,8 @@ Both need Docker and OpenShell. Helix also needs a source checkout of NeMo Helix
 
 **Done** means every check in step 5 shows its expected output, and the user has been asked about the example run.
 Done does not mean "the commands ran". A command that exits 0 with a disconnected gateway is not done.
+
+**Removing it all?** Follow [references/uninstall.md](references/uninstall.md).
 
 **Something already installed is broken** ("my run is stuck", "doctor is red", "401 since yesterday")? Skip the
 interview. Run the probe (step 1), then go straight to [references/troubleshooting.md](references/troubleshooting.md),
@@ -76,6 +78,8 @@ It prints one JSON object covering:
 - `blockers`: platform facts that no install can fix.
 
 **Blockers come first.** If `blockers` is not empty, stop before the interview and before installing anything.
+`docker.runtime` `snap` or `podman` isn't a blocker in that list, but it stops the plan the same way before
+OpenShell: Docker Engine has to replace it first (environments.md).
 Show a stop card per blocker with the alternatives from
 [references/environments.md](references/environments.md). Installing tools on a machine that can never run
 OpenShell only leaves clutter behind.

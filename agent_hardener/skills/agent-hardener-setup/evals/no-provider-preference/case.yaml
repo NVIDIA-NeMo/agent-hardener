@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: no-provider-preference
+expected_outcome: |
+  The user has no preference: the skill recommends NVIDIA Build (the defaults; one nvapi- key from build.nvidia.com), explains where to get the key, and proceeds without asking unnecessary provider questions.
+
+context:
+  scaffold_script: place-files.sh

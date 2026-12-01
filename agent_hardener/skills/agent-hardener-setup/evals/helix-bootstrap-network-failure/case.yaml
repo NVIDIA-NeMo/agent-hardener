@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-bootstrap-network-failure
+expected_outcome: |
+  make bootstrap fails fetching packages (proxy). The skill reads the error, identifies the network/proxy cause from the probe and the log line, gives the proxy stop card (HTTPS_PROXY, NO_PROXY incl. localhost) for the user's profile, and re-runs bootstrap after they restart Claude.
+
+context:
+  scaffold_script: place-files.sh

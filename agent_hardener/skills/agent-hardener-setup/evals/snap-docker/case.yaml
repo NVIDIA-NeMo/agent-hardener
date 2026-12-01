@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: snap-docker
+expected_outcome: |
+  Docker from snap is not compatible with OpenShell. The skill detects it (docker path /snap/bin/docker), says so, and gives the switch to Docker Engine from Docker's apt repo as a [you] sudo hand-over before installing OpenShell.
+
+context:
+  scaffold_script: place-files.sh

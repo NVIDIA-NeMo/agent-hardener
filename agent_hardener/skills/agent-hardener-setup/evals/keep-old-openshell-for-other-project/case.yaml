@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: keep-old-openshell-for-other-project
+expected_outcome: |
+  OpenShell 0.0.x and 0.1.x can't coexist on one machine (the installer refuses, the 0.0.x state crashes the 0.1 gateway, one gateway port). The skill says so honestly and offers a separate VM/machine for Agent Hardener, without uninstalling anything.
+
+context:
+  scaffold_script: place-files.sh

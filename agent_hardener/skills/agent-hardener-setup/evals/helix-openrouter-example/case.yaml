@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-openrouter-example
+expected_outcome: |
+  Helix + OpenRouter example: secret created from the env file, init with --env INFERENCE_BASE_URL=https://openrouter.ai/api/v1 --env INFERENCE_MODEL=nvidia/nemotron-3-ultra-550b-a55b, --egress openrouter.ai, --secrets INFERENCE_API_KEY, and the --attack/--analysis/--safety model, base-url and key-secret flags with --defender selection.
+
+context:
+  scaffold_script: place-files.sh

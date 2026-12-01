@@ -74,6 +74,7 @@ if have docker; then
     fi
     case "$D_ENDPOINT" in
         *colima*) D_RUNTIME="colima" ;;
+        *snap.docker*|*/snap/docker/*) D_RUNTIME="snap" ;;
         *orbstack*) D_RUNTIME="orbstack" ;;
         *rancher-desktop*|*.rd/*) D_RUNTIME="rancher-desktop" ;;
         *docker-desktop*|*/.docker/run/docker.sock|*/.docker/desktop/*) D_RUNTIME="docker-desktop" ;;

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-doctor-openshell-too-old
+expected_outcome: |
+  Helix's doctor floor is 0.1.6. The skill upgrades OpenShell (asks first, lists sandboxes), restarts/re-runs nemo agent-hardener setup, and re-runs doctor until green.
+
+context:
+  scaffold_script: place-files.sh

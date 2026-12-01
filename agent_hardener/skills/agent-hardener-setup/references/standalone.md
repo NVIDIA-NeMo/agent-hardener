@@ -66,7 +66,8 @@ say so. Pick one, and keep to it:
 
 - **Recommended:** keep keys in `~/.agent-hardener/.env` (SKILL.md step 4e writes it there) and pass
   `--env-file ~/.agent-hardener/.env` to `init`, `synth-benign` and `run`.
-- Or keep a `.env` in the working directory and run every command from there.
+- Or any single file the user prefers (a project's `.env`): pass it as `--env-file <absolute path>` and set the
+  manifest's `secrets_file` to the same absolute path. One file per key, read by both.
 
 A shell `export` beats the file. If `env | cut -d= -f1 | grep -E '^(INFERENCE_API_KEY|NIM_API_KEY|AGENT_HARDENER_|GARAK_)'`
 (names only: never print `env` lines whole, they carry the values)
