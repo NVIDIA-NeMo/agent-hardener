@@ -54,7 +54,8 @@ Install. Flox provides the toolchain versions Helix needs:
   from a package manager, upgrade it there instead.
 
 Clone it into the user's home (or where they keep code), and remember the path: every later `nemo` command runs
-from there.
+from there. For an existing install, the probe's `helix.nemo_bin` (`<checkout>/.venv/bin/nemo`) gives the
+checkout's location.
 
 ```bash
 git clone https://github.com/NVIDIA-NeMo/nemo-helix.git ~/nemo-helix

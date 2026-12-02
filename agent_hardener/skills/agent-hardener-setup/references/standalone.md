@@ -24,7 +24,8 @@ agent-hardener --help          # lists init, synth-benign, run, setup, …
 - A user who prefers pip: `python3.12 -m venv ~/.agent-hardener/venv && ~/.agent-hardener/venv/bin/pip install
   nvidia-agent-hardener`. Then use `~/.agent-hardener/venv/bin/agent-hardener` everywhere.
 
-Read the OpenShell version it needs (re-run the probe, field `agent_hardener.openshell_pin`), then do
+Read the OpenShell version it needs (re-run the probe, field `agent_hardener.openshell_pin`; without the probe:
+`"$(uv tool dir)/nvidia-agent-hardener/bin/python" -c 'from agent_hardener.openshell.gateway import OPENSHELL_VERSION as v; print(v)'`), then do
 openshell.md's Install or Upgrade with that version. If this package is *older* than this skill, the package's
 pin wins.
 

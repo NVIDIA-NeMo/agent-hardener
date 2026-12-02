@@ -20,7 +20,7 @@ From the probe (`openshell.*`):
 |---|---|
 | `bin` is null | **Install.** |
 | `installed_by_uv_tool: true` | **Replace** [needs OK]: a `uv tool install openshell` gives the CLI only, with no gateway service. Run `uv tool uninstall openshell`, `hash -r`, then Install. |
-| `version` 0.0.x | **Migrate** [needs OK]: see below. A 0.0.x gateway database crashes a 0.1 gateway at startup. |
+| `version` 0.0.x | **Migrate** [needs OK]: see below. A 0.0.x gateway database crashes a 0.1 gateway at startup. If the user still needs 0.0.x for something else, don't migrate: environments.md, "Sharing the machine with another OpenShell". |
 | `version` 0.1.x but older than required | **Upgrade** [needs OK]. |
 | current, `auto_defender_connected: false` | **Connect**: below. |
 | current, `auto_defender_connected: true` and `gateway_config: true` with a local `gateway_socket_path` | Nothing to do. |
@@ -62,6 +62,9 @@ openshell status             # Status: Connected
 Upgrading from an older 0.1.x: the same command. Delete stale Agent Hardener sandboxes first
 (`openshell sandbox list --gateway auto-defender`, then, after the user's OK,
 `openshell sandbox delete <name> --gateway auto-defender`). They are disposable, and runs recreate them.
+
+After any upgrade, re-run Agent Hardener's setup (`agent-hardener setup`, or `nemo agent-hardener setup` on the
+Helix path), so `auto-defender` and the gateway config match the new release.
 
 On macOS the gateway is a Homebrew service: `brew services restart nvidia/openshell/openshell` restarts it. On
 Linux: `systemctl --user restart openshell-gateway`.

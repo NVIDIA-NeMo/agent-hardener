@@ -22,8 +22,8 @@ Done does not mean "the commands ran". A command that exits 0 with a disconnecte
 **Removing it all?** Follow [references/uninstall.md](references/uninstall.md). **Upgrading?** Like a repair:
 probe, skip the interview, then standalone.md "Upgrading an existing install" or helix.md.
 
-**Something already installed is broken** ("my run is stuck", "doctor is red", "401 since yesterday")? Skip the
-interview. Run the probe (step 1), then go straight to [references/troubleshooting.md](references/troubleshooting.md),
+**Something already installed is broken** ("my run is stuck", "doctor is red", "401 since yesterday"), or a step
+failed in the middle of an install? Fix that first and skip the interview until it's fixed. Run the probe (step 1), then go straight to [references/troubleshooting.md](references/troubleshooting.md),
 and afterwards re-run the step 5 rows the fix touched. A probe from earlier in this session covers the rows it
 didn't touch. Don't offer the example run unless the user asks.
 

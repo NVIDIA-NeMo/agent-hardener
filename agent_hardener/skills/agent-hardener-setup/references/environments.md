@@ -59,7 +59,7 @@ gateway config. In that case, switch the context and run setup again.
 - (`sudo loginctl enable-linger $USER` is [needs OK] when `tools.sudo` is `root` or `passwordless`, else [you].)
 - The OpenShell gateway is a systemd *user* service, so it stops when the user's last session logs out unless
   lingering is on. Plan it on every SSH machine, and on a desktop when runs should continue after the user logs
-  out. On a desktop the user stays logged into, it can wait. **[you]**: `sudo loginctl enable-linger $USER`. Check: `loginctl show-user $USER -p Linger`
+  out. On a desktop the user stays logged into, it can wait. `sudo loginctl enable-linger $USER` (tagged as in the line above). Check: `loginctl show-user $USER -p Linger`
   shows `Linger=yes`.
 - On the Helix path, Studio runs on the VM's port 8080. To open it from a laptop:
   `ssh -L 8080:localhost:8080 <vm>`, then browse to `http://localhost:8080/studio/`.
@@ -119,6 +119,9 @@ one [you] hand-over, in this order:
    showed `user_in_docker_group: true` (check `docker info` first). The same rule applies to podman below;
 5. only then the OpenShell installer, which needs a running Docker Engine. It can sit at the end of the same
    hand-over.
+
+Afterwards: `hash -r`, then `command -v docker` must print `/usr/bin/docker` (not `/snap/bin/docker`). The `docker`
+group is a system group and survives removing the snap.
 
 ### Podman (probe `docker.runtime: podman`)
 
@@ -225,10 +228,14 @@ its URL if no variable holds it):
   ```bash
   export HTTPS_PROXY=http://proxy.example:3128 HTTP_PROXY=http://proxy.example:3128
   export NO_PROXY=localhost,127.0.0.1,::1,host.docker.internal
+  export https_proxy=$HTTPS_PROXY http_proxy=$HTTP_PROXY no_proxy=$NO_PROXY   # some tools read only these
   ```
-  Then the user restarts Claude, so its shell picks them up;
+  Then the user restarts Claude, so its shell picks them up. Re-check with `curl -sI https://pypi.org/simple/ | head -1`
+  (expect `HTTP/2 200`) and the probe's `network` fields;
 - `docker build` pulls base images through the Docker daemon, which has its own proxy setting. On Linux that is
-  a systemd drop-in, `/etc/systemd/system/docker.service.d/http-proxy.conf` (`sudo`, [you]); on Docker Desktop,
+  a systemd drop-in, `/etc/systemd/system/docker.service.d/http-proxy.conf` (`sudo`, [you]), holding
+  `[Service]` and `Environment="HTTPS_PROXY=…" "HTTP_PROXY=…" "NO_PROXY=localhost,127.0.0.1"`, then
+  `sudo systemctl daemon-reload && sudo systemctl restart docker`; on Docker Desktop,
   Settings → Resources → Proxies. It's needed before the first image build (`synth-benign`), not for `setup`.
   Check: `docker info | grep -i proxy` lists it;
 - check `curl -sI https://pypi.org/simple/ | head -1` (expect `HTTP/2 200`) and the provider's base URL;

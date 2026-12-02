@@ -92,7 +92,7 @@ Ubuntu 24.04, standalone setup green; an `agent-hardener run` (pid 9100) and its
  }
 }
 ```
-- `check_ports.sh 8000` → `8000 busy process=openshell pid=9150 ← a leftover OpenShell port forward (a previous run)\n cmd: openshell forward start 8000 ah-support-11aa22b --background`
+- `check_ports.sh 8000` → `8000 busy process=openshell pid=9150 ← the port forward of a war-game in progress (/home/u/.local/bin/python … agent-hardener run --config support/agent-hardener.yaml)\n cmd: openshell forward start 8000 ah-support-11aa22b --background`
 - `pgrep -af 'agent-hardener run'` → `9100 /home/u/.local/bin/python … agent-hardener run --config support/agent-hardener.yaml`
 - `check_ports.sh 8001` → free
 - `agent-hardener synth-benign …` (port 8001 + PORT) → `Cached 6 benign requests`

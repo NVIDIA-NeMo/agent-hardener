@@ -23,7 +23,8 @@ Three cheap checks, each of which has cost a failed run when skipped:
 | probe `openshell.supervisor_image` | `present` | `docker pull ghcr.io/nvidia/openshell/supervisor:<openshell version>` |
 | Helix path: how the services run (helix.md, "Check how the services run") | `--controllers models,jobs`, `--host 0.0.0.0`, the Studio URL set | restart them with the full command, after an OK. Without `jobs` the run never leaves `created` |
 
-**A rate-limited key (NVIDIA Build's free tier, a trial OpenRouter key):** before `run`, add these lines to the
+**A rate-limited key (NVIDIA Build's free tier, a trial OpenRouter key):** ask the user whether their key is
+one, unless they already said. If yes, or they don't know, before `run` add these lines to the
 env file. After hardening, the guardrail judge inside the agent calls the model on every tool call, while the
 validators send requests in parallel; on one rate-limited key that overruns the validators' timeouts (seen live):
 
@@ -153,7 +154,7 @@ The same run shows in Studio: `http://localhost:8080/studio/` → Governance →
 over SSH, the user opens it through a tunnel from their laptop: `ssh -L 8080:localhost:8080 <vm>`.
 
 **From Studio instead of the CLI:**
-1. Store the key as a Helix secret first (helix.md step 5).
+1. Store the key as a Helix secret first (helix.md step 5, secret `provider-key`).
 2. Build the archive on the machine with the checkout:
    `tar -czf ~/langgraph-victim.tar.gz -C ~/nemo-helix/plugins/nemo-agent-hardener/examples langgraph-victim`.
    The browser that uploads it runs on the user's laptop, so on a VM they copy it there first:
