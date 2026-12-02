@@ -406,3 +406,39 @@ Agent Hardener's own Python:
 `"$(uv tool dir)/nvidia-agent-hardener/bin/python" -c "import urllib.request as u; u.urlopen('https://pypi.org/simple/')"`
 prints nothing. Containers don't inherit the host's trust: the agent's image build and its HTTPS calls from the
 sandbox need the CA added in the agent's Dockerfile, which is the user's change. Unverified end to end: say so.
+
+### Freeing disk space
+
+Check both places Agent Hardener writes to: `df -h ~` and `df -h "$(docker info -f '{{.DockerRootDir}}')"` (on
+macOS, the Docker VM's disk: Docker Desktop → Settings → Resources, or `colima list`). Need: 50 GB free, 10 GB at
+the very least. When it's short, show where the space went before suggesting anything:
+
+```bash
+docker system df                                   # images, build cache, volumes
+du -xsh ~/* ~/.cache 2>/dev/null | sort -h | tail -n 10
+```
+
+Then offer, safest first. Each removal is [needs OK] (`sudo` ones are [you]); list what goes and what it frees:
+- Docker build cache: `docker builder prune` (rebuilt on demand). Never `docker system prune`: it can take
+  OpenShell's supervisor image;
+- Docker images the user names as unused: `docker image ls`, then `docker image rm <image>` (never
+  `ghcr.io/nvidia/openshell/*`);
+- package caches: `uv cache clean`, `pip cache purge`, `brew cleanup` (macOS), `sudo apt-get clean` or
+  `sudo dnf clean all` (Linux);
+- old Agent Hardener runs: each project's `.agent-hardener/run-logs/<run id>/` (copy the reports and
+  `hardened-image/` folders the user wants first, and prove the copy with `diff -rq`), and garak environments of
+  older versions under `~/.agent-hardener/` that the current setup doesn't use;
+- Linux system logs: `sudo journalctl --vacuum-size=500M`;
+- the user's own large files (Downloads, old VM images, datasets): theirs to move or delete.
+
+If that still isn't enough, move the space instead of freeing it:
+- Linux, another disk with room: move Docker's data there ([you]: stop Docker, set `"data-root": "/mnt/<disk>/docker"`
+  in `/etc/docker/daemon.json`, copy `/var/lib/docker` across with `rsync -a`, start Docker, check
+  `docker info -f '{{.DockerRootDir}}'`), and put the project and `~/.agent-hardener` on that disk too;
+- macOS: give the Docker VM more disk (Docker Desktop → Settings → Resources; Colima:
+  `colima stop && colima start --disk 100`, which only grows it), and free space on the Mac itself;
+- a VM: grow its virtual disk in the hypervisor, then the partition and filesystem inside (Ubuntu:
+  `sudo growpart /dev/sda <n>` and `sudo resize2fs` or the `lvextend` line above);
+- or another machine with room.
+
+Re-check with `df -h` after each step, and stop once there's enough.

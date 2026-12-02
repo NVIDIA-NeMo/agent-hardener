@@ -140,6 +140,8 @@ probe already answered:
    example agent should use the same provider. The default is yes, and on the standalone path a different one
    has a catch: see providers.md, "One key name, two providers". For OpenAI, Anthropic and Gemini (no verified
    defaults), also ask which model to use for Agent Hardener and which for the example agent.
+   No key yet? NVIDIA Build's or OpenRouter's free tier is the quickest start: offer the steps (providers.md,
+   "Getting a key") and say up front that a full war-game needs more than a free key.
    On the Helix path with a saved remote context (helix.md §0), also ask which workspace to use.
 3. **Ports:** keep the defaults (8000 for the agent under test, 8080 for Helix) or name others. The gateway's
    17670 can't move (ports.md).
@@ -175,7 +177,8 @@ Leave out steps that are already green. Act on what the probe already shows, ins
   "Windows"), as a [you] step (it needs `sudo` and a Docker Desktop setting). Docker Desktop there is unverified;
 - an SSH session on Linux with `linux_services.linger: no`: `loginctl enable-linger` goes in the `sudo`
   hand-over, or the gateway dies when the user logs out (openshell.md);
-- disk below 10 GB (below 50 GB: warn and go on), or a Docker VM below 8 GB: plan those [you] steps first.
+- disk below 10 GB (below 50 GB: warn and go on), or a Docker VM below 8 GB: plan those [you] steps first. For
+  disk, show where the space went and what can safely go (environments.md, "Freeing disk space").
 
 Tell the user roughly how long it takes. A first install is about 10–20 minutes, most of it the attacker's
 environment and, on the Helix path, `make bootstrap`.
@@ -206,7 +209,8 @@ installed package then states the OpenShell version it needs, so you don't guess
 
 **e. Keys and models.** [references/providers.md](references/providers.md) gives the key prefix, base URL, model
 IDs and exact variables for each provider and path. Tell the user which kind of key to fetch (for example
-`nvapi-…` for NVIDIA Build, `sk-…` for NVIDIA Inference) before they write it. The user puts the key in the env
+`nvapi-…` for NVIDIA Build, `sk-…` for NVIDIA Inference) before they write it. A user without one for NVIDIA
+Build or OpenRouter gets the free-tier steps and their limits (providers.md, "Getting a key"). The user puts the key in the env
 file themselves. Give them this to run **in their own terminal**, not through you:
 
 ```bash
@@ -243,7 +247,9 @@ untested combination. [references/providers.md](references/providers.md) maps 40
 their check returned `200`. Fixing a model id or adding a missing line is [auto]; replacing a value the user
 chose themselves (a different model, another provider) is a one-line question first.
 
-**f. Ports free.** `bash <skill-dir>/scripts/check_ports.sh 8000 8080 17670` (leave out 8080 for standalone). On
+**f. Ports free.** `bash <skill-dir>/scripts/check_ports.sh --suggest 8000 8080 17670` (leave out 8080 for
+standalone). For a busy port the user wants to keep, offer the free port it suggests and where to set it
+(ports.md, "Offering free ports"); 17670 can't move. On
 the Helix path, check 8080 *before* starting the services (helix.md step 2). Afterwards Helix holds it, and that
 is correct.
 [references/ports.md](references/ports.md) says what to do about each kind of process holding a port, and how to

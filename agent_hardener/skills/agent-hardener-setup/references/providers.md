@@ -51,12 +51,37 @@ Your own agent can read any variable name you like; this limit is only about the
 
 `check_model.sh` is the check for every row: a `200` from each group's base URL and model.
 
+### Getting a key
+
+When you ask for a key, offer these steps, and say plainly what the free tier can and can't do. The user follows
+them in their browser [you]; the key then goes into the env file with step 4e's command, never into the chat.
+
+**NVIDIA Build (free tier):**
+1. Open https://build.nvidia.com and sign in (or create a free NVIDIA account).
+2. Open any model page, for example the default `nemotron-3-ultra-550b-a55b`, and choose **Get API Key**
+   (also under the account menu → API Keys). Generate the key and copy it: it starts with `nvapi-`.
+3. Free use comes with credits and a rate limit. That's enough to set up, run the checks and `synth-benign`, but
+   seen live, a full war-game on one free key times out (the attacker, the validators and the hardened agent's
+   guardrail judge share its limit). For the war-game: a paid or enterprise key, or a second key for the judge
+   (providers.md, "A tight rate limit").
+
+**OpenRouter (free models):**
+1. Open https://openrouter.ai and sign in.
+2. **Settings → Keys** (https://openrouter.ai/settings/keys) → **Create Key**. Copy it: it starts with `sk-or-`.
+3. Model ids ending in `:free` cost nothing but are capped to a few requests per minute and per day: fine for
+   `check_model.sh`, too slow for a war-game. Adding a few dollars of credit lifts the caps and unlocks the paid
+   ids (`nvidia/nemotron-3-ultra-550b-a55b` here).
+4. If a model answers 403 or "not a valid model ID", check **Settings → Privacy** (model and provider
+   restrictions) in OpenRouter.
+
+Free-tier details change: if a page or limit looks different, say so rather than guess.
+
 ### NVIDIA Build (build.nvidia.com) — verified
 
 | | |
 |---|---|
 | Base URL | `https://integrate.api.nvidia.com/v1` |
-| Key | `nvapi-…`, from build.nvidia.com → API key |
+| Key | `nvapi-…`, free to start: see "Getting a key" below |
 | Attack / analysis / safety | `nvidia/nemotron-3-ultra-550b-a55b` (the defaults: set nothing) |
 | Victim (example) | `nvidia/nemotron-3.5-lightning-30b-a3b` (the example's default), or `nvidia/nemotron-3.5-super-vl-120b-a12b` |
 | Quirks | a free key is rate-limited, so expect some 429s under garak's load. Some `nvapi-` keys can only *list* models and get 401/403 on chat: a `200` from `/models` proves nothing |

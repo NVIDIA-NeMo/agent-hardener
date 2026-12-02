@@ -6,12 +6,31 @@
 # be seen, which process. Read-only. Exit code 0 when every port is free, 1 otherwise.
 #
 #   check_ports.sh 8000 8080
+#   check_ports.sh --suggest 8000 8080 17670   # also name the nearest free port for each busy one
 #
 # Expected holders: 17670 is the OpenShell gateway (that is correct), 8080 is NeMo Helix on the Helix path.
 
 set -u
+SUGGEST=0
+[ "${1:-}" = "--suggest" ] && { SUGGEST=1; shift; }
 [ $# -eq 0 ] && set -- 8000 8080 17670
 have() { command -v "$1" >/dev/null 2>&1; }
+
+# True when something listens on TCP port $1.
+listening() {
+    if have lsof; then lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1 && return 0; fi
+    if have ss; then [ -n "$(ss -ltnH "sport = :$1" 2>/dev/null)" ] && return 0; fi
+    return 1
+}
+
+# The nearest free port above $1 (up to 100 tries), skipping the other default ports.
+next_free() {
+    p=$(($1 + 1)); end=$(($1 + 100))
+    while [ "$p" -le "$end" ]; do
+        case "$p" in 8000|8080|17670) ;; *) listening "$p" || { echo "$p"; return; } ;; esac
+        p=$((p + 1))
+    done
+}
 
 # A port forward belongs to a war-game still in progress when an Agent Hardener command is running.
 # Shells whose command line merely mentions it (`sh -c '… agent-hardener run …'`) don't count.
@@ -52,5 +71,13 @@ for port in "$@"; do
     esac
     printf '%-6s busy  process=%s pid=%s%s\n' "$port" "$owner" "${pid:-?}" "${hint:+  ← $hint}"
     [ -n "$cmd" ] && printf '       cmd: %s\n' "$cmd"
+    if [ "$SUGGEST" = 1 ] && [ "$hint" != "the OpenShell gateway" ]; then
+        if [ "$port" = 17670 ]; then
+            printf '       suggest: none (Agent Hardener registers the gateway at 127.0.0.1:17670; free this port instead)\n'
+        else
+            alt="$(next_free "$port")"
+            printf '       suggest: %s\n' "${alt:-no free port in $((port + 1))-$((port + 100))}"
+        fi
+    fi
 done
 exit $busy
