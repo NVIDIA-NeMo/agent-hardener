@@ -21,15 +21,21 @@ Remove in this order. Each later step depends on the earlier ones.
    checkout, unless the services pointed elsewhere.
 3. **Agent Hardener**: `uv tool uninstall nvidia-agent-hardener`, or remove the venv it was installed into. Then
    `rm -rf ~/.agent-hardener` (garak environment, key file) and each project's `.agent-hardener/` and
-   `.claude/skills/agent-hardener*`.
+   `.claude/skills/agent-hardener*`. The example run's folders, `~/agent-hardener-example` and
+   `~/agent-hardener-src`, go too if the user agrees (the example's results are under its `.agent-hardener/`).
 4. **OpenShell**, only if nothing else uses it (ask: other projects may):
    - Linux: `systemctl --user disable --now openshell-gateway`, then [you] `sudo apt remove openshell` (or
      `sudo dnf remove openshell`), then `rm -rf ~/.local/state/openshell ~/.config/openshell`;
    - macOS: `brew services stop nvidia/openshell/openshell && brew uninstall nvidia/openshell/openshell`, then
      `rm -rf "$(brew --prefix)/var/openshell" ~/.local/state/openshell ~/.config/openshell`;
-   - the supervisor images: `docker image ls 'ghcr.io/nvidia/openshell/*'`, then `docker image rm` those (not a prune);
+   - OpenShell's other gateway: the installer also registers a default `openshell` gateway. Its sandboxes
+     (`openshell sandbox list --gateway openshell`) belong to whatever else uses OpenShell: never delete them
+     unless the user says they're theirs and unused;
+   - the supervisor images: `docker image ls --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep -i openshell`
+     (catches untagged ones too), then `docker image rm <id>` for those (not a prune);
    - the Docker network the Linux driver created: `docker network rm openshell-docker`.
 5. **Leave Docker, uv, Flox and lingering alone** unless the user asks. Other tools use them.
 
-Check: `which openshell nemo agent-hardener` prints nothing for what was removed, and `check_ports.sh 8000 8080 17670`
-shows them free. Remind the user to revoke the API keys at their provider if they won't use them again.
+Check: `which openshell nemo agent-hardener` prints nothing for what was removed, `check_ports.sh 8000 8080 17670`
+shows them free, `ls -d ~/.agent-hardener ~/.local/state/openshell ~/.config/openshell` finds nothing, and the
+image and network listings above come back empty. Remind the user to revoke the API keys at their provider if they won't use them again.

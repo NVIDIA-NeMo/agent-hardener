@@ -24,8 +24,9 @@ Three cheap checks, each of which has cost a failed run when skipped:
 | Helix path: how the services run (helix.md, "Check how the services run") | `--controllers models,jobs`, `--host 0.0.0.0`, the Studio URL set | restart them with the full command, after an OK. Without `jobs` the run never leaves `created` |
 
 **A rate-limited key (NVIDIA Build's free tier, a trial OpenRouter key):** ask the user whether their key is
-one, unless they already said. If yes, or they don't know, before `run` add these lines to the
-env file. After hardening, the guardrail judge inside the agent calls the model on every tool call, while the
+one, unless they already said. If yes, or they don't know, propose adding these lines to the env file before
+`run`, and add them after a yes (they change every later run). If the question goes unanswered, ask again.
+Why: after hardening, the guardrail judge inside the agent calls the model on every tool call, while the
 validators send requests in parallel; on one rate-limited key that overruns the validators' timeouts (seen live):
 
 ```bash
@@ -116,7 +117,8 @@ command is plain `agent-hardener run`, as above.
 
 `--yes` accepts the recommended answer to each benign-suite interview question. A "quick" run is still about
 20 minutes: `--rounds 1` is the minimum, and the image build, the attack stage and validation can't be skipped. For a hands-off suite,
-`--no-interactive` skips the interview entirely. `synth-benign` is also the first time the agent starts in a
+`--no-interactive` skips the interview entirely. If `.agent-hardener/benign_profiles/langgraph-victim/requests.csv`
+already exists from an earlier try, reuse it and skip `synth-benign`, unless the agent changed since. `synth-benign` is also the first time the agent starts in a
 sandbox, so most setup problems surface there, cheaply, before the long run.
 
 ## Helix

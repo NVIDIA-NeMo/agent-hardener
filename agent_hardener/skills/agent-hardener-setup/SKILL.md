@@ -25,8 +25,9 @@ choices in one line instead of a new interview, and continue from the first step
 **Removing it all?** Follow [references/uninstall.md](references/uninstall.md). **Upgrading?** Like a repair:
 probe, skip the interview, then standalone.md "Upgrading an existing install" or helix.md. When the new version
 pins a newer OpenShell, that upgrade is its own [needs OK] step. The new pin is known only after the package
-upgrade, so say up front that it may follow, and before any upgrade check that no war-game is in progress
-(standalone.md, "Upgrading").
+upgrade, so say up front that it may follow, and before any upgrade check that no war-game is in progress:
+`check_ports.sh` and `openshell sandbox list --gateway auto-defender` on both paths, plus
+`nemo agent-hardener status --limit 5` on Helix (a run `running` or `created`). If one is, the user lets it finish.
 
 **Already set up, and only want the example run?** Probe, then go straight to
 [references/example-run.md](references/example-run.md). Its pre-checks replace step 5.
@@ -56,7 +57,7 @@ didn't touch. Don't offer the example run unless the user asks.
   advice in the hand-off.
 - **Ask before you destroy.** Uninstalling, deleting sandboxes or OpenShell providers, stopping or restarting
   a Helix that is already running, re-running `setup` or restarting the gateway while sandboxes exist (both
-  restart the gateway under them; `openshell sandbox list --gateway auto-defender` shows them), killing a process on a port, and anything that needs `sudo` all need a yes
+  restart the gateway under them; `openshell sandbox list --gateway auto-defender` shows them), killing a process on a port (except stopping this user's own leftover OpenShell forward, ports.md), and anything that needs `sudo` all need a yes
   first. Show the exact command and the reason. For `sudo` (probe `tools.sudo: password`), hand the command to
   the user: you cannot type their password. Collect every `sudo` step the plan needs into one hand-over, so the
   user does it once, together with any other [you] step due at the same time (writing the key, a GUI setting).
@@ -70,7 +71,8 @@ didn't touch. Don't offer the example run unless the user asks.
   around a failure you can't explain. A half-working sandbox produces results that look real and aren't.
 
 The helper scripts are in this skill's scripts folder. Run them with `sh`, giving the full path to this skill's
-directory. They only read state: they install and change nothing.
+directory (`<skill-dir>` below: the folder this SKILL.md is in, usually `.claude/skills/agent-hardener-setup` in
+the project or under `~`). They only read state: they install and change nothing.
 
 ## 1. Detect
 
@@ -137,7 +139,10 @@ Leave out steps that are already green. Act on what the probe already shows, ins
 - a key variable in `agent_hardener.shell_exports` will override the env file. Ask the user to remove it from
   their shell profile, as a [you] step. Your own shell inherited it too and keeps it until Claude restarts, so
   until then prefix Agent Hardener commands and checks with `env -u <NAME>` (for example
-  `env -u INFERENCE_API_KEY agent-hardener setup`);
+  `env -u INFERENCE_API_KEY agent-hardener setup`). To find the line without printing the key:
+  `grep -nH 'INFERENCE_API_KEY=' ~/.zshrc ~/.bashrc ~/.bash_profile ~/.profile 2>/dev/null | cut -d= -f1`
+  (file, line number, `export INFERENCE_API_KEY`); the user deletes it in an editor or with `sed -i.bak '/^export INFERENCE_API_KEY=/d' <file>`. A
+  re-probe still lists the name until Claude restarts, because the probe runs in your shell: that's expected;
 - WSL with Docker Desktop's integration: recommend Docker Engine inside WSL before setup (environments.md,
   "Windows"), as a [you] step (it needs `sudo` and a Docker Desktop setting). Docker Desktop there is unverified;
 - an SSH session on Linux with `linux_services.linger: no`: `loginctl enable-linger` goes in the `sudo`
@@ -218,7 +223,7 @@ move the agent's port.
 | both | `openshell status --gateway auto-defender` shows `Status: Connected`, **and** the probe's `openshell.gateway_socket_path` is a local socket path (not `ssh://` or `tcp://`). Connected alone does not prove sandboxes can start |
 | both | `check_model.sh` returns `HTTP 200`, with no `NOTE`, for each distinct model and base URL configured |
 | both | `check_ports.sh` shows the agent port `free` |
-| standalone | `agent-hardener setup` ends with `garak ready` and `OpenShell gateway 'auto-defender' ready.` (a trailing "restarting … failed" is in troubleshooting.md, section 2) |
+| standalone | `agent-hardener setup` ends with `garak ready` and `OpenShell gateway 'auto-defender' ready.` (a trailing "restarting … failed" is in troubleshooting.md, section 2). On an install that was already complete (probe: `garak_venv: true`, `gateway_config: true`, `auto_defender_connected: true`) and that you changed nothing under, those probe fields stand in for this row: don't re-run setup just to see its output |
 | Helix | `curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/health/ready` prints `200`, and `nemo services status` shows `healthy` (a remote Helix: its own URL, see helix.md) |
 | Helix | the running services were started with `--controllers models,jobs`, `--host 0.0.0.0` and `NHX_STUDIO_PLATFORM_BASE_URL` (helix.md, "Check how the services run"). `doctor` doesn't check this, and without it every war-game hangs in `created` |
 | Helix | `nemo agent-hardener doctor` ends with `All checks passed.` |
