@@ -10,7 +10,8 @@ service** listening on `https://127.0.0.1:17670`. Agent Hardener uses a gateway 
 **Required version: OpenShell 0.1.6 or newer.** That is the release this Agent Hardener targets, and older
 releases are refused. Once Agent Hardener is installed, it reports the version it needs itself: the probe's
 `agent_hardener.openshell_pin`, or `agent-hardener setup`'s "older than the required" message. If the two
-disagree with this file, trust the installed package.
+disagree with this file, trust the installed package. On the Helix path, before the checkout and its plugin exist,
+install the version this file names; after `make bootstrap`, `nemo agent-hardener doctor` reports any mismatch.
 
 ## Decide what to do
 
@@ -61,7 +62,7 @@ openshell status             # Status: Connected
 ```
 
 Upgrading from an older 0.1.x: the same command. Delete stale Agent Hardener sandboxes first
-(`openshell sandbox list --gateway auto-defender`, then, after the user's OK,
+(`openshell sandbox list --gateway <name>` for each gateway in the probe's `openshell.gateways`, then, after the user's OK,
 `openshell sandbox delete <name> --gateway auto-defender`). They are disposable, and runs recreate them.
 
 After any upgrade, re-run Agent Hardener's setup (`agent-hardener setup`, or `nemo agent-hardener setup` on the

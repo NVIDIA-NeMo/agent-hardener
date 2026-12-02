@@ -25,7 +25,8 @@ Remove in this order. Each later step depends on the earlier ones.
    `.claude/skills/agent-hardener*`. The example run's folders, `~/agent-hardener-example` and
    `~/agent-hardener-src`, go too if the user agrees (the example's results are under its `.agent-hardener/`).
 4. **OpenShell**, only if nothing else uses it (ask: other projects may):
-   - Linux: `systemctl --user disable --now openshell-gateway`, then [you] remove the package by its name (`dpkg -l | grep -i openshell`, or `rpm -qa | grep -i openshell`): `sudo apt remove <name>` (or
+   - Linux: first `openshell sandbox list --gateway openshell` (the default gateway shares the service: its
+     sandboxes go too, so they must be the user's to lose), then `systemctl --user disable --now openshell-gateway`, then [you] remove the package by its name (`dpkg -l | grep -i openshell`, or `rpm -qa | grep -i openshell`): `sudo apt remove <name>` (or
      `sudo dnf remove <name>`), then `rm -rf ~/.local/state/openshell ~/.config/openshell`;
    - macOS: `brew services stop nvidia/openshell/openshell && brew uninstall nvidia/openshell/openshell`, then
      `rm -rf "$(brew --prefix)/var/openshell" ~/.local/state/openshell ~/.config/openshell`;

@@ -12,7 +12,7 @@ over a local socket.
 | Item | Need | Why |
 |---|---|---|
 | Memory | 16 GB (32 GB recommended) | the sandboxed agent alone takes about 8 GB, plus the attacker, plus Helix on that path |
-| Docker memory (macOS VM) | at least 8 GB | an undersized VM OOM-kills the agent mid-attack, and attacks then look "unblocked" when the agent simply died |
+| Docker memory (macOS VM) | at least 8 GB (the VM reports a little less than it was given: 7.5 GB or more in `docker info` counts as 8) | an undersized VM OOM-kills the agent mid-attack, and attacks then look "unblocked" when the agent simply died |
 | Free disk | 50 GB | the attacker's environment is about 2–6 GB, Helix about 2 GB, and every run adds images and logs. Below 50 GB, warn and go on. Below 10 GB, stop: the image build fails |
 | CPU | Linux: x86_64 or arm64. macOS: Apple Silicon only | OpenShell publishes no Intel macOS build (probe `blockers`: `intel-macos`); see "Intel Mac" below |
 | Python | standalone 3.11–3.13; Helix 3.12–3.14 | the package's own supported range. uv installs one, so the system Python doesn't matter |
@@ -110,7 +110,8 @@ the gateway keeps the socket setup wrote, so a later context switch needs setup 
 Docker Desktop on Linux runs the daemon in its own VM, like on macOS, but `setup` writes `grpc_endpoint` only on
 macOS, so sandboxes may not reach the gateway at `127.0.0.1:17670`. Unverified: say so. Recommend Docker Engine
 next to it ("Installing Docker Engine on Linux", a [you] block), then make the `default` context active
-([needs OK]) before setup; Desktop can stay for other work. If the user keeps Desktop only, go on with the caveat:
+([needs OK]) before setup: installing Engine doesn't switch it. Desktop can stay for other work, reached with
+`docker --context desktop-linux …` or by switching back (then re-run setup before the next war-game). If the user keeps Desktop only, go on with the caveat:
 the first sandbox (`synth-benign`) is the test, and `ControlSupervisorStartFailed` there means switch.
 
 ### Linux VM over SSH (probe: `ssh_session: true`)

@@ -47,11 +47,12 @@ didn't touch. Don't offer the example run unless the user asks.
 - **One step at a time, then check it.** Every step in the references states the output to expect. A step is
   done when you have *seen* that output, in this session. A check you skipped or could not run is reported as
   "not checked", never as green, and in the same message that talks about it, not only in the final summary.
-  Don't word an unseen result as a fact ("the CLI is installed", "no leftover sandboxes").
+  Don't word an unseen result as a fact ("the CLI is installed", "no leftover sandboxes"). A user who asks to skip
+  the checks gets them anyway (they take about a minute) or a list of what was not checked; never a bare "done".
 - **Never print a variable's value**, also when the user asks to "see the key": say the transcript keeps
   whatever is printed, and offer the safe view (names, and `check_model.sh`'s key type and length) instead.
   To see which keys are set, use the probe's `shell_exports` and
-  `env_file_keys`, or `awk 'BEGIN{for (k in ENVIRON) print k}'` (`env | cut -d= -f1` prints the continuation lines
+  `env_file_keys` (null: the file is missing or has no `NAME=` lines), or `awk 'BEGIN{for (k in ENVIRON) print k}'` (`env | cut -d= -f1` prints the continuation lines
   of a multi-line value). `env | grep KEY`, `echo $KEY` and `cat ~/.agent-hardener/.env` all put
   the key in the transcript.
 - **The key never passes through you.** Ask the user to write keys into the env file themselves (step 4e), and
@@ -209,7 +210,9 @@ It works in bash, zsh (macOS's default) and sh; don't use `read -s -p`, which zs
 `INFERENCE_API_KEY` when providers.md names another variable. If the file already holds that name (a
 rotation, or a wrong key), the user removes the old line first, in the same terminal:
 `sed -i.bak '/^INFERENCE_API_KEY=/d' ~/.agent-hardener/.env && rm -f ~/.agent-hardener/.env.bak` (works on macOS
-and Linux), then runs the command above.
+and Linux), then runs the command above. After a rotation, `openshell provider list --gateway auto-defender`:
+an `ah-<agent>-<hash>-secrets` provider created before it still holds the old key, and the next run of that agent
+fails with a 401 inside the sandbox. Offer to delete it (troubleshooting.md, the stale-provider row).
 
 Then check the models Agent Hardener will call. One request per distinct base URL and model (groups that share
 both share one check), and only the status is printed:

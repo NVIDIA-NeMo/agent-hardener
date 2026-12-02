@@ -9,6 +9,9 @@ green to a green `nemo agent-hardener doctor`. Helix's own `nemo-agent-hardener`
 after that. Its `references/setup.md` is the upstream version of this file, so if the two disagree on a Helix
 detail, Helix's copy wins.
 
+Every `flox -q activate …` command in this file runs from the checkout (`cd ~/nemo-helix` first): Flox finds its
+environment from the current directory.
+
 Port 8080 below is the default. If Helix runs on another port (ports.md), use that port everywhere this file says
 8080: `nemo services run --port`, `NHX_STUDIO_PLATFORM_BASE_URL`, `NHX_BASE_URL`, the `/health/ready` URL, the
 process check and the Studio address.
@@ -178,6 +181,12 @@ flox -q activate -- bash -c 'nemo inference providers list'    # status READY
 For NVIDIA Inference, the same wrapped command as above with `--inference-base-url https://inference-api.nvidia.com/v1`
 added (the key still comes from sourcing `~/.agent-hardener/.env` inside the Flox shell: a bare `$INFERENCE_API_KEY`
 in your own shell is empty).
+
+For OpenRouter, OpenAI, Anthropic or Gemini, the same wrapped command with that provider's variable from the table
+set from the file's key, and its base URL: for example Anthropic,
+`ANTHROPIC_API_KEY="$INFERENCE_API_KEY" nemo setup --auto --no-start-services --inference-base-url https://api.anthropic.com/v1`
+inside the same `flox -q activate -- bash -c 'set -a; . ~/.agent-hardener/.env; set +a; …'`. OpenAI, Anthropic and
+Gemini are unverified here: if `providers list` doesn't show READY, say so and stop at a card.
 
 `nemo setup --auto` skips any model that fails right now (HTTP 503) and prints the default it picked. When you
 call through Helix, keep the `default/` prefix on that model id.
