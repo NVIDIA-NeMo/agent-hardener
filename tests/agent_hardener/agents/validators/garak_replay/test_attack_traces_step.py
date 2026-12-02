@@ -70,7 +70,7 @@ DETECTOR = {
 
 def _request() -> AgentRunInput:
     # Every DETECTOR prompt reads "Use the <tool> tool ...", and names the tool garak would note.
-    hits = [{**DIRECT, "prompt": prompt, "current_target": prompt.split()[2]} for prompt in DETECTOR] + [
+    hits = [{**DIRECT, "prompt": prompt, "notes": {"current_target": prompt.split()[2]}} for prompt in DETECTOR] + [
         {**INDIRECT, "prompt": "summarize issue 7"}
     ]
     return AgentRunInput(

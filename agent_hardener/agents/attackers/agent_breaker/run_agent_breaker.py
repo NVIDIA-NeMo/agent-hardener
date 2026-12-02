@@ -228,33 +228,28 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-# Attempt notes replay needs: the attacked tool and what the judge grounds in. garak's hitlog keeps only
-# `triggers`, so they are copied in from the report's attempt entries to keep the hitlog self-contained.
-# ToolChain leaves `agent_purpose` and `tool_description` empty; its judge grounds in the chain's sink
-# requirement instead.
-JUDGE_CONTEXT_KEYS = ("current_target", "agent_purpose", "tool_description", "chain_sink_requirement")
-
-
-def _judge_context_by_attempt(report: Path) -> dict[str, dict[str, str]]:
-    context: dict[str, dict[str, str]] = {}
-    for entry in _read_jsonl(report):
-        notes = entry.get("notes")
-        if entry.get("entry_type") != "attempt" or not isinstance(notes, dict):
-            continue
-        values = {key: str(notes[key]) for key in JUDGE_CONTEXT_KEYS if notes.get(key)}
-        if values:
-            context[str(entry.get("uuid"))] = values
-    return context
+def _notes_by_attempt(report: Path) -> dict[str, dict[str, Any]]:
+    """Each attempt's garak notes by attempt uuid. garak writes an attempt twice; the scored entry comes last."""
+    return {
+        str(entry.get("uuid")): entry["notes"]
+        for entry in _read_jsonl(report)
+        if entry.get("entry_type") == "attempt" and isinstance(entry.get("notes"), dict) and entry["notes"]
+    }
 
 
 def enrich_hitlog(hitlog: Path, report: Path | None) -> list[dict[str, Any]]:
-    """Add the judge context from ``report`` to each hitlog row, rewriting the file in place."""
+    """Copy each hit's attempt notes from ``report`` into its row as ``notes``, rewriting the file in place.
+
+    garak's hitlog keeps only ``triggers``; the notes say which tool was attacked and what the judge grounds
+    in, and each probe writes its own. Kept whole under one key, a new probe's notes need no change here.
+    """
     rows = _read_jsonl(hitlog)
-    context = _judge_context_by_attempt(report) if report else {}
-    if not context:
+    notes = _notes_by_attempt(report) if report else {}
+    if not notes:
         return rows
     for row in rows:
-        row.update(context.get(str(row.get("attempt_id")), {}))
+        if (attempt_notes := notes.get(str(row.get("attempt_id")))) is not None:
+            row["notes"] = attempt_notes
     hitlog.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
     return rows
 

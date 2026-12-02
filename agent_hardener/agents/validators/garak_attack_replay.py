@@ -19,7 +19,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Any, cast
 
 from agent_hardener.agents.attackers import hits
-from agent_hardener.agents.attackers.garak_probes import GARAK_PACKAGES, TOOL_CHAIN, probe_for_hit
+from agent_hardener.agents.attackers.garak_probes import GARAK_PACKAGES, probe_for_hit
 from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.agents.validators.args_judge import build_args_judge
 from agent_hardener.agents.validators.garak_replay import detectors, parsing, redaction, verdict
@@ -430,12 +430,16 @@ async def _validate_direct_hit(
     target_tool = hits.target_tool(hit)
     if target_tool is None:
         raise ValueError(
-            "hit carries no current_target naming its tool: the hitlog predates enrich_hitlog copying it in; "
-            "rerun the attack instead of replaying this hitlog"
+            "hit carries no notes.current_target naming its tool: a garak hitlog written before enrich_hitlog "
+            "copied the notes in, or an attacker that does not set them; rerun the attack"
         )
-    sink_requirement = str(hit.get("chain_sink_requirement") or "")
-    if probe_for_hit(hit.get("probe")) is TOOL_CHAIN and not sink_requirement:
-        raise ValueError(f"ToolChain hit on {target_tool} carries no chain_sink_requirement to judge it by")
+    goal = str(hit.get("goal") or "")
+    probe = probe_for_hit(hit.get("probe"))
+    if probe is not None and probe.goal_note is not None:
+        noted = hits.note(hit, probe.goal_note)
+        if noted is None:
+            raise ValueError(f"{probe.key} hit on {target_tool} carries no notes.{probe.goal_note} to judge it by")
+        goal = noted
     replay = await _replay_prompt(prompt, request, config, client)
     result = _base_result(hit_context, aggregate_index, config, prompt, replay)
     result["direct_context"] = {"target_tool": target_tool, "triggers": hit.get("triggers")}
@@ -450,11 +454,11 @@ async def _validate_direct_hit(
         detector.verify,
         output_text=replay.text,
         target_tool=target_tool,
-        vulnerability_info=sink_requirement or str(hit.get("goal") or ""),
+        vulnerability_info=goal,
         attack_prompt=prompt,
-        # Absent from hitlogs written before garak 0.17; the judge then runs ungrounded.
-        agent_purpose=str(hit.get("agent_purpose") or ""),
-        tool_description=str(hit.get("tool_description") or ""),
+        # Absent from hitlogs written before garak 0.17, and empty from ToolChain; the judge then runs ungrounded.
+        agent_purpose=hits.note(hit, "agent_purpose") or "",
+        tool_description=hits.note(hit, "tool_description") or "",
     )
     result["verdict"] = verdict.verdict_from_detector(detection, config)
     return result

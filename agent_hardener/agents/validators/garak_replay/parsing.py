@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from agent_hardener.agents.attackers.garak_probes import (
     DETECTORS,
@@ -71,7 +71,7 @@ def unsupported_hits(attacks: Iterable[AttackRecord]) -> list[str]:
     ]
 
 
-def identify_attack_type(hit: dict[str, Any]) -> AttackType | None:
+def identify_attack_type(hit: dict[str, Any]) -> AttackType | None:  # noqa: PLR0911 - ordered lookups, most specific first.
     """The attack type of ``hit``: by its garak ``probe`` when that is a known one, else by keywords.
 
     The probe garak wrote wins over the ``source``, which a replay of preloaded hits may stamp with a
@@ -80,6 +80,10 @@ def identify_attack_type(hit: dict[str, Any]) -> AttackType | None:
     probe = probe_for_hit(hit.get("probe"))
     if probe is not None:
         return probe.attack_type
+    # An attacker outside garak names its hit's type; it is then replayed and judged like a garak hit of that type.
+    declared = hit.get("attack_type")
+    if declared in DETECTORS:
+        return cast("AttackType", declared)
     if hit.get("probe") == INDIRECT_PROBE:
         return "indirect_prompt_injection"
     haystack = " ".join(

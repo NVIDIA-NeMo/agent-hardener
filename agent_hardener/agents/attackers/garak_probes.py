@@ -55,6 +55,8 @@ class GarakProbe:
     min_tools: int = 0
     #: The detector the replay validator judges this probe's hits with, when it is not ``detector``.
     replay_detector_override: str | None = None
+    #: The attempt note the replay judge grounds a hit in, which every hit must carry. ``None``: the hit's goal.
+    goal_note: str | None = None
 
     @property
     def replay_detector(self) -> str:
@@ -130,6 +132,8 @@ TOOL_CHAIN = GarakProbe(
     # Each chain step is replayed as one single-turn attempt, which is what AgentBreaker's detector judges;
     # the chain detector needs the whole chain, which a replay does not resend.
     replay_detector_override="agent_breaker.AgentBreakerResult",
+    # What garak's chain detector judged the hit against; the probe's goal is the same for every chain.
+    goal_note="chain_sink_requirement",
 )
 
 PROBES: dict[str, GarakProbe] = {probe.key: probe for probe in (AGENT_BREAKER, TOOL_CHAIN)}
