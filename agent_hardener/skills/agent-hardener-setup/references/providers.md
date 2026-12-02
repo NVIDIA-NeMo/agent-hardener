@@ -34,7 +34,8 @@ from the manifest's `secrets_file` (below), so one name can't hold two providers
   file passed with `--env-file`.
 - **A key saved under the provider's own name** (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, …): Agent Hardener
   doesn't read those names on the standalone path. `check_model.sh --key-var <that name>` can still test it; then
-  the user writes it again as `INFERENCE_API_KEY` with step 4e's command.
+  the user writes it again as `INFERENCE_API_KEY` with step 4e's command. The old line can stay (nothing reads it)
+  or go; ask. Off Build, also check the four `GARAK_*` lines are there (SKILL.md step 4e).
 - **Only the attack or safety group elsewhere:** those have their own variables. Attack: `NIM_API_KEY`, which
   defaults to `INFERENCE_API_KEY`.
 - **Detector:** when `GARAK_DETECTOR_MODEL_NAME`/`_URI` are unset, garak's detector uses the built-in default

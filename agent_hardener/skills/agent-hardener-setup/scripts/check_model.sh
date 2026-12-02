@@ -96,6 +96,10 @@ case "$CODE" in
     000|''|*[!0-9]*) MEANING="no HTTP answer from $HOST — DNS, proxy, VPN, firewall or a wrong base URL: ${CURL_ERR:-no detail}"; CODE="000" ;;
     *) MEANING="unexpected status" ;;
 esac
+# Some providers (Gemini) answer a bad key with 400, not 401.
+if [ "$CODE" = "400" ] && printf '%s' "$ERR" | grep -qiE 'api[ _-]?key|unauthori[sz]ed|credential'; then
+    MEANING="the provider says the key is not valid (it answers bad keys with 400) — wrong key, or a key for another provider"
+fi
 
 printf 'HTTP %s  model=%s  host=%s\n  %s\n  %s\n' "$CODE" "$MODEL" "$HOST" "$MEANING" "$KEYSHAPE"
 [ -n "$ERR" ] && [ "$CODE" != "200" ] && printf '  provider said: %s\n' "$ERR"

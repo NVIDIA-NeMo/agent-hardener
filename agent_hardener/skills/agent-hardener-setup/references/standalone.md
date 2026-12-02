@@ -17,10 +17,11 @@ agent-hardener --help          # lists init, synth-benign, run, setup, …
 
 - No `uv`: `curl -LsSf https://astral.sh/uv/install.sh | sh` [auto], then `export PATH="$HOME/.local/bin:$PATH"`.
   Your shell doesn't keep that export between commands: prefix each later `uv` or `agent-hardener` command with it,
-  or call `~/.local/bin/agent-hardener` directly, until Claude is restarted in a new terminal.
+  or call `~/.local/bin/agent-hardener` directly, until Claude is restarted in a new terminal. uv's installer adds
+  `~/.local/bin` to the shell profile, so the user's new terminals find it: say so in the hand-off.
 - `--python 3.12` because the package supports 3.11–3.13. uv downloads 3.12 if the machine lacks it, so the
   system Python doesn't matter.
-- Already installed: keep it when its OpenShell pin (probe `agent_hardener.openshell_pin`) matches the installed
+- Already installed: keep the CLI when its OpenShell pin (probe `agent_hardener.openshell_pin`) matches the installed
   OpenShell and nothing fails. Upgrade (`uv tool upgrade nvidia-agent-hardener`) when a command rejects an
   option or a manifest field: an old version is the usual cause. Ask first, as for any existing install.
 - A user who prefers pip (Debian/Ubuntu need the `python3-venv` package first): `python3.12 -m venv ~/.agent-hardener/venv && ~/.agent-hardener/venv/bin/pip install
@@ -28,7 +29,7 @@ agent-hardener --help          # lists init, synth-benign, run, setup, …
 
 Read the OpenShell version it needs. Prefer re-running the probe (field `agent_hardener.openshell_pin`): it also
 refreshes everything else. The one-liner is for a quick look, or when the probe can't run:
-`"$(uv tool dir)/nvidia-agent-hardener/bin/python" -c 'from agent_hardener.openshell.gateway import OPENSHELL_VERSION as v; print(v)'`), then do
+`"$(uv tool dir)/nvidia-agent-hardener/bin/python" -c 'from agent_hardener.openshell.gateway import OPENSHELL_VERSION as v; print(v)'`. Then do
 openshell.md's Install or Upgrade with that version. If this package is *older* than this skill, the package's
 pin wins.
 

@@ -309,7 +309,8 @@ OpenShell's installer publishes Linux and Apple Silicon macOS builds only. On Wi
   `grep -n systemd /etc/wsl.conf` already shows `systemd=false`, change it instead:
   `sudo sed -i.bak 's/^systemd=.*/systemd=true/' /etc/wsl.conf`. Then `wsl --shutdown` in Windows PowerShell [you]: it stops every WSL distribution and ends this Claude
   session, so the card says to reopen the WSL terminal and start Claude again. Afterwards `systemctl --user
-  status` answers, and `docker info` must still work (Docker Engine's service now starts with systemd). Lingering
+  status` answers, and `docker info` must still work. Check both start on their own next time:
+  `systemctl is-enabled docker` and, after setup, `systemctl --user is-enabled openshell-gateway` print `enabled`. Lingering
   isn't needed on a WSL desktop: WSL itself stops when the last terminal closes (below). Follow the Linux rows
   inside WSL.
 - **Prefer Docker Engine installed inside WSL** (`engine`). With Docker Desktop's WSL integration
@@ -341,7 +342,8 @@ its URL if no variable holds it):
   ```
   Then the user restarts Claude, so its shell picks them up. Re-check with `curl -s -o /dev/null -w '%{http_code}\n' https://pypi.org/simple/`
   (expect `200`) and the probe's `network` fields: `https_proxy` and `no_proxy` both set. A missing
-  `no_proxy` is a [you] fix before setup, or local traffic goes to the proxy;
+  `no_proxy` doesn't stop downloads (`make bootstrap`, `uv tool install`), but it is a [you] fix before setup or
+  starting Helix, or local traffic goes to the proxy. Re-running the step that timed out is an equally good check;
 - `docker build` pulls base images through the Docker daemon, which has its own proxy setting. On Linux that is
   a systemd drop-in, `/etc/systemd/system/docker.service.d/http-proxy.conf` (`sudo`, [you]), holding
   `[Service]` and `Environment="HTTPS_PROXY=…" "HTTP_PROXY=…" "NO_PROXY=localhost,127.0.0.1"`, then

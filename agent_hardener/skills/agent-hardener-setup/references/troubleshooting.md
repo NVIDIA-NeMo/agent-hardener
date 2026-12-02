@@ -33,7 +33,7 @@ service *and* lingering being off): read every matching row in that section, and
 |---|---|---|---|
 | `permission denied while trying to connect to the Docker daemon socket` | C | user not in the `docker` group | `sudo usermod -aG docker $USER`, then log out and back in (new SSH session). Re-check `docker info` |
 | `Cannot connect to the Docker daemon at unix://…` | B with passwordless sudo, otherwise C | daemon stopped, or the active context points at a stopped runtime | first `docker context ls`: if another context works (rootless, Colima), switch to it after an OK (it changes the user's default for every shell) [A]. Otherwise Linux: `sudo systemctl enable --now docker`; macOS: start Docker Desktop / `colima start` / OrbStack |
-| macOS after sleep or a reboot: `Cannot connect … colima/default/docker.sock` | B | Colima's VM stopped (it doesn't restart by itself) | `colima status`: stopped → [needs OK] `colima start` (it keeps the VM's memory and disk); running but Docker still unreachable → `colima restart`. Docker Desktop: [you] open it. Then the gateway status (still Disconnected: `brew services restart nvidia/openshell/openshell`); a war-game cut off by the sleep doesn't resume (example-run.md) |
+| macOS after sleep or a reboot: `Cannot connect … colima/default/docker.sock` | B | Colima's VM stopped (it doesn't restart by itself) | `colima status`: stopped → [needs OK] `colima start` (it keeps the VM's memory and disk); running but Docker still unreachable → `colima restart`. Docker Desktop: [you] open it. Then the gateway status (still Disconnected: `brew services restart nvidia/openshell/openshell`, under the section 2 rule on sandboxes); a war-game cut off by the sleep doesn't resume (example-run.md) |
 | `docker info` works in the user's terminal but not for you; probe `docker.context` differs | A | a different context is active, or `DOCKER_HOST` is set in one shell only | `docker context ls`, then `docker context use <the running one>`. `unset DOCKER_HOST` if it points at a stopped runtime |
 | probe `docker.runtime: remote` (`ssh://` / `tcp://`) | C | the OpenShell gateway needs a local daemon | environments.md, "Remote Docker": run setup on the Docker host, or switch to a local context. Don't copy `~/.config/openshell` or `~/.agent-hardener` from the laptop to the host: setup there writes its own. A half-done install on the laptop can stay, or be removed with uninstall.md |
 | probe `openshell.gateway_socket_path` starts with `ssh://` or `tcp://` | A | setup ran while a remote context was active | `docker context use <local>`, then re-run setup |
@@ -48,7 +48,8 @@ service *and* lingering being off): read every matching row in that section, and
 ## 2. OpenShell
 
 Rows below that restart the gateway or re-run setup are A only when `openshell sandbox list --gateway <name>` is
-empty for every gateway in the probe's `openshell.gateways`; otherwise they need an OK first (B).
+empty for every gateway in the probe's `openshell.gateways`; otherwise they need an OK first (B). Starting a
+service that is stopped needs no such check: nothing can be running on it.
 
 | Symptom | Class | Cause | Fix |
 |---|---|---|---|

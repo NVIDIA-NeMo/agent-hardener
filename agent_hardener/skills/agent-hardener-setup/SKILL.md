@@ -56,7 +56,8 @@ didn't touch. Don't offer the example run unless the user asks.
   the key in the transcript.
 - **The key never passes through you.** Ask the user to write keys into the env file themselves (step 4e), and
   check them with `check_model.sh`, which prints the HTTP status and never the key. A key pasted into the chat
-  is in the transcript for good, so it has to be rotated anyway. Say so, don't repeat it, and have the user create
+  is in the transcript for good, so it has to be rotated anyway. Say so, don't repeat it (redact it when you quote
+  their message), and have the user create
   a new key and write *that* one with the command in step 4e. If they insist on the pasted key, still don't
   write it yourself: give them the same command, into which they can paste that key, and repeat the rotation
   advice in the hand-off.
@@ -104,6 +105,8 @@ It prints one JSON object covering:
 - `blockers`: platform facts that no install can fix.
 
 **Blockers come first.** If `blockers` is not empty, stop before the interview and before installing anything.
+A blocker fixed in place (WSL's `no-user-systemd`) may carry the interview questions in the same message, so the
+answers are ready when the user comes back.
 Most mean another machine; `no-user-systemd` on WSL is fixed in place (environments.md, "Windows").
 `docker.runtime` `snap` or `podman` isn't a blocker: the interview and the CLI install go ahead, but Docker Engine
 has to replace it before OpenShell (environments.md).
@@ -152,7 +155,8 @@ Leave out steps that are already green. Act on what the probe already shows, ins
   jobs (`nemo agent-hardener setup` keeps a key already in the file). Ask the user to remove it from
   their shell profile, as a [you] step. Your own shell inherited it too and keeps it until Claude restarts, so
   until then prefix Agent Hardener commands and checks with `env -u <NAME>` (for example
-  `env -u INFERENCE_API_KEY agent-hardener setup`). To find the line without printing the key:
+  `env -u INFERENCE_API_KEY agent-hardener setup`), `check_model.sh` included (it reads the environment before
+  `--env-file`), and the example run's `synth-benign` and `run`. To find the line without printing the key:
   `grep -nH 'INFERENCE_API_KEY=' ~/.zshrc ~/.bashrc ~/.bash_profile ~/.profile 2>/dev/null | cut -d= -f1`
   (file, line number, `export INFERENCE_API_KEY`); the user deletes it in an editor or with `sed -i.bak '/^export INFERENCE_API_KEY=/d' <file>`, then `rm <file>.bak` (it still holds the key). Terminals
   already open keep the old value until closed: say so. A
@@ -239,7 +243,8 @@ move the agent's port.
 | both | `openshell status --gateway auto-defender` shows `Status: Connected`, **and** the probe's `openshell.gateway_socket_path` is a local socket path (not `ssh://` or `tcp://`). Connected alone does not prove sandboxes can start |
 | both | `check_model.sh` returns `HTTP 200`, with no `NOTE`, for each distinct model and base URL configured |
 | both | `check_ports.sh` shows the agent port `free` |
-| standalone | `agent-hardener setup` ends with `garak ready` and `OpenShell gateway 'auto-defender' ready.` (a trailing "restarting … failed" is in troubleshooting.md, section 2). On an install that was already complete (probe: `garak_venv: true`, `gateway_config: true`, `auto_defender_connected: true`) and that you changed nothing under, those probe fields stand in for this row, unless an earlier setup was interrupted (then `setup --force`) |
+| Linux | `systemctl --user is-enabled openshell-gateway` prints `enabled` (otherwise the gateway doesn't come back after a reboot) |
+| standalone | `agent-hardener setup` ends with `garak ready` and `OpenShell gateway 'auto-defender' ready.` (a trailing "restarting … failed" is in troubleshooting.md, section 2). On an install that was already complete (probe: `garak_venv: true`, `gateway_config: true`, `auto_defender_connected: true`) and that you changed nothing under, those probe fields stand in for this row, unless an earlier setup was interrupted (then `setup --force`). Writing or changing only the key file isn't such a change: `check_model.sh` is its check |
 | Helix | `curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/health/ready` prints `200`, and `nemo services status` shows `healthy` (a remote Helix: its own URL, see helix.md) |
 | Helix | the running services were started with `--controllers models,jobs`, `--host 0.0.0.0` and `NHX_STUDIO_PLATFORM_BASE_URL` (helix.md, "Check how the services run"). `doctor` doesn't check this, and without it every war-game hangs in `created` |
 | Helix | `nemo agent-hardener doctor` ends with `All checks passed.` |
