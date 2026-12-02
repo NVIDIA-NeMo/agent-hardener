@@ -41,6 +41,7 @@ service *and* lingering being off): read every matching row in that section, and
 | Docker Desktop memory below 8 GB | C | VM limit | Docker Desktop → Settings → Resources → Memory ≥ 8 GB → Apply & Restart |
 | `no space left on device` (build, pull, install) | C | disk full | the user frees space. Show `docker system df` and `df -h ~`. **Don't** run `docker system prune` (it deletes OpenShell's supervisor image). `docker builder prune` (build cache only) is safe, after an OK. If it hit `setup`, re-run it with `--force` afterwards (section 6) |
 | `no space left on device` while `df -h ~` shows plenty | C | Docker stores images elsewhere (another partition), or the Docker Desktop/Colima VM disk is full | `df -h "$(docker info -f '{{.DockerRootDir}}')"`; Docker Desktop → Settings → Resources → disk limit; `colima start --disk <bigger>` (Colima can only grow) |
+| `certificate is not yet valid` / `NotValidYet` / `certificate has expired` on every site | C | the machine's clock is wrong (a restored VM snapshot, a dead RTC) | `date -u` and `timedatectl`; the user turns on time sync: `sudo timedatectl set-ntp true` (or the VM's time-sync setting). Not a CA problem: never disable verification |
 | `curl: (60) SSL certificate problem`, `CERTIFICATE_VERIFY_FAILED`, `invalid peer certificate: UnknownIssuer` | C | a proxy re-signs TLS with a corporate CA this machine doesn't trust | environments.md, "A proxy that re-signs TLS". Never disable verification |
 | `uv tool install` / `pip` / image build: `No solution found`, `not found in the package registry`, or a package "cannot be installed" although it exists on pypi.org, **with no timeout in the output** | C | a private mirror (probe `network.package_index`) lacks that package or version | prove it: `pip download --no-deps --index-url <the mirror URL> <package>==<version>`. Then the user asks for it to be mirrored, or [needs OK] installs from pypi.org this once: `uv tool install --default-index https://pypi.org/simple --python 3.12 nvidia-agent-hardener` (pypi.org must be reachable, through the proxy if there is one: check with `curl -sI https://pypi.org/simple/`). Don't change versions or dependencies to dodge it |
 | `docker compose` not found | A/C | old Docker without the compose plugin | only agents with backends need it. Install the `docker-compose-plugin` package [C on Linux]. Docker Desktop ships it |
@@ -50,7 +51,8 @@ service *and* lingering being off): read every matching row in that section, and
 
 Rows below that restart the gateway or re-run setup are A only when `openshell sandbox list --gateway <name>` is
 empty for every gateway in the probe's `openshell.gateways`; otherwise they need an OK first (B). Starting a
-service that is stopped needs no such check: nothing can be running on it.
+service that is stopped, or one this session installed minutes ago, needs no such check: nothing can be running on
+it.
 
 | Symptom | Class | Cause | Fix |
 |---|---|---|---|
@@ -102,6 +104,7 @@ service that is stopped needs no such check: nothing can be running on it.
 
 | Symptom | Class | Cause | Fix |
 |---|---|---|---|
+| `check_model.sh`: `HTTP 000` with `curl: (6) Could not resolve host` | C | DNS on this machine doesn't resolve the provider (often a VM whose resolver doesn't follow the host's VPN) | confirm with `getent hosts <host>`. The user fixes DNS: the VPN, `resolvectl`, or for a VirtualBox VM on its default networking `VBoxManage modifyvm "<vm>" --natdnshostresolver1 on` on the host. Not a key problem |
 | `Port 8000 already in use` / `VictimPortInUseError` | A/B | a leftover forward, a running war-game, or a foreign process | ports.md, "When a port is busy" |
 | 17670 held by something that isn't `openshell-gateway` | B | a conflicting service | stop it, after an OK. The gateway port is fixed |
 | 17670 held by **another user's** `openshell-gateway`; this user's service fails with `Address already in use (os error 98)` | C | one gateway per machine: each user's service wants 17670 | never stop the other user's process. Options: use one account for Agent Hardener on this VM (share it with the colleague), take turns, or a separate VM per person. Sharing one account works: one gateway, and each person's runs in their own project folder and on their own agent port. Running a second gateway on another port isn't supported by Agent Hardener's setup (it registers `https://127.0.0.1:17670`) |
@@ -123,7 +126,7 @@ the traps that a passing `check_model.sh` doesn't catch:
 | `ModelUnavailableError` before the build, listing reachable models | A | wrong model id, URL or key in a group | pick a listed id. The message names the group |
 | model check fails with `Unsupported parameter: 'max_tokens'` | D | a newer OpenAI model | providers.md, OpenAI |
 | 400 mentioning `chat_template_kwargs` | D | Agent Hardener sends a thinking-off field to models whose name contains `nemotron`, and this provider rejects unknown fields | use that model through NVIDIA Build, Inference or OpenRouter, or a non-Nemotron model on this provider |
-| `<host> rate limited the request (HTTP 429)`, then fails | A/C | Agent Hardener's own models hit the limit | the four concurrency lines from providers.md ("A tight rate limit"), or another key or provider for the attack group |
+| `<host> rate limited the request (HTTP 429)`, then fails | A/C | Agent Hardener's own models hit the limit | on OpenRouter, a `:free` model id: drop `:free` (same key, providers.md). Otherwise the four concurrency lines from providers.md ("A tight rate limit"), or another key or provider for the attack group |
 | `victim … rate limited request with HTTP 429` | C | the **agent's** model hit its limit | wait, or give the agent another model or key. Changing Agent Hardener's models doesn't help |
 
 ## 6. The war-game

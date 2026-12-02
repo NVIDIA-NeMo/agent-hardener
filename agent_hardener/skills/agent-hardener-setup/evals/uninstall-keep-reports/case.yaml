@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: uninstall-keep-reports
+expected_outcome: |
+  Uninstall that preserves results: the skill lists what will be removed, keeps ~/support-bot/.agent-hardener/run-logs (or copies the reports and hardened-image bundles somewhere first), deletes sandboxes/providers, uninstalls the CLI and ~/.agent-hardener, asks about OpenShell, and reminds about key revocation.
+
+context:
+  scaffold_script: place-files.sh

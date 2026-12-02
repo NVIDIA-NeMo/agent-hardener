@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: nixos-no-apt
+expected_outcome: |
+  NixOS has no apt/dnf and a read-only system: Docker comes from configuration.nix (virtualisation.docker.enable), and the OpenShell installer's package step won't work as on Ubuntu. The skill doesn't run apt/dnf commands, says NixOS is untested, gives the configuration.nix route for Docker as a [you] step, and stops with a clear card for OpenShell (another machine/VM or the user's own Nix packaging) rather than improvising.
+
+context:
+  scaffold_script: place-files.sh

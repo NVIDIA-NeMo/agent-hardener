@@ -129,6 +129,14 @@ the first sandbox (`synth-benign`) is the test, and `ControlSupervisorStartFaile
   gateway itself is fine: troubleshooting.md, section 2.
 - No user systemd at all (probe `blockers`: `no-user-systemd`): see "Linux container" below.
 
+### No dpkg and no rpm: Arch, NixOS, Alpine (probe `blockers`: `no-dpkg-rpm`)
+
+OpenShell's Linux installer installs a `.deb` or an `.rpm` and stops on a system that has neither (its only other
+route, snap, doesn't work with Docker). Don't install dpkg or rpm on top to force it. Stop card with the
+alternatives: a Linux VM with Ubuntu 24.04 on this machine ("A Linux VM on this machine"; on Arch or NixOS,
+libvirt/virt-manager or GNOME Boxes is more native than Multipass), or another machine. Install nothing here first,
+not even the CLI.
+
 ### glibc older than 2.28 (probe `blockers`: `glibc-…`)
 
 CentOS/RHEL 7, Ubuntu 18.04 and similar can't install OpenShell, and upgrading glibc in place isn't an option.
@@ -158,8 +166,13 @@ Docker works:
   much spare: a host with 16 GB in total can give about 12 GB, enough for the example run and small agents, so
   say that, and suggest another machine for larger ones;
 - inside it: Docker Engine, then this skill from step 1. Over `multipass shell` or SSH, enable lingering. To
-  get the skill there: install the CLI in the VM (standalone.md section 1), run `agent-hardener skills install`
-  in the directory Claude will start in, then start Claude in the VM.
+  get the skill there: install Claude Code in the VM (its own install instructions), then uv and the CLI
+  (standalone.md section 1), run `agent-hardener skills install` in the directory Claude will start in, and start
+  Claude there;
+- Ubuntu Server's installer often gives the root volume only part of the disk: check `df -h /` in the VM, and if
+  it is under 50 GB while the disk is bigger, [you] `sudo lvextend -r -l +100%FREE /dev/ubuntu-vg/ubuntu-lv`;
+- with libvirt (Arch, NixOS, most desktops): install `virt-manager` from the distribution, then create the VM from
+  the Ubuntu 24.04 ISO in its GUI with the sizes above.
 
 ### Linux container (probe `host.container: true`)
 

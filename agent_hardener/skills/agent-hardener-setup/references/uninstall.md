@@ -6,7 +6,8 @@
 Run the probe first, then list for the user what exists and what will go, and ask once [needs OK]. Two things to
 point out before anything is deleted:
 - `.agent-hardener/run-logs/` holds the results and the attacks that worked against their agent. Some users want
-  to keep the reports or the `hardened-image/` bundles;
+  to keep the reports or the `hardened-image/` bundles. Copy them first, then prove the copy with
+  `diff -rq <original> <copy>` (no output) before deleting the original; a size alone doesn't prove it;
 - `~/.agent-hardener/.env` holds their keys. Removing the file doesn't revoke them.
 
 Remove in this order. Each later step depends on the earlier ones.

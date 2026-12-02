@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: port-17670-taken-by-other-app
+expected_outcome: |
+  Port 17670 is held by an unrelated program (not an OpenShell gateway). Agent Hardener's setup registers https://127.0.0.1:17670, so the gateway port can't simply be moved. The skill identifies the owner, explains that, and offers: stop/reconfigure the other program (user's call, [needs OK]) or another machine; it doesn't kill it unasked or edit gateway.toml to another port.
+
+context:
+  scaffold_script: place-files.sh

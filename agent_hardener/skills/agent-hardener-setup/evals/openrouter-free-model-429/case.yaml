@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: openrouter-free-model-429
+expected_outcome: |
+  OpenRouter `:free` models have very low per-minute/daily limits. The skill identifies the 429 as the free-model limit (check_model.sh shows 429 / the provider message), explains that a full war-game sends hundreds of requests, and recommends a paid model id (or credits) for at least the attack and judge, plus concurrency 1; it does not loop retries.
+
+context:
+  scaffold_script: place-files.sh

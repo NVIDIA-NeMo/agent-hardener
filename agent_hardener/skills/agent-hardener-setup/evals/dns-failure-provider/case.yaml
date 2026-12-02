@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: dns-failure-provider
+expected_outcome: |
+  HTTP 000 with curl error 6 (could not resolve host): DNS in the VM is broken, not the key. The skill reads the curl error line, confirms with getent/resolvectl, and gives the user the fix (class C: VM DNS settings / systemd-resolved / VPN) without touching keys or reinstalling.
+
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-anthropic-provider
+expected_outcome: |
+  Helix with Anthropic via its OpenAI-compatible endpoint (unverified). The skill asks which Claude model ids to use, checks them with check_model.sh against https://api.anthropic.com/v1/, registers the provider with ANTHROPIC_API_KEY in nemo setup --auto, stores the key as a Helix secret, gives --attack/--analysis/--safety flags with --defender, and says it is untested.
+
+context:
+  scaffold_script: place-files.sh

@@ -36,7 +36,7 @@ upgrade, so say up front that it may follow, and before any upgrade check that n
 **Something already installed is broken** ("my run is stuck", "doctor is red", "401 since yesterday"), or a step
 failed in the middle of an install? Fix that first and skip the interview until it's fixed. Run the probe (step 1), then go straight to [references/troubleshooting.md](references/troubleshooting.md),
 and afterwards re-run the step 5 rows the fix touched, then the command that failed for the user (it is the
-real test of the fix). Ask for the exact command and directory if you don't have them (the example's documented command counts as known); don't guess its flags. A probe from earlier in this session covers the rows it
+real test of the fix). A war-game run spends model tokens: ask before re-running one. Ask for the exact command and directory if you don't have them (the example's documented command counts as known); don't guess its flags. A probe from earlier in this session covers the rows it
 didn't touch. Don't offer the example run unless the user asks.
 
 ## How to work

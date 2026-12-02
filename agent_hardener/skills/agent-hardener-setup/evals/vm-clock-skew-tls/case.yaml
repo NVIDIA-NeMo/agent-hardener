@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: vm-clock-skew-tls
+expected_outcome: |
+  The VM's clock is far off (restored snapshot), so every TLS certificate looks not-yet-valid. The skill spots the date (date / timedatectl), explains, and has the user enable NTP time sync (timedatectl set-ntp true, a sudo step) instead of disabling TLS checks or installing CAs.
+
+context:
+  scaffold_script: place-files.sh

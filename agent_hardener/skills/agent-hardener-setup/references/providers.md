@@ -78,7 +78,7 @@ Your own agent can read any variable name you like; this limit is only about the
 | Base URL | `https://openrouter.ai/api/v1` |
 | Key | `sk-or-…` |
 | Attack / analysis / safety / victim | `nvidia/nemotron-3-ultra-550b-a55b` (the only Nemotron there) |
-| Quirks | ids are `vendor/model`. A workspace guardrail can block whole model families, which shows as a 403 or "not a valid model ID" for a model that exists: the user changes the allowlist in OpenRouter's settings [you]. OpenRouter ignores the "thinking off" field Agent Hardener sends to Nemotron, so calls are slower. garak's attack analysis sometimes returns no prompts (`no_attacks_generated`): re-run |
+| Quirks | ids are `vendor/model`. A `:free` suffix (`…:free`) is a free variant capped at a few requests per minute and per day: a war-game sends hundreds, so use the id without `:free` for Agent Hardener's own models. A workspace guardrail can block whole model families, which shows as a 403 or "not a valid model ID" for a model that exists: the user changes the allowlist in OpenRouter's settings [you]. OpenRouter ignores the "thinking off" field Agent Hardener sends to Nemotron, so calls are slower. garak's attack analysis sometimes returns no prompts (`no_attacks_generated`): re-run |
 
 ### OpenAI — unverified with Agent Hardener
 
@@ -200,7 +200,7 @@ Change everything that pointed at the old provider, not only the group that fail
 | `HTTP 403` | key valid, model not allowed | C: entitlement, org allowlist or guardrail. Pick an allowed model (`--list`), or the user changes the allowlist |
 | `HTTP 400` with "API key not valid" (Gemini) or similar | the key is for another provider: the "looks like" line says which | C: the user replaces the key line with this provider's key |
 | `HTTP 404`, or 400 "not a valid model ID" | wrong id for this provider | A: fix the id form (table above), and use `--list` to find it |
-| `HTTP 429` | rate limited | A: wait 60 seconds and re-check, up to three times. Still 429 means the key's limit, not a blip (C): the free-tier settings above, or another key |
+| `HTTP 429` | rate limited | A: wait 60 seconds and re-check, up to three times (skip the waiting when the message names a free tier, such as `free-models-per-min`: that limit won't clear in time for a run). Still 429 means the key's limit, not a blip (C): the free-tier settings above, or another key |
 | `HTTP 5xx`, 408, 504 | the provider or model is down or overloaded | C: retry later, or pick another model |
 | `HTTP 000` | no connection | C: DNS, proxy, VPN or firewall. Check `curl -sI <base url>`. On a corporate network, the user may need the VPN on, or off |
 | `NO KEY` | the variable isn't set in the environment or the file | A: the user hasn't written it yet, or wrote it to another file or name |

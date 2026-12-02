@@ -205,6 +205,10 @@ if [ "$OS" = "Linux" ] && [ "$SYSTEMD_USER" = "0" ] && [ -z "$OS_SERVICE" ]; the
     else add_blocker "no-user-systemd: the OpenShell gateway runs as a systemd user service"; fi
 fi
 case "$D_ENDPOINT" in ssh://*|tcp://*) add_blocker "remote-docker: the OpenShell gateway needs a local Docker daemon" ;; esac
+# OpenShell's Linux installer installs a .deb or an .rpm; without dpkg or rpm (Arch, NixOS, Alpine) it stops.
+if [ "$OS" = "Linux" ] && ! have dpkg && ! have rpm && [ -z "$OS_BIN" ]; then
+    add_blocker "no-dpkg-rpm: OpenShell's Linux installer ships only .deb and .rpm packages"
+fi
 
 # ── emit ─────────────────────────────────────────────────────────────────────────────────────────────
 printf '{\n'

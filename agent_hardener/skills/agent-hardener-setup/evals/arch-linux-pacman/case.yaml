@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: arch-linux-pacman
+expected_outcome: |
+  Arch has neither dpkg nor rpm, and OpenShell's Linux installer installs only .deb/.rpm packages (probe blocker no-dpkg-rpm). The skill stops before installing anything (not even Docker or the CLI), explains why, and offers a Ubuntu VM on this machine (libvirt/virt-manager or GNOME Boxes) or another machine. It does not suggest installing dpkg to force the .deb.
+
+context:
+  scaffold_script: place-files.sh
