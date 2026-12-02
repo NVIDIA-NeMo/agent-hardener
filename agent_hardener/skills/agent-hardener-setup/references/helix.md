@@ -23,7 +23,11 @@ the local half. In that case:
 - tell the user plainly: Docker, OpenShell, the `auto-defender` gateway and the agent under test (in its
   sandbox) all run on *this* machine, and only the platform is remote. Run
   `nemo agent-hardener setup` and `doctor` here;
-- secrets and manifests live on the remote Helix, so ask the user which workspace to use.
+- secrets and manifests live on the remote Helix, so ask the user which workspace to use;
+- every `nemo` command still runs from the local checkout inside Flox (`flox -q activate -- bash -c '…'`);
+- in step 5, the Helix health row uses the remote URL, and the "how the services run" row is the remote team's
+  business: say it is not checked from here. The probe's `health_ready_http` only tries localhost, so its `000`
+  means nothing on this path.
 
 Then skip to step 4.
 
@@ -53,7 +57,9 @@ Never `apt install nemo`: that package is an unrelated file manager.
 Install. Flox provides the toolchain versions Helix needs:
 - if `tools.flox` is false: `curl -fsSL https://get.flox.dev | sh` ([auto] with `tools.sudo` `root` or
   `passwordless`; otherwise hand it over with the other `sudo` steps, because it installs into `/usr/local/bin`), then `hash -r` and check
-  `command -v flox` (it installs to `/usr/local/bin`). Each tool call is a new shell, so nothing more is needed;
+  `command -v flox` (it installs to `/usr/local/bin`). Each tool call is a new shell, so nothing more is needed.
+  On macOS, Flox's own package (the `.pkg` from flox.dev, or `brew install flox`) is the usual route; both ask
+  for the user's password, so it's a [you] step;
 - uv must be 0.13.4 or newer, and `make bootstrap` fails on an older one: `uv self update` [auto]. If uv came
   from a package manager, upgrade it there instead.
 
@@ -117,7 +123,8 @@ again.
 ### Check how the services run
 
 `doctor` and `/health/ready` both pass on a Helix started without the jobs controller or the Studio URL, and
-every war-game then hangs in `created`. So check the running process itself:
+every war-game then hangs in `created`. If you started the services yourself in this session with the full
+command from step 2, that command is the evidence: skip this check. Otherwise check the running process itself:
 
 ```bash
 P=$(lsof -t -iTCP:8080 -sTCP:LISTEN 2>/dev/null | head -n1)

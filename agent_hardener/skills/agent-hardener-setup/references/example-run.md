@@ -47,6 +47,10 @@ These lines stay in `~/.agent-hardener/.env` and slow the user's own runs too: t
 them restores the defaults once they have a key without a free-tier limit. They are standalone settings; on the
 Helix path the only advice is a key without that limit, so say that instead.
 
+On a laptop, keep it awake for the run (macOS: `caffeinate -i` in another terminal; a closed lid still sleeps).
+A run cut off by sleep doesn't resume: after Docker and the gateway are back, start it again, or, if its attack
+stage finished, replay its recorded attacks (troubleshooting.md, the `--replay` row).
+
 Run the long commands in the background, and report progress from their log:
 - the stages are build, attack, defend, validate;
 - don't poll every few seconds: check every few minutes;
@@ -147,7 +151,8 @@ For another provider, change three flags:
 - `INFERENCE_MODEL`, to the victim model;
 - `--egress`, to the provider's host.
 
-Then add the model-group flags from providers.md, "Writing the configuration — Helix". A name can be used only
+Then add the model-group flags from providers.md, "Writing the configuration — Helix". With `--safety-model`, also
+pass `--defender guardrails --defender openshell` (helix.md step 5), or the safety model isn't used. A name can be used only
 once: `HTTP 409 … already exists` means it exists from an earlier try, so either use a new `--name`, or keep
 the old manifest and change it with `manifest set`.
 

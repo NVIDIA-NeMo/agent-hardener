@@ -101,7 +101,7 @@ macOS 15, Apple Silicon, 48 GB. Colima running with 8 GiB (context `colima`). Op
 - `nemo setup --auto` WITHOUT --inference-base-url → `Registered provider 'nvidia-build'` then `✗ model check failed: HTTP 401 from integrate.api.nvidia.com`
 - `check_model.sh --base-url https://inference-api.nvidia.com/v1 --model nvidia/nvidia/nemotron-3-ultra …` → HTTP 200  model=nvidia/nvidia/nemotron-3-ultra  host=inference-api.nvidia.com
   OK: the key can call this model
-  key from /home/u/.agent-hardener/.env: looks like an sk- key (NVIDIA Inference, or an older OpenAI key), 70 chars
+  key from /Users/u/.agent-hardener/.env: looks like an sk- key (NVIDIA Inference, or an older OpenAI key), 70 chars
 - `nemo secrets create …` → `Created secret 'provider-key'`
 - `nemo agent-hardener setup` → `Inference credential provisioned from /Users/u/.agent-hardener/.env … Setup complete.`
 - `nemo agent-hardener doctor` → `All checks passed.`

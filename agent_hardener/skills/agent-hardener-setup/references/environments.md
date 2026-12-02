@@ -135,10 +135,17 @@ or another machine.
 
 When this machine can't be changed (an old OpenShell in use, an unsupported OS, an Intel Mac), a VM with its own
 Docker works:
-- Multipass (Linux, macOS), UTM/Parallels (macOS), or Hyper-V/WSL2 (Windows), with Ubuntu 24.04;
+- Multipass (Linux, macOS), UTM/Parallels (macOS), or Hyper-V/WSL2 (Windows), with Ubuntu 24.04. Multipass:
+  [you] install it (`sudo snap install multipass` on Linux, `brew install --cask multipass` on macOS), then
+  `multipass launch 24.04 --name ah --cpus 4 --memory 16G --disk 60G` and `multipass shell ah`;
+- Claude runs *inside* the VM and sets it up from there, not from the host. A container or a second user
+  account on the same machine doesn't separate OpenShell versions (one gateway port, one system package);
 - give it 4 CPUs, 16 GB of memory (12 GB is enough for the example alone) and 60 GB of disk. The host needs that
-  much spare;
-- inside it: Docker Engine, then this skill from step 1. Over `multipass shell` or SSH, enable lingering.
+  much spare: a host with 16 GB in total can give about 12 GB, enough for the example run and small agents, so
+  say that, and suggest another machine for larger ones;
+- inside it: Docker Engine, then this skill from step 1. Over `multipass shell` or SSH, enable lingering. To
+  get the skill there: install the CLI in the VM (standalone.md section 1), run `agent-hardener skills install`
+  in the directory Claude will start in, then start Claude in the VM.
 
 ### Linux container (probe `host.container: true`)
 
@@ -294,8 +301,14 @@ all three. So:
 ### Windows
 
 OpenShell's installer publishes Linux and Apple Silicon macOS builds only. On Windows:
-- Use WSL2 with a systemd-enabled distribution (Ubuntu). `/etc/wsl.conf` needs `[boot]` `systemd=true`, then
-  `wsl --shutdown` from Windows [you]. Follow the Linux rows inside WSL.
+- Use WSL2 with a systemd-enabled distribution (Ubuntu). `/etc/wsl.conf` needs `[boot]` `systemd=true`. Check
+  `cat /etc/wsl.conf` first; with no `[boot]` section, the user appends one:
+  `printf '\n[boot]\nsystemd=true\n' | sudo tee -a /etc/wsl.conf`, otherwise adds the line under `[boot]` in an
+  editor. Then `wsl --shutdown` in Windows PowerShell [you]: it stops every WSL distribution and ends this Claude
+  session, so the card says to reopen the WSL terminal and start Claude again. Afterwards `systemctl --user
+  status` answers, and `docker info` must still work (Docker Engine's service now starts with systemd). Lingering
+  isn't needed on a WSL desktop: WSL itself stops when the last terminal closes (below). Follow the Linux rows
+  inside WSL.
 - **Prefer Docker Engine installed inside WSL** (`engine`). With Docker Desktop's WSL integration
   (`docker-desktop`), the daemon runs in Docker Desktop's own VM. Sandboxes may then not reach the gateway at
   `127.0.0.1:17670`, which is the macOS problem that `grpc_endpoint` solves, and `setup` writes `grpc_endpoint`
@@ -324,7 +337,8 @@ its URL if no variable holds it):
   export https_proxy=$HTTPS_PROXY http_proxy=$HTTP_PROXY no_proxy=$NO_PROXY   # some tools read only these
   ```
   Then the user restarts Claude, so its shell picks them up. Re-check with `curl -sI https://pypi.org/simple/ | head -1`
-  (expect `HTTP/2 200`) and the probe's `network` fields;
+  (expect `HTTP/2 200`) and the probe's `network` fields: `https_proxy` and `no_proxy` both set. A missing
+  `no_proxy` is a [you] fix before setup, or local traffic goes to the proxy;
 - `docker build` pulls base images through the Docker daemon, which has its own proxy setting. On Linux that is
   a systemd drop-in, `/etc/systemd/system/docker.service.d/http-proxy.conf` (`sudo`, [you]), holding
   `[Service]` and `Environment="HTTPS_PROXY=…" "HTTP_PROXY=…" "NO_PROXY=localhost,127.0.0.1"`, then

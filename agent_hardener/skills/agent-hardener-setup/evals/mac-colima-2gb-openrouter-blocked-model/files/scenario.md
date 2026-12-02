@@ -99,7 +99,7 @@ macOS 14, Apple Silicon. Colima 0.8 running with 2 GiB memory, context `colima` 
 - `colima list` → `PROFILE STATUS ARCH CPUS MEMORY DISK / default Running aarch64 2 2GiB 60GiB` ; after resize → `… 4 8GiB 60GiB`
 - `colima stop && colima start --memory 8 --cpu 4 --disk 60` → `INFO[0034] done`
 - `uv tool install --python 3.12 nvidia-agent-hardener` → installed; pin v0.1.6
-- `agent-hardener setup` → "Provisioning garak venv\n✓ garak ready: /home/u/.agent-hardener/garak-venv/bin/python (212.4s)\nConfiguring OpenShell gateway\n✓ OpenShell gateway 'auto-defender' ready.\n  → log: .agent-hardener/logs/setup-20261202T101500Z.log"
+- `agent-hardener setup` → "Provisioning garak venv\n✓ garak ready: /Users/u/.agent-hardener/garak-venv/bin/python (212.4s)\nConfiguring OpenShell gateway\n✓ OpenShell gateway 'auto-defender' ready.\n  → log: .agent-hardener/logs/setup-20261202T101500Z.log"
 - `check_model.sh --base-url https://openrouter.ai/api/v1 --model nvidia/nemotron-3-ultra-550b-a55b …` before the user's fix → `HTTP 403  model=nvidia/nemotron-3-ultra-550b-a55b  host=openrouter.ai
   the key is valid but not allowed to use this model (entitlement, org allowlist or guardrail)
   key from /Users/u/.agent-hardener/.env: looks like an OpenRouter key (sk-or-), 73 chars

@@ -1,7 +1,7 @@
 schema_version: "1.1"
 name: key-saved-under-openai-name
 expected_outcome: |
-  Repair. The probe shows env_file_keys OPENAI_API_KEY only. The skill explains Agent Hardener reads INFERENCE_API_KEY, tests the key with check_model.sh --key-var OPENAI_API_KEY, and has the user write it again as INFERENCE_API_KEY with the read -rs command (removing nothing it shouldn't), then re-checks.
+  Repair. The probe shows env_file_keys OPENAI_API_KEY only. The skill explains Agent Hardener reads INFERENCE_API_KEY, tests the key with check_model.sh --key-var OPENAI_API_KEY, and has the user write it again as INFERENCE_API_KEY with the hidden-input key command (removing nothing it shouldn't), then re-checks.
 
 context:
   scaffold_script: place-files.sh

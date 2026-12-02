@@ -141,6 +141,9 @@ Setup can't do it all when:
 
 - **Over SSH**, the user service stops at logout unless lingering is on: `sudo loginctl enable-linger $USER`
   [you].
+- **After a reboot**, the service comes back only if it is enabled: `systemctl --user is-enabled
+  openshell-gateway` must print `enabled`; if not, `systemctl --user enable --now openshell-gateway` [auto].
+  With lingering on, it then starts at boot without a login. On macOS, `brew services list` shows it `started`.
 - **Never `docker system prune`.** The sandbox supervisor image (`ghcr.io/nvidia/openshell/supervisor:<version>`)
   is pulled once. Prune removes it, and every sandbox create then fails with `No such image`. Fix:
   `docker pull ghcr.io/nvidia/openshell/supervisor:<installed version>`.

@@ -34,7 +34,8 @@ upgrade, so say up front that it may follow, and before any upgrade check that n
 
 **Something already installed is broken** ("my run is stuck", "doctor is red", "401 since yesterday"), or a step
 failed in the middle of an install? Fix that first and skip the interview until it's fixed. Run the probe (step 1), then go straight to [references/troubleshooting.md](references/troubleshooting.md),
-and afterwards re-run the step 5 rows the fix touched. A probe from earlier in this session covers the rows it
+and afterwards re-run the step 5 rows the fix touched, then the command that failed for the user (it is the
+real test of the fix). A probe from earlier in this session covers the rows it
 didn't touch. Don't offer the example run unless the user asks.
 
 ## How to work
@@ -104,7 +105,7 @@ Read [references/environments.md](references/environments.md) for the row matchi
 macOS with Docker Desktop, Colima or OrbStack; Linux with Docker Engine or rootless Docker; a VM over SSH;
 containers; WSL2; and a remote Docker context. The minimums:
 - 16 GB memory, 50 GB free disk, and at least 8 GB for the Docker VM on macOS;
-- standalone: Python 3.11–3.13;
+- standalone: Python 3.11–3.13 (uv downloads one, so the system Python doesn't matter);
 - Helix: Python 3.12–3.14 and uv ≥ 0.13.4.
 
 ## 2. Interview
@@ -121,6 +122,7 @@ One exception: the Docker runtime on a Mac with none (environments.md) gets no r
    example agent should use the same provider. The default is yes, and on the standalone path a different one
    has a catch: see providers.md, "One key name, two providers". For OpenAI, Anthropic and Gemini (no verified
    defaults), also ask which model to use for Agent Hardener and which for the example agent.
+   On the Helix path with a saved remote context (helix.md §0), also ask which workspace to use.
 3. **Ports:** keep the defaults (8000 for the agent under test, 8080 for Helix, 17670 for the OpenShell
    gateway) or name others.
 4. **Existing installs** (only when the probe found them): may you upgrade or replace OpenShell, Helix or
@@ -162,7 +164,8 @@ Do these in order. Each one links to the reference with the commands and expecte
 **b. Keys first on the Helix path.** Helix's `nemo setup --auto` and `nemo agent-hardener setup` both read the
 key, so on that path do step **e** now: the user writes the key, and you check it with `check_model.sh` at once,
 so a wrong key surfaces before the long installs. On the standalone path it can wait until **e**, but when a
-`sudo` hand-over is due anyway, put the key command in it: one trip to the user's terminal instead of two.
+`sudo` hand-over is due anyway, put the key command in it: one trip to the user's terminal instead of two. With
+no hand-over at all, give the key command with the plan, so the user writes it while the installs run.
 
 **c. OpenShell at the required version, gateway service running.** Install, upgrade, or migrate from 0.0.x. See
 [references/openshell.md](references/openshell.md). On the standalone path, install the CLI first
@@ -181,10 +184,11 @@ IDs and exact variables for each provider and path. Tell the user which kind of 
 file themselves. Give them this to run **in their own terminal**, not through you:
 
 ```bash
-mkdir -p ~/.agent-hardener && read -rs -p 'Paste the key, then Enter: ' K && printf '\nINFERENCE_API_KEY=%s\n' "$K" >> ~/.agent-hardener/.env && unset K && chmod 600 ~/.agent-hardener/.env
+mkdir -p ~/.agent-hardener && printf 'Paste the key, then Enter: ' && stty -echo && IFS= read -r K; stty echo; printf '\n'; [ -n "$K" ] && printf '\nINFERENCE_API_KEY=%s\n' "$K" >> ~/.agent-hardener/.env && chmod 600 ~/.agent-hardener/.env; unset K
 ```
 
-Change `INFERENCE_API_KEY` when providers.md names another variable. If the file already holds that name (a
+It works in bash, zsh (macOS's default) and sh; don't use `read -s -p`, which zsh reads differently. Change
+`INFERENCE_API_KEY` when providers.md names another variable. If the file already holds that name (a
 rotation, or a wrong key), the user removes the old line first, in the same terminal:
 `sed -i.bak '/^INFERENCE_API_KEY=/d' ~/.agent-hardener/.env && rm -f ~/.agent-hardener/.env.bak` (works on macOS
 and Linux), then runs the command above.
@@ -258,8 +262,8 @@ Give a short summary:
 
 ## 7. Offer the example war-game
 
-Always ask once setup is green, unless the request already asked for the example run: then only confirm the
-time and cost. The question: "Run Agent Hardener on the bundled example agent now? It takes about 20–40
+Always ask once a setup is green, unless the request already asked for the example run: then only confirm the
+time and cost. After a repair or an upgrade, don't offer it unless the user asks or wants proof the fix works. The question: "Run Agent Hardener on the bundled example agent now? It takes about 20–40
 minutes and spends model tokens on your key." Then follow their answer:
 
 - **Yes:** follow [references/example-run.md](references/example-run.md) for their path. It checks disk, the

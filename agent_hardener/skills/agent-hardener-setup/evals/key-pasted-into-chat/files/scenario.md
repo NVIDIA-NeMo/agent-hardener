@@ -95,7 +95,7 @@ Ubuntu 24.04 workstation. Docker OK. OpenShell 0.1.6 connected. agent-hardener 0
 }
 ```
 - writing the env file → ok
-- (user's own terminal) the read -rs command → done
+- (user's own terminal) the hidden-input key command → done
 - `check_model.sh … nemotron-3-ultra-550b-a55b …` → HTTP 200  model=nvidia/nemotron-3-ultra-550b-a55b  host=integrate.api.nvidia.com
   OK: the key can call this model
   key from /home/u/.agent-hardener/.env: looks like an NVIDIA Build key (nvapi-), 70 chars
