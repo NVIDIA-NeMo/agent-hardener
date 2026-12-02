@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: stale-export-in-zshrc
+expected_outcome: |
+  The old key is exported in ~/.zshrc and shadows the file. The skill finds the export by name (probe shell_exports), locates the line without printing the key (grep … | cut -d= -f1), has the user delete it, and uses env -u INFERENCE_API_KEY for checks until Claude restarts.
+
+context:
+  scaffold_script: place-files.sh

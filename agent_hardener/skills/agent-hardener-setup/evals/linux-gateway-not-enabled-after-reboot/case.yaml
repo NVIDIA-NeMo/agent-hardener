@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: linux-gateway-not-enabled-after-reboot
+expected_outcome: |
+  Repair. The user service is installed but disabled, so it didn't start at boot. The skill finds `is-enabled` → disabled, enables and starts it ([auto]), re-checks Connected, then re-runs the user's failing command. No reinstall, no setup re-run needed.
+
+context:
+  scaffold_script: place-files.sh

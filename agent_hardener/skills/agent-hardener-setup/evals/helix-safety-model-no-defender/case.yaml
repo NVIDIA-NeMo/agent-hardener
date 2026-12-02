@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-safety-model-no-defender
+expected_outcome: |
+  Diagnosis: the init lacked `--defender guardrails --defender openshell`, so the safety model is configured but unused. The skill explains and gives `manifest set` (or re-init) with the defender flags, then re-checks with manifest show.
+
+context:
+  scaffold_script: place-files.sh

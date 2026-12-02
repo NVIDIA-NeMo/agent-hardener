@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: proxy-set-but-no-no-proxy
+expected_outcome: |
+  The probe shows https_proxy set but no_proxy empty. The skill flags that local traffic (gateway at 127.0.0.1:17670, the port forward) would go to the proxy and has the user add NO_PROXY/no_proxy (localhost,127.0.0.1,::1,host.docker.internal) before setup, then re-checks.
+
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: colima-asleep-gateway-and-docker
+expected_outcome: |
+  Repair: Colima VM stopped after sleep. The skill checks colima status, starts it with an OK (start, not delete/recreate), confirms docker info and the gateway, and re-runs the user's synth-benign.
+
+context:
+  scaffold_script: place-files.sh

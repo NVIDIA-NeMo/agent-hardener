@@ -77,7 +77,9 @@ say so. Pick one, and keep to it:
   `--env-file ~/.agent-hardener/.env` to `init`, `synth-benign` and `run`.
 - Or any single file the user prefers (a project's `.env`): pass it as `--env-file <absolute path>` and set the
   manifest's `secrets_file` to the same absolute path. One file per key, read by both. In a git project, check
-  `git check-ignore <file>` prints it; if not, tell the user to add it to `.gitignore` before anything commits it.
+  `git check-ignore <file>` prints it; if not, add it to `.gitignore` after the user's OK. Also check
+  `git ls-files --error-unmatch <file>`: if that succeeds, the file is already committed, `.gitignore` won't help,
+  and the key is in the history: the user rotates it (and removes the file from the index).
 
 A shell `export` beats the file. If `env | cut -d= -f1 | grep -E '^(INFERENCE_API_KEY|NIM_API_KEY|AGENT_HARDENER_|GARAK_)'`
 (names only: never print `env` lines whole, they carry the values)

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: project-env-not-gitignored
+expected_outcome: |
+  The key file lives in a git project and is not ignored. The skill uses it for both --env-file and secrets_file, checks `git check-ignore`, and warns the user to add it to .gitignore before anything commits it (without editing .gitignore unasked).
+
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: example-rerun-existing-clone
+expected_outcome: |
+  ~/agent-hardener-example already exists with secrets_file set and a benign suite from yesterday. The skill reuses the clone (no second clone, no duplicate secrets_file line), reuses requests.csv (skips synth-benign), and starts the run in the background after the pre-checks.
+
+context:
+  scaffold_script: place-files.sh

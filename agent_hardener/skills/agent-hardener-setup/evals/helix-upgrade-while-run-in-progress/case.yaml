@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-upgrade-while-run-in-progress
+expected_outcome: |
+  Helix path upgrade with a war-game running (status shows running). The skill checks `nemo agent-hardener status`, sandbox list and ports before upgrading, sees the run, and waits for it (or the user stops it) before the OpenShell upgrade and setup re-run.
+
+context:
+  scaffold_script: place-files.sh

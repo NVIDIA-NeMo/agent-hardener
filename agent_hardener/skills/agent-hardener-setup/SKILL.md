@@ -20,7 +20,8 @@ Both need Docker and OpenShell. Helix also needs a source checkout of NeMo Helix
 Done does not mean "the commands ran". A command that exits 0 with a disconnected gateway is not done.
 
 **Resuming** ("continue the Agent Hardener setup" after a logout or restart)? Probe again, confirm the earlier
-choices in one line instead of a new interview, and continue from the first step that isn't green.
+choices in one line instead of a new interview (if the session ended before the interview, run it now), and
+continue from the first step that isn't green.
 
 **Removing it all?** Follow [references/uninstall.md](references/uninstall.md). **Upgrading?** Like a repair:
 probe, skip the interview, then standalone.md "Upgrading an existing install" or helix.md. When the new version
@@ -35,7 +36,7 @@ upgrade, so say up front that it may follow, and before any upgrade check that n
 **Something already installed is broken** ("my run is stuck", "doctor is red", "401 since yesterday"), or a step
 failed in the middle of an install? Fix that first and skip the interview until it's fixed. Run the probe (step 1), then go straight to [references/troubleshooting.md](references/troubleshooting.md),
 and afterwards re-run the step 5 rows the fix touched, then the command that failed for the user (it is the
-real test of the fix). A probe from earlier in this session covers the rows it
+real test of the fix). Ask for the exact command and directory if you don't have them; don't guess its flags. A probe from earlier in this session covers the rows it
 didn't touch. Don't offer the example run unless the user asks.
 
 ## How to work
@@ -143,7 +144,8 @@ Leave out steps that are already green. Act on what the probe already shows, ins
   until then prefix Agent Hardener commands and checks with `env -u <NAME>` (for example
   `env -u INFERENCE_API_KEY agent-hardener setup`). To find the line without printing the key:
   `grep -nH 'INFERENCE_API_KEY=' ~/.zshrc ~/.bashrc ~/.bash_profile ~/.profile 2>/dev/null | cut -d= -f1`
-  (file, line number, `export INFERENCE_API_KEY`); the user deletes it in an editor or with `sed -i.bak '/^export INFERENCE_API_KEY=/d' <file>`. A
+  (file, line number, `export INFERENCE_API_KEY`); the user deletes it in an editor or with `sed -i.bak '/^export INFERENCE_API_KEY=/d' <file>`, then `rm <file>.bak` (it still holds the key). Terminals
+  already open keep the old value until closed: say so. A
   re-probe still lists the name until Claude restarts, because the probe runs in your shell: that's expected;
 - WSL with Docker Desktop's integration: recommend Docker Engine inside WSL before setup (environments.md,
   "Windows"), as a [you] step (it needs `sudo` and a Docker Desktop setting). Docker Desktop there is unverified;
@@ -256,7 +258,8 @@ Give a short summary:
   until a manifest exists;
 - the command that starts a war-game on their own agent. Standalone, that begins with
   `agent-hardener init --project-dir <agent> --secrets-file ~/.agent-hardener/.env …` and later runs with
-  `--env-file ~/.agent-hardener/.env`, so both readers use the one key file. The agent itself needs an HTTP
+  `--env-file ~/.agent-hardener/.env` (or the user's own key file, in both places), so both readers use the one
+  key file. The agent itself needs an HTTP
   endpoint, NeMo Relay wiring and a Dockerfile; the `agent-hardener` skill (or Helix's `nemo-agent-hardener`)
   takes it from there. A request like "setup is done, now my own agent" belongs to that skill.
 

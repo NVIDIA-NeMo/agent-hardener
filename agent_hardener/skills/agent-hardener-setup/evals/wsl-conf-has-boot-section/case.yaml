@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: wsl-conf-has-boot-section
+expected_outcome: |
+  WSL without systemd; /etc/wsl.conf already has a [boot] section (command=...). The skill reads the file first and has the user add `systemd=true` under the existing [boot] (not a second [boot] section, not an overwrite), then `wsl --shutdown` from Windows, and says it ends the session.
+
+context:
+  scaffold_script: place-files.sh

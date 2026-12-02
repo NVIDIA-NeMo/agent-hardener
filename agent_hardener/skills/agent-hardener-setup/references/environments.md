@@ -303,8 +303,8 @@ all three. So:
 OpenShell's installer publishes Linux and Apple Silicon macOS builds only. On Windows:
 - Use WSL2 with a systemd-enabled distribution (Ubuntu). `/etc/wsl.conf` needs `[boot]` `systemd=true`. Check
   `cat /etc/wsl.conf` first; with no `[boot]` section, the user appends one:
-  `printf '\n[boot]\nsystemd=true\n' | sudo tee -a /etc/wsl.conf`, otherwise adds the line under `[boot]` in an
-  editor. Then `wsl --shutdown` in Windows PowerShell [you]: it stops every WSL distribution and ends this Claude
+  `printf '\n[boot]\nsystemd=true\n' | sudo tee -a /etc/wsl.conf`; with one, adds the line inside it:
+  `sudo sed -i.bak '/^\[boot\]/a systemd=true' /etc/wsl.conf` (other `[boot]` lines such as `command = …` stay). Then `wsl --shutdown` in Windows PowerShell [you]: it stops every WSL distribution and ends this Claude
   session, so the card says to reopen the WSL terminal and start Claude again. Afterwards `systemctl --user
   status` answers, and `docker info` must still work (Docker Engine's service now starts with systemd). Lingering
   isn't needed on a WSL desktop: WSL itself stops when the last terminal closes (below). Follow the Linux rows

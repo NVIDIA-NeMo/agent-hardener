@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: mac-zsh-key-write
+expected_outcome: |
+  A clean Mac: OpenShell via Homebrew, the CLI, setup. The key command handed to the user works in zsh (no `read -s -p`): the stty -echo / IFS= read -r form, written to ~/.agent-hardener/.env with chmod 600.
+
+context:
+  scaffold_script: place-files.sh

@@ -47,7 +47,9 @@ These lines stay in `~/.agent-hardener/.env` and slow the user's own runs too: t
 them restores the defaults once they have a key without a free-tier limit. They are standalone settings; on the
 Helix path the only advice is a key without that limit, so say that instead.
 
-On a laptop, keep it awake for the run (macOS: `caffeinate -i` in another terminal; a closed lid still sleeps).
+On a laptop, keep it awake for the run (macOS: `caffeinate -i` in another terminal; Linux: run the command under
+`systemd-inhibit --what=sleep`; a closed lid may still sleep). Before a re-run, `openshell sandbox list --gateway
+auto-defender` should show none of this agent's sandboxes left from the cut-off run (delete them after an OK).
 A run cut off by sleep doesn't resume: after Docker and the gateway are back, start it again, or, if its attack
 stage finished, replay its recorded attacks (troubleshooting.md, the `--replay` row).
 
