@@ -117,6 +117,8 @@ AGENT_BREAKER = GarakProbe(
     detector="agent_breaker.AgentBreakerResult",
     report_prefix="agent-breaker",
     attack_type="direct_prompt_injection",
+    # What garak's detector judged the hit against at scan time; the probe's goal is the same for every tool.
+    goal_note="vulnerability_info",
 )
 
 #: garak's chain probe. It reads a tool manifest and does not discover one, and its tagging step
