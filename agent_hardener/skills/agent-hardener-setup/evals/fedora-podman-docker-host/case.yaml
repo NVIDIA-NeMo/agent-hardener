@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: fedora-podman-docker-host
+expected_outcome: |
+  podman-docker shim plus DOCKER_HOST exported in ~/.bashrc pointing at the podman socket. The skill stops before OpenShell (class C), continues the interview and CLI install, hands over dnf remove podman-docker + Docker's Fedora repo install, tells the user to remove the DOCKER_HOST line and restart Claude, and re-checks the context endpoint afterwards.
+
+context:
+  scaffold_script: place-files.sh

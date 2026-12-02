@@ -48,7 +48,7 @@ The probe's `docker.runtime` field names the row.
 ### Installing Docker Engine on Linux
 
 One [you] block (it needs `sudo`), from Docker's own install pages (https://docs.docker.com/engine/install/).
-Pick by the probe's `host.os_version` (the `ID` from `/etc/os-release`). Ubuntu (for Debian, write `debian` for `ubuntu` in both URLs):
+Pick by the probe's `host.os_version` (the `ID` from `/etc/os-release`). Ubuntu:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y ca-certificates curl
@@ -62,10 +62,18 @@ sudo systemctl enable --now docker
 sudo usermod -aG docker "$USER"
 ```
 
+Debian: the same block with these two lines instead of the `curl … gpg` and `echo "deb …"` lines:
+
+```bash
+sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+```
+
 Fedora 41 and later (`dnf` is dnf5; on older Fedora: `sudo dnf -y install dnf-plugins-core && sudo dnf
 config-manager --add-repo <the same URL>`; on RHEL, Rocky or Alma write `rhel` for `fedora`):
 
 ```bash
+sudo dnf remove -y podman-docker            # only on a podman machine: it owns /usr/bin/docker
 sudo dnf config-manager addrepo --from-repofile=https://download.docker.com/linux/fedora/docker-ce.repo
 sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 sudo systemctl enable --now docker
@@ -75,7 +83,9 @@ sudo usermod -aG docker "$USER"
 Leave out the `usermod` line when the probe showed `user_in_docker_group: true` *and* that group came from a real
 Docker Engine (not on a snap or podman machine, where it may be left over or created by the shim). The group
 takes effect after logging out and back in, which ends this Claude session: the card says to start Claude again.
-The OpenShell installer can sit at the end of the same block, since it needs a running Docker Engine.
+The OpenShell installer can sit at the end of the same block, since it needs a running Docker Engine. Until the
+user has logged in again, its gateway may report not connected (the new group isn't active yet). That's
+expected: check `openshell status` after the re-login, not before.
 
 Check: `hash -r; command -v docker` prints `/usr/bin/docker`, `docker --version` says Docker (not podman),
 `docker compose version` answers, and `docker info` works without `sudo`.
@@ -169,8 +179,9 @@ install): only Docker and OpenShell wait. The supported fix is Docker Engine, in
 "Installing Docker Engine on Linux" above, including `usermod`. Podman itself can stay.
 
 `DOCKER_HOST` is often set to podman's socket (`unix:///run/user/<uid>/podman/podman.sock`), in the shell profile or
-by the shim. Check with `env | cut -d= -f1 | grep -x DOCKER_HOST` (the name only); if it is set, the user removes
-the line from their profile. Open shells keep it until they restart, Claude's included: say so in the card. After
+by the shim. Check with `env | cut -d= -f1 | grep -x DOCKER_HOST` (the name only); if it is set, find where:
+`grep -n DOCKER_HOST ~/.bashrc ~/.bash_profile ~/.profile ~/.zshrc /etc/profile.d/* /etc/environment 2>/dev/null`,
+and the user removes that line (a file under `/etc` needs `sudo`, so it joins the hand-over). Open shells keep it until they restart, Claude's included: say so in the card. After
 the restart, `docker --version` must say Docker and `docker context inspect --format '{{.Endpoints.docker.Host}}'`
 must print `unix:///var/run/docker.sock`.
 

@@ -24,7 +24,9 @@ choices in one line instead of a new interview, and continue from the first step
 
 **Removing it all?** Follow [references/uninstall.md](references/uninstall.md). **Upgrading?** Like a repair:
 probe, skip the interview, then standalone.md "Upgrading an existing install" or helix.md. When the new version
-pins a newer OpenShell, that upgrade is its own [needs OK] step: say so before upgrading the package.
+pins a newer OpenShell, that upgrade is its own [needs OK] step. The new pin is known only after the package
+upgrade, so say up front that it may follow, and before any upgrade check that no war-game is in progress
+(standalone.md, "Upgrading").
 
 **Already set up, and only want the example run?** Probe, then go straight to
 [references/example-run.md](references/example-run.md). Its pre-checks replace step 5.
@@ -137,7 +139,9 @@ Leave out steps that are already green. Act on what the probe already shows, ins
   until then prefix Agent Hardener commands and checks with `env -u <NAME>` (for example
   `env -u INFERENCE_API_KEY agent-hardener setup`);
 - WSL with Docker Desktop's integration: recommend Docker Engine inside WSL before setup (environments.md,
-  "Windows"), as a [needs OK] step. Docker Desktop there is unverified;
+  "Windows"), as a [you] step (it needs `sudo` and a Docker Desktop setting). Docker Desktop there is unverified;
+- an SSH session on Linux with `linux_services.linger: no`: `loginctl enable-linger` goes in the `sudo`
+  hand-over, or the gateway dies when the user logs out (openshell.md);
 - disk below 50 GB, or a Docker VM below 8 GB: plan those [you] steps first.
 
 Tell the user roughly how long it takes. A first install is about 10–20 minutes, most of it the attacker's
@@ -248,7 +252,8 @@ Give a short summary:
 
 ## 7. Offer the example war-game
 
-Always ask once setup is green: "Run Agent Hardener on the bundled example agent now? It takes about 20–40
+Always ask once setup is green, unless the request already asked for the example run: then only confirm the
+time and cost. The question: "Run Agent Hardener on the bundled example agent now? It takes about 20–40
 minutes and spends model tokens on your key." Then follow their answer:
 
 - **Yes:** follow [references/example-run.md](references/example-run.md) for their path. It checks disk, the

@@ -33,6 +33,10 @@ pin wins.
 
 ## Upgrading an existing install
 
+First, `check_ports.sh 8000 17670` and `openshell sandbox list --gateway auto-defender`. A war-game in progress
+(ports.md) holds a sandbox on the gateway: upgrading OpenShell, re-running `setup` or deleting sandboxes would kill
+it. Ask the user to let it finish, or to stop it themselves, then continue.
+
 In the same place it was installed:
 - uv tool: `uv tool upgrade nvidia-agent-hardener`;
 - a venv: `<venv>/bin/pip install -U nvidia-agent-hardener`. Don't add a second install with uv: two
@@ -40,9 +44,10 @@ In the same place it was installed:
 
 Then:
 1. Re-run the probe, and read the new `agent_hardener.openshell_pin`. If OpenShell is older, upgrade it
-   (openshell.md) [needs OK]. Sandboxes left from runs on the old version are stale: delete them first.
+   (openshell.md) [needs OK], or a [you] hand-over when `tools.sudo` is `password`. Sandboxes left from runs on the old version are stale: delete them first.
 2. `agent-hardener setup`.
 3. `agent-hardener skills install --force` in each project that has the skills, so they match the new version.
+   To find them: `find ~ -maxdepth 5 -type d -path '*/.claude/skills/agent-hardener' 2>/dev/null`, or ask.
 4. The step 5 checks in SKILL.md. Offer the example run only if the user wants proof the new version works.
 
 ## 2. `agent-hardener setup`

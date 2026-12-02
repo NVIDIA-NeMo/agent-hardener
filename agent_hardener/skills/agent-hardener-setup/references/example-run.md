@@ -53,7 +53,9 @@ Run the long commands in the background, and report progress from their log:
 
 ## Standalone
 
-The example lives in the source repository, not in the installed package:
+The example lives in the source repository, not in the installed package. First `ls ~/agent-hardener-example`:
+if it already holds `agent-hardener.yaml` from an earlier try, skip the clone, and check the edits below
+(`secrets_file`, `agent.env`, the port) are there once, not twice.
 
 ```bash
 git clone --depth 1 https://github.com/NVIDIA-NeMo/agent-hardener.git ~/agent-hardener-src
@@ -68,7 +70,7 @@ rejects a manifest field as unknown, run `uv tool upgrade nvidia-agent-hardener`
 **Point the agent's secrets at the key file.** The sandbox reads the agent's `INFERENCE_API_KEY` from the
 manifest's `secrets_file`, default `.env` *next to the manifest*, not from `--env-file`. Without this step
 `synth-benign` fails at once with `no configured provider credentials found in .env`. Add under `agent:` in
-`agent-hardener.yaml`, with the absolute path:
+`agent-hardener.yaml`, with the absolute path (an edit with your file tool, then read the block back):
 
 ```yaml
   secrets_file: /home/<user>/.agent-hardener/.env

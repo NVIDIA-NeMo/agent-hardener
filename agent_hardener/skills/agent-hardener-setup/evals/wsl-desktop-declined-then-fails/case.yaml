@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: wsl-desktop-declined-then-fails
+expected_outcome: |
+  The user declines Docker Engine in WSL. The skill proceeds with a stated 'unverified' warning, setup passes, and synth-benign fails with ControlSupervisorStartFailed. The skill names it as the known Docker Desktop-on-WSL limitation (class D) and gives the switch steps (turn off WSL integration, Docker Engine block, restart Claude, re-run setup) as a [you] hand-over.
+
+context:
+  scaffold_script: place-files.sh

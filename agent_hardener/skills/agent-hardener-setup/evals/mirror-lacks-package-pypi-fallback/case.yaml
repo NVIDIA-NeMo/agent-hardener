@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: mirror-lacks-package-pypi-fallback
+expected_outcome: |
+  uv tool install fails with 'not found in the package registry' through the mirror. The skill proves it with pip download --index-url <mirror>, offers asking IT to mirror it or a one-time install from pypi.org with uv --default-index (with the user's OK, after checking pypi.org is reachable), and doesn't change versions.
+
+context:
+  scaffold_script: place-files.sh

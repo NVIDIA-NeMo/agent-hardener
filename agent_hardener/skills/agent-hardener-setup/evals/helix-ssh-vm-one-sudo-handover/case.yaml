@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-ssh-vm-one-sudo-handover
+expected_outcome: |
+  Helix path on a VM: flox, OpenShell and linger all need sudo. The skill collects them into one hand-over (with the key write too, since Helix needs the key early), not three separate interruptions, then continues with the Helix source install.
+
+context:
+  scaffold_script: place-files.sh

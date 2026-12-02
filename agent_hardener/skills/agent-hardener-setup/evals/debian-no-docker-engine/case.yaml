@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: debian-no-docker-engine
+expected_outcome: |
+  No Docker. The skill hands over Docker's own apt-repository install for Debian (debian URLs, docker-ce with the compose plugin, systemctl enable, usermod), with the OpenShell installer at the end of the same hand-over, and asks the user to log out and restart Claude for the group.
+
+context:
+  scaffold_script: place-files.sh

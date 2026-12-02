@@ -64,7 +64,7 @@ checkout's location.
 ```bash
 git clone https://github.com/NVIDIA-NeMo/nemo-helix.git ~/nemo-helix
 cd ~/nemo-helix
-make bootstrap                # several minutes; ends with "bootstrap completed"
+make bootstrap                # several minutes; ends with "bootstrap complete…", exit code 0
 flox -q activate -- bash -c 'which nemo && nemo agent-hardener --help'
 # → …/nemo-helix/.venv/bin/nemo, and a help listing setup, doctor, init, synth-benign, run, status
 ```
