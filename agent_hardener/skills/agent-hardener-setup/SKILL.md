@@ -156,7 +156,8 @@ Do these in order. Each one links to the reference with the commands and expecte
 
 **b. Keys first on the Helix path.** Helix's `nemo setup --auto` and `nemo agent-hardener setup` both read the
 key, so on that path do step **e** now: the user writes the key, and you check it with `check_model.sh` at once,
-so a wrong key surfaces before the long installs. On the standalone path it can wait until **e**.
+so a wrong key surfaces before the long installs. On the standalone path it can wait until **e**, but when a
+`sudo` hand-over is due anyway, put the key command in it: one trip to the user's terminal instead of two.
 
 **c. OpenShell at the required version, gateway service running.** Install, upgrade, or migrate from 0.0.x. See
 [references/openshell.md](references/openshell.md). On the standalone path, install the CLI first
@@ -195,8 +196,8 @@ request, and a model that's down is the most common first failure of that run. A
 touch keys or providers can skip it.
 
 `200` is the only pass. If a 404 comes from a wrong model id, fix the id everywhere it is set (`AGENT_HARDENER_MODEL`,
-both `GARAK_*_MODEL_NAME`, a `garak-scan.yaml`). Off Build, also add the two `GARAK_DETECTOR_*` lines if they are
-missing (providers.md, "Detector"). A `NOTE` line about `max_completion_tokens` means Agent Hardener's own preflight will
+both `GARAK_*_MODEL_NAME`, a `garak-scan.yaml`). Off Build, the four `GARAK_RED_TEAM_*` and `GARAK_DETECTOR_*` lines
+must all be there (providers.md, the example for one provider on every group): add any that are missing. A `NOTE` line about `max_completion_tokens` means Agent Hardener's own preflight will
 reject that model, even though the check passed. After a 403 or 404, add `--list` to see the model ids this key
 can reach, and offer the user one of those. Say that a model other than the ones providers.md names is an
 untested combination. [references/providers.md](references/providers.md) maps 401,
@@ -286,6 +287,10 @@ Stop card, always in this shape, so the user can act on it without reading the r
                2. …
   Then:        tell me "done" and I'll re-check with: <the check command>
 ```
+
+The card is for something that went wrong or a blocker the probe found. A planned [you] step (a `sudo` block, the
+key) is a plain hand-over instead: the commands in one code block, what each does in a line, and "tell me
+'done'" with the check you'll run.
 
 When the fix is to use another machine (a blocker), the "Then:" line says: start Claude on that machine and ask
 it to set up Agent Hardener; this skill comes with the package there (environments.md, "Remote Docker").
