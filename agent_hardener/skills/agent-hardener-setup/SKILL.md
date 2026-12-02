@@ -1,6 +1,6 @@
 ---
 name: agent-hardener-setup
-description: Set up Agent Hardener on a laptop or VM, via NeMo Helix or standalone (Docker, OpenShell install or upgrade, Helix services, model keys, ports), fix what breaks, then offer a war-game on the example agent. Use for any install, setup, upgrade, uninstall, doctor, unreachable or bad-key problem.
+description: Install, set up, upgrade, uninstall or repair Agent Hardener on a laptop or VM, via NeMo Helix or standalone (Docker, OpenShell, Helix services, API keys, ports). Use for doctor failures, unreachable services or rejected keys; offers a war-game on the example agent. Not for writing manifests or reading results.
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
