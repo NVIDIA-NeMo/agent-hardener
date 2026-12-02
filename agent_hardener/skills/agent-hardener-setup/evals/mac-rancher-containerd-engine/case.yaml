@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: mac-rancher-containerd-engine
+expected_outcome: |
+  Rancher Desktop is set to the containerd engine (nerdctl), so `docker` isn't available / talks to nothing. The skill tells the user to switch Rancher Desktop to the dockerd (moby) engine [you], re-probes, then continues (with the host.lima.internal caveat).
+
+context:
+  scaffold_script: place-files.sh

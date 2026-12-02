@@ -36,7 +36,7 @@ upgrade, so say up front that it may follow, and before any upgrade check that n
 **Something already installed is broken** ("my run is stuck", "doctor is red", "401 since yesterday"), or a step
 failed in the middle of an install? Fix that first and skip the interview until it's fixed. Run the probe (step 1), then go straight to [references/troubleshooting.md](references/troubleshooting.md),
 and afterwards re-run the step 5 rows the fix touched, then the command that failed for the user (it is the
-real test of the fix). Ask for the exact command and directory if you don't have them; don't guess its flags. A probe from earlier in this session covers the rows it
+real test of the fix). Ask for the exact command and directory if you don't have them (the example's documented command counts as known); don't guess its flags. A probe from earlier in this session covers the rows it
 didn't touch. Don't offer the example run unless the user asks.
 
 ## How to work
@@ -71,7 +71,8 @@ didn't touch. Don't offer the example run unless the user asks.
   One exception: when `tools.curl` is false, installing curl (`sudo apt-get install -y curl ca-certificates`, or
   `dnf`) is its own small hand-over first, because the installers and `check_model.sh` all need it.
   On the standalone path, install the CLI first (no `sudo`, no Docker needed), so the hand-over
-  can already carry the OpenShell installer at the right version.
+  can already carry the OpenShell installer at the right version. Exception: a proxy that re-signs TLS (curl exit
+  60) needs the corporate CA trusted first (environments.md), since the CLI install fails the same way.
 - **Never `docker system prune`**, even when the user asks for it. No container uses OpenShell's supervisor image
   between runs, so a prune with `-a` deletes it, and every sandbox then fails with `No such image`. Offer
   `docker builder prune` or removing named images instead, after an OK.
@@ -138,7 +139,8 @@ One exception: the Docker runtime on a Mac with none (environments.md) gets no r
    On the Helix path with a saved remote context (helix.md §0), also ask which workspace to use.
 3. **Ports:** keep the defaults (8000 for the agent under test, 8080 for Helix, 17670 for the OpenShell
    gateway) or name others.
-4. **Existing installs** (only when the probe found them): may you upgrade or replace OpenShell, Helix or
+4. **Existing installs** (only when the probe found some that the plan would upgrade, replace or remove; current
+   ones that are only reused need no question): may you upgrade or replace OpenShell, Helix or
    agent-hardener?
 
 ## 3. Plan

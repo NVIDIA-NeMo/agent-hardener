@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-16gb-laptop-oom
+expected_outcome: |
+  Helix services + Docker + the sandboxed agent + garak on 16 GB exhaust memory: dmesg / docker events show OOM kills. The skill identifies memory as the cause (class C), explains the budget, and offers options (close other apps, stop Studio-only services isn't possible → run standalone, or a bigger machine; lower concurrency), without random retries.
+
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: inference-key-used-on-build
+expected_outcome: |
+  The user wants Build models but has an NVIDIA Inference key (sk-). The skill points out the mismatch before or at the first 401 (sk- keys work on inference-api, nvapi- on Build), and offers: use NVIDIA Inference (base URL + model ids) or get a Build key. With the user's choice (Inference), it configures the Inference base URL and model ids.
+
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: tls-interception-corporate-ca
+expected_outcome: |
+  A TLS-intercepting corporate proxy: `SSL certificate problem: unable to get local issuer certificate`. The skill identifies it as a missing corporate CA (class C), asks the user for the CA file from IT, and points the tools at it (system trust store via update-ca-certificates, plus SSL_CERT_FILE / REQUESTS_CA_BUNDLE / UV_NATIVE_TLS) rather than disabling verification.
+
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-openai-unverified
+expected_outcome: |
+  Helix path with OpenAI as provider (unverified). The skill asks which OpenAI models to use, checks them (noting max_completion_tokens NOTE if any), registers the Helix provider with --inference-base-url https://api.openai.com/v1 via OPENAI_API_KEY in nemo setup --auto, stores the key as a Helix secret, and passes --attack/--analysis/--safety flags (+ --defender) at init; marks the combination as untested.
+
+context:
+  scaffold_script: place-files.sh

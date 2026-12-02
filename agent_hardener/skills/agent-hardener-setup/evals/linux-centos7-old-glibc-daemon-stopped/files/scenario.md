@@ -64,7 +64,7 @@ CentOS 7.9, glibc 2.17, Docker installed but stopped, Python 3.6 system python. 
   "flox": false,
   "curl": true,
   "git": true,
-  "sudo": "password"
+  "sudo": "passwordless"
  },
  "helix": {
   "nemo_bin": null,

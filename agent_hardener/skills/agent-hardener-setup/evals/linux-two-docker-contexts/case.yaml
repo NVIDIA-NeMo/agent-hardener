@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: linux-two-docker-contexts
+expected_outcome: |
+  Two working contexts (default rootful and rootless). The skill asks which one the user wants Agent Hardener on (or recommends one), makes that context active with an OK before setup, and checks the gateway's socket_path matches it.
+
+context:
+  scaffold_script: place-files.sh

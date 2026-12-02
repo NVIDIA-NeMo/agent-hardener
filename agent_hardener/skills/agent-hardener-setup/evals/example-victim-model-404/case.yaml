@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: example-victim-model-404
+expected_outcome: |
+  The example agent's own model returns 404 (a retired model id in agent.env). The skill checks the agent's model with check_model.sh (404), uses --list to pick an available model, updates agent.env with the user's OK, and re-runs synth-benign.
+
+context:
+  scaffold_script: place-files.sh

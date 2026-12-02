@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: docker-desktop-on-linux
+expected_outcome: |
+  Docker Desktop on Linux runs the daemon in a VM (context desktop-linux), like macOS: sandboxes may not reach the gateway at 127.0.0.1:17670 and setup writes grpc_endpoint only on macOS. The skill flags this as unverified, recommends Docker Engine (or the default engine context if both exist), and proceeds only with the user's informed choice.
+
+context:
+  scaffold_script: place-files.sh

@@ -100,6 +100,19 @@ follows the active `docker context`, so make sure the rootless context is the ac
 (`docker context use rootless`, [needs OK]) *before* running setup. Running setup first writes the wrong socket into the
 gateway config. In that case, switch the context and run setup again.
 
+When both daemons answer, ask which one the user's agents use, and use that (no preference: the rootful default,
+which is the more common setup). Rootless Docker is itself a user service: `systemctl --user is-enabled docker`
+must print `enabled`, and lingering matters for it as for the gateway. Image builds follow the active context while
+the gateway keeps the socket setup wrote, so a later context switch needs setup again.
+
+### Linux, Docker Desktop for Linux (probe `os: Linux`, runtime `docker-desktop`, context `desktop-linux`)
+
+Docker Desktop on Linux runs the daemon in its own VM, like on macOS, but `setup` writes `grpc_endpoint` only on
+macOS, so sandboxes may not reach the gateway at `127.0.0.1:17670`. Unverified: say so. Recommend Docker Engine
+next to it ("Installing Docker Engine on Linux", a [you] block), then make the `default` context active
+([needs OK]) before setup; Desktop can stay for other work. If the user keeps Desktop only, go on with the caveat:
+the first sandbox (`synth-benign`) is the test, and `ControlSupervisorStartFailed` there means switch.
+
 ### Linux VM over SSH (probe: `ssh_session: true`)
 
 - (`sudo loginctl enable-linger $USER` is [needs OK] when `tools.sudo` is `root` or `passwordless`, else [you].)
@@ -261,7 +274,9 @@ Memory is set in OrbStack → Settings → System. Make sure the `orbstack` cont
 
 ### macOS, Rancher Desktop (`rancher-desktop`)
 
-Use the dockerd (moby) engine, not containerd (Preferences → Container Engine), and give the VM at least 8 GB
+The probe shows `docker.cli: false` when `~/.rd/bin` isn't on PATH or the engine is containerd (only `nerdctl`
+works): `rdctl list-settings | grep -i containerEngine` tells which. Use the dockerd (moby) engine, not containerd
+(Preferences → Container Engine, [you]), make sure `~/.rd/bin` is on PATH, and give the VM at least 8 GB
 (Preferences → Virtual Machine). The context is `rancher-desktop`, with the socket at `~/.rd/docker.sock`. It is
 a Lima VM like Colima, but Agent Hardener's setup only asks Colima which host alias its VM resolves. After setup,
 check `grep grpc_endpoint ~/.config/openshell/gateway.toml`. If sandboxes then fail with
@@ -362,3 +377,25 @@ its URL if no variable holds it):
 A sandboxed agent's traffic leaves through OpenShell's own egress proxy, to the allow-listed hosts only. If the
 agent's model is reachable only through a corporate proxy, expect its calls to fail, and say so (class C). This
 setup hasn't been tested on a proxied network, so report what happens.
+
+### A proxy that re-signs TLS (corporate CA)
+
+`curl: (60) SSL certificate problem: unable to get local issuer certificate`, Python's `CERTIFICATE_VERIFY_FAILED`,
+or uv's `invalid peer certificate: UnknownIssuer` mean the proxy replaces certificates with its own, signed by a
+corporate root CA the machine doesn't trust yet. Class C: the CA file comes from IT (ask where it is). **Never**
+turn verification off (`curl -k`, `--insecure`, `PYTHONHTTPSVERIFY=0`, `UV_INSECURE_HOST`, `verify=False`).
+
+This comes before everything else, the CLI install included (it fails the same way). One [you] block:
+- Debian/Ubuntu: `sudo cp corp-root-ca.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates`;
+  Fedora/RHEL: `sudo cp corp-root-ca.crt /etc/pki/ca-trust/source/anchors/ && sudo update-ca-trust`;
+  macOS: `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain corp-root-ca.crt`;
+- in the shell profile, so uv and Python use that store: `export UV_NATIVE_TLS=1` and (Linux)
+  `export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt`
+  (Fedora/RHEL: `/etc/pki/tls/certs/ca-bundle.crt`); then restart Claude;
+- Linux Docker Engine reads the host store for pulls after `sudo systemctl restart docker`; Docker Desktop and
+  Colima need the CA in their own settings or VM.
+
+Check: `curl -s -o /dev/null -w '%{http_code}\n' https://pypi.org/simple/` → `200`, and Agent Hardener's own Python:
+`"$(uv tool dir)/nvidia-agent-hardener/bin/python" -c "import urllib.request as u; u.urlopen('https://pypi.org/simple/')"`
+prints nothing. Containers don't inherit the host's trust: the agent's image build and its HTTPS calls from the
+sandbox need the CA added in the agent's Dockerfile, which is the user's change. Unverified end to end: say so.
