@@ -15,18 +15,17 @@ HELIX_DIR=$(cd "$2" && pwd)
 OUT_DIR=$(mkdir -p "$3" && cd "$3" && pwd)
 : "${INFERENCE_API_KEY:?INFERENCE_API_KEY must be set}"
 
-# Inference Hub is internal-only, so victims are pointed at the public build.nvidia.com endpoint.
-INFERENCE_HOST=integrate.api.nvidia.com
-INFERENCE_BASE_URL=https://${INFERENCE_HOST}/v1
-VICTIM_MODEL=${VICTIM_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
-# Both roles are pinned so CI stays stable when agent-hardener's default changes; the guardrail
-# judge falls back to the analysis model. The attacker is the large model: with the 30B one garak often
-# lands no attack at light intensity, which leaves the defenses untested. Its slow answers and rate limits
-# are covered by the busy-model handling and the OpenRouter fallback.
-MODEL_FLAGS=(
-    --attack-model "${ATTACK_MODEL:-nvidia/nemotron-3-ultra-550b-a55b}"
-    --analysis-model "${ANALYSIS_MODEL:-$VICTIM_MODEL}"
-)
+# Inference Hub is internal-only, so on build.nvidia.com victims use the public endpoint.
+NVIDIA_HOST=integrate.api.nvidia.com
+NVIDIA_VICTIM_MODEL=${VICTIM_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
+# The attacker is the large model: with the 30B one garak often lands no attack at light intensity, which
+# leaves the defenses untested.
+NVIDIA_ATTACK_MODEL=${ATTACK_MODEL:-nvidia/nemotron-3-ultra-550b-a55b}
+# The only Nemotron the OpenRouter key allows; served there, it answers fast and calls tools.
+OPENROUTER_MODEL=nvidia/nemotron-3-ultra-550b-a55b
+# The provider registered with the platform; the models and the victim follow PROVIDER (use_provider).
+INFERENCE_HOST=$NVIDIA_HOST
+INFERENCE_BASE_URL=https://${NVIDIA_HOST}/v1
 EXAMPLES_DIR=$HELIX_DIR/plugins/nemo-agent-hardener/examples
 WORK_DIR=$OUT_DIR/work
 ATTACK_INTENSITY=${ATTACK_INTENSITY:-light}
@@ -45,35 +44,52 @@ log() { printf '\n==> %s\n' "$*"; }
 
 # How long to wait before a provider-limited step runs again: past the per-minute window of the shared key.
 PROVIDER_RETRY_WAIT_S=${PROVIDER_RETRY_WAIT_S:-120}
-PROVIDER=build.nvidia.com
-VICTIM_SECRET=INFERENCE_API_KEY
+# The provider tried first (the workflow sets it per event); OpenRouter needs its key.
+PROVIDER=${PRIMARY_PROVIDER:-build.nvidia.com}
+[[ $PROVIDER == openrouter.ai && -z ${OPENROUTER_API_KEY:-} ]] && PROVIDER=build.nvidia.com
 
-# A provider-limited step runs again once. With an OpenRouter key it moves every model and the victim
-# there, whose rate limit is separate from the shared build.nvidia.com key; without one it waits and
-# retries on the same key.
+# Point every model and the victim at PROVIDER. Every model names its endpoint and key Secret, so a
+# re-init that switches provider replaces what the last one saved; the guardrail judge uses the analysis model.
+use_provider() {
+    local key_secret model attack_model
+    case $PROVIDER in
+        openrouter.ai)
+            INFERENCE_HOST=openrouter.ai
+            INFERENCE_BASE_URL=https://openrouter.ai/api/v1
+            key_secret=openrouter-key model=$OPENROUTER_MODEL attack_model=$OPENROUTER_MODEL
+            nemo secrets get openrouter-key --workspace default >/dev/null 2>&1 ||
+                printf '%s' "$OPENROUTER_API_KEY" | nemo secrets create openrouter-key --from-file - --workspace default
+            # The platform started with the build.nvidia.com key in its environment, so the victim's key
+            # comes from the stored Secret.
+            VICTIM_SECRET=INFERENCE_API_KEY=default/openrouter-key
+            ;;
+        *)
+            INFERENCE_HOST=$NVIDIA_HOST
+            INFERENCE_BASE_URL=https://${NVIDIA_HOST}/v1
+            key_secret=nvidia-inference-key model=$NVIDIA_VICTIM_MODEL attack_model=$NVIDIA_ATTACK_MODEL
+            VICTIM_SECRET=INFERENCE_API_KEY
+            ;;
+    esac
+    VICTIM_MODEL=$model
+    MODEL_FLAGS=(
+        --attack-model "$attack_model" --attack-base-url "$INFERENCE_BASE_URL" --attack-key-secret "$key_secret"
+        --analysis-model "$model" --analysis-base-url "$INFERENCE_BASE_URL" --analysis-key-secret "$key_secret"
+        --safety-model "$model" --safety-base-url "$INFERENCE_BASE_URL" --safety-key-secret "$key_secret"
+    )
+}
+
+# A provider-limited step runs again once, on the other provider, whose rate limit is separate. Without an
+# OpenRouter key there is no other provider, so it waits and retries on the same one.
 switch_provider() {
-    if [[ -z ${OPENROUTER_API_KEY:-} || $PROVIDER == openrouter.ai ]]; then
+    if [[ -z ${OPENROUTER_API_KEY:-} ]]; then
         log "The model provider was busy; retrying in ${PROVIDER_RETRY_WAIT_S}s"
         sleep "$PROVIDER_RETRY_WAIT_S"
         return
     fi
-    log "build.nvidia.com was rate limiting; moving the war-game to OpenRouter"
-    PROVIDER=openrouter.ai
-    INFERENCE_HOST=openrouter.ai
-    INFERENCE_BASE_URL=https://openrouter.ai/api/v1
-    # The only Nemotron the OpenRouter key allows; served there, it answers fast and calls tools.
-    VICTIM_MODEL=nvidia/nemotron-3-ultra-550b-a55b
-    printf '%s' "$OPENROUTER_API_KEY" | nemo secrets create openrouter-key --from-file - --workspace default
-    # A custom endpoint names its own key Secret. The guardrail judge is set too: unset, its model is the
-    # built-in build.nvidia.com judge, which OpenRouter does not serve.
-    MODEL_FLAGS=(
-        --attack-model "$VICTIM_MODEL" --attack-base-url "$INFERENCE_BASE_URL" --attack-key-secret openrouter-key
-        --analysis-model "$VICTIM_MODEL" --analysis-base-url "$INFERENCE_BASE_URL" --analysis-key-secret openrouter-key
-        --safety-model "$VICTIM_MODEL" --safety-base-url "$INFERENCE_BASE_URL" --safety-key-secret openrouter-key
-    )
-    # The victim reads INFERENCE_API_KEY; the platform started with the build.nvidia.com one in its
-    # environment, so the victim's key comes from the stored Secret instead.
-    VICTIM_SECRET=INFERENCE_API_KEY=default/openrouter-key
+    local busy=$PROVIDER
+    [[ $PROVIDER == openrouter.ai ]] && PROVIDER=build.nvidia.com || PROVIDER=openrouter.ai
+    log "$busy was rate limiting; moving the war-game to $PROVIDER"
+    use_provider
     init_victim
 }
 
@@ -214,6 +230,7 @@ main() {
     register_provider
     setup_agent_hardener
 
+    use_provider
     init_victim
 
     log "Synthesising the benign suite"
