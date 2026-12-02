@@ -91,6 +91,14 @@ class GarakProbe:
         """Words that mark a garak report row or hit as this probe's, casefolded with ``-`` as ``_``."""
         return frozenset(term.casefold().replace("-", "_") for term in (self.key, self.probe_class, self.report_prefix))
 
+    def takes(self, setting: str) -> bool:
+        """Whether a shared ``garak:`` setting reaches this probe's attacker; a probe drops the knobs it lacks."""
+        if setting == "generations":
+            return self.required_generations is None
+        if setting == "max_attempts_per_tool":
+            return self.attempt_budget == setting
+        return True
+
     def plugin_config(self, plugins: dict[str, Any], kind: Literal["probes", "detectors"]) -> dict[str, Any]:
         """This probe's (or its detector's) config block in a garak ``plugins`` mapping; ``{}`` when absent."""
         module, class_name = split_plugin(self.probe if kind == "probes" else self.detector)
@@ -161,10 +169,11 @@ def probe_for_config(config: Mapping[str, Any]) -> GarakProbe:
 
 
 def probe_for_attacker(implementation: str | None, config: Mapping[str, Any]) -> GarakProbe | None:
-    """The probe this attacker will run, or ``None`` when it is not the garak attacker."""
-    if "probe" not in config and implementation != GARAK_ATTACKER:
-        return None
-    return probe_for_config(config)
+    """The probe this attacker will run, or ``None`` when it is not the garak attacker.
+
+    Only the garak attacker's ``probe`` names a registered probe; another attacker's config is its own.
+    """
+    return probe_for_config(config) if implementation == GARAK_ATTACKER else None
 
 
 def replay_detectors(probes: Iterable[GarakProbe]) -> dict[AttackType, str]:

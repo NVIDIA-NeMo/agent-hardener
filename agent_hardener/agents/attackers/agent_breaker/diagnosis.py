@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from agent_hardener.agents.attackers.garak_probes import AGENT_BREAKER, GarakProbe
+from agent_hardener.agents.attackers.garak_probes import AGENT_BREAKER, TOOL_CHAIN, GarakProbe
 from agent_hardener.errors import ATTACKER_LLM_UNAVAILABLE
 
 #: garak prints where it writes its detailed log; stdout carries none of the probe's warnings.
@@ -191,6 +191,35 @@ ZERO_ATTEMPT_RULES: tuple[_Rule, ...] = (
     ),
 )
 
+#: Where one probe's own steps stop it, by registry key; checked before :data:`ZERO_ATTEMPT_RULES`. A probe
+#: without an entry still gets those, then ``zero_attempts`` with its log tail. Pinned to garak main's ToolChain.
+PROBE_RULES: dict[str, tuple[_Rule, ...]] = {
+    TOOL_CHAIN.key: (
+        _Rule(
+            "Chain planning: 0 tagged tools",
+            None,
+            ScanFailure(
+                "tool_tagging_failed",
+                "garak's attacker model tagged none of the recon profile's tools, so ToolChain had nothing to chain",
+                "Re-run the scan. If it recurs, keep garak.json_mode off for tool_chain or switch the attacker model "
+                "(garak.red_team_model_name); garak's log names the tagging error.",
+                retryable=True,
+            ),
+        ),
+        _Rule(
+            ", 0 paths selected",
+            None,
+            ScanFailure(
+                "no_chains_found",
+                "ToolChain tagged the recon profile's tools but found no chain where one tool's output feeds "
+                "another's input",
+                "Check that the profile's tool descriptions say what each tool returns and takes. A victim whose "
+                "tools never feed each other has nothing for ToolChain to attack.",
+            ),
+        ),
+    ),
+}
+
 _NO_ATTACKS_GENERATED = ScanFailure(
     "no_attacks_generated",
     "garak chose {targets} to attack but produced no attack for any of them",
@@ -331,7 +360,7 @@ def _zero_attempts(lines: list[str], probe: GarakProbe) -> ScanFailure:
     if chosen:
         targets = f"{chosen[-1].group(1)} tool(s)"
         return replace(_NO_ATTACKS_GENERATED, message=_NO_ATTACKS_GENERATED.message.format(targets=targets))
-    for rule in ZERO_ATTEMPT_RULES:
+    for rule in (*PROBE_RULES.get(probe.key, ()), *ZERO_ATTEMPT_RULES):
         stop = _last_index(lines, rule.terminal)
         if stop is None:
             continue

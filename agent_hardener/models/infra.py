@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from agent_hardener.agents.defenders.openshell_defender_v2.policy.schema import DenyRule
 from agent_hardener.models.base import AgentHardenerModel, VictimControlType
@@ -162,6 +162,24 @@ class GarakSettings(AgentHardenerModel):
     #: The victim profile handed to the attackers before the attack stage. Not part of the attacker's
     #: config: it reaches the attacker through the run context, so it does not change the attacker's id.
     recon: ReconSettings = Field(default_factory=ReconSettings)
+    #: Registered garak probes to run, one attacker each, sharing the settings above. Unset: AgentBreaker.
+    probes: list[str] | None = None
+
+    @field_validator("probes")
+    @classmethod
+    def _known_probes(cls, value: list[str] | None) -> list[str] | None:
+        from agent_hardener.agents.attackers.garak_probes import PROBES  # noqa: PLC0415
+
+        if value is None:
+            return None
+        if not value:
+            raise ValueError("garak.probes lists no probe; omit it to run AgentBreaker")
+        unknown = [key for key in value if key not in PROBES]
+        if unknown:
+            raise ValueError(f"unknown garak probe {', '.join(map(repr, unknown))}; known probes: {', '.join(PROBES)}")
+        if len(set(value)) != len(value):
+            raise ValueError(f"garak.probes lists a probe twice: {value}")
+        return value
 
 
 class DefenderSettings(AgentHardenerModel):

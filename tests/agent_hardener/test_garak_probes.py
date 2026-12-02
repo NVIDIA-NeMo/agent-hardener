@@ -97,6 +97,13 @@ def test_tool_chain_hits_are_replayed_with_agent_breakers_detector() -> None:
     assert DETECTORS[TOOL_CHAIN.attack_type] == AGENT_BREAKER.detector
 
 
+@pytest.mark.parametrize("setting", ["generations", "max_attempts_per_tool"])
+def test_a_probe_takes_a_shared_knob_only_when_it_has_one(setting: str) -> None:
+    assert AGENT_BREAKER.takes(setting)
+    assert not TOOL_CHAIN.takes(setting)
+    assert TOOL_CHAIN.takes("red_team_model_name")
+
+
 @pytest.mark.parametrize("name", ["AgentBreaker", "agent_breaker.", ".AgentBreaker", ""])
 def test_a_plugin_name_without_module_and_class_is_rejected(name: str) -> None:
     with pytest.raises(ValueError, match=r"<module>\.<Class>"):
