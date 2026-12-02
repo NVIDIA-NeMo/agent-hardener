@@ -58,12 +58,14 @@ Remove a PyPI install, in this order, each step checked [needs OK]:
 
 Never `apt install nemo`: that package is an unrelated file manager.
 
-Install. Flox provides the toolchain versions Helix needs:
+Install. Flox provides the toolchain versions Helix needs (its own uv, so the host's uv version doesn't matter on this
+path; an existing checkout whose `.venv` is out of date re-syncs itself on the first `flox -q activate`):
 - if `tools.flox` is false: install it as https://flox.dev/docs/install-flox/install says for the platform:
   macOS `brew install flox` (Helix's own CONTRIBUTING names it); Linux Flox's `.deb` or `.rpm` (its apt/dnf
   repository at downloads.flox.dev). It needs `sudo`: [needs OK] with passwordless sudo, otherwise part of the
   user's `sudo` hand-over. Then `hash -r` and check `command -v flox`;
-- uv must be 0.13.4 or newer, and `make bootstrap` fails on an older one: `uv self update` [auto]. If uv came
+- outside Flox (`make TOOLCHAIN=system bootstrap`), uv must be 0.13.4 or newer: `uv self update` [auto]. Inside
+  Flox, its own uv is used. If uv came
   from a package manager, upgrade it there instead.
 
 Clone it into the user's home (or where they keep code), and remember the path: every later `nemo` command runs
@@ -131,11 +133,15 @@ every war-game then hangs in `created`. If you started the services yourself in 
 command from step 2, that command is the evidence: skip this check. Otherwise check the running process itself:
 
 ```bash
-P=$(pgrep -f 'nemo services run' | head -n1)       # the wrapper that carries the flags, not a worker child
-[ -n "$P" ] || { echo "no 'nemo services run' process: ask the user how the services were started"; }
+P=$(lsof -t -iTCP:8080 -sTCP:LISTEN 2>/dev/null | head -n1)    # whoever owns the port, then up to the nemo process
+while [ -n "$P" ] && [ "$P" != 1 ] && ! ps -o args= -p "$P" | grep -q 'bin/nemo services run'; do P=$(ps -o ppid= -p "$P" | tr -d ' '); done
 ps -o args= -p "$P"                                  # must contain --controllers models,jobs and --host 0.0.0.0
-tr '\0' '\n' < /proc/"$P"/environ | grep -c '^NHX_STUDIO_PLATFORM_BASE_URL='   # 1 (Linux; on macOS ask the user how they started it)
 ```
+
+Don't use `pgrep -f 'nemo services run'`: it matches your own shell (its command line contains the pattern) and
+Helix services in other containers. The Studio URL lives in the process's environment, which you don't read
+(it can hold keys): if you didn't start the services yourself, ask the user whether their start command set
+`NHX_STUDIO_PLATFORM_BASE_URL`, or open Studio and look for the 404 / blank page.
 
 ### Restart services that are already running
 
@@ -224,10 +230,12 @@ Then, per group (the values come from providers.md):
 ```
 --attack-model <id>   --attack-base-url <url>   --attack-key-secret provider-key
 --analysis-model <id> --analysis-base-url <url> --analysis-key-secret provider-key
---safety-model <id>   --safety-base-url <url>   --safety-key-secret provider-key   (+ --defender guardrails --defender openshell)
+--safety-model <id>   --safety-base-url <url>   --safety-key-secret provider-key
 ```
 
-`--safety-model` only applies together with an explicit `--defender` selection. Without one, the run warns
+`--safety-model` only applies together with an explicit defender selection, which `init` doesn't take: after
+`init`, `nemo agent-hardener manifest set <name> --defender guardrails --defender openshell`, or `--defender` on
+`run`. Without one, the run warns
 `safety model … not applied: no defender selection` and keeps the default judge.
 
 A key exported in the shell that *started the services* overrides `~/.agent-hardener/.env` for every job.

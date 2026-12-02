@@ -126,7 +126,7 @@ macOS with Docker Desktop, Colima or OrbStack; Linux with Docker Engine or rootl
 containers; WSL2; and a remote Docker context. The minimums:
 - 16 GB memory, 50 GB free disk, and at least 8 GB for the Docker VM on macOS;
 - standalone: Python 3.11–3.13 (uv downloads one, so the system Python doesn't matter);
-- Helix: Python 3.12–3.14 and uv ≥ 0.13.4.
+- Helix: Python 3.12–3.14; Flox supplies the uv it needs.
 
 ## 2. Interview
 
@@ -289,7 +289,7 @@ checked" (a repair's hand-off too):
 - with a provider other than NVIDIA Build, standalone: that the example agent's own model is set in its manifest
   (`agent.env` `INFERENCE_BASE_URL`/`INFERENCE_MODEL`, example-run.md) when they run it;
 - on the Helix path with a provider other than NVIDIA Build: the exact `--attack-*`/`--analysis-*`/`--safety-*`
-  and `--defender` flags to pass to `nemo agent-hardener init` (providers.md). Setup has nowhere to store them
+  flags to pass to `nemo agent-hardener init`, and the `--defender` selection for `manifest set` (providers.md). Setup has nowhere to store them
   until a manifest exists;
 - the command that starts a war-game on their own agent. Standalone, that begins with
   `agent-hardener init --project-dir <agent> --secrets-file ~/.agent-hardener/.env …` and later runs with

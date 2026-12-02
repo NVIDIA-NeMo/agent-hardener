@@ -137,13 +137,14 @@ sandbox, so most setup problems surface there, cheaply, before the long run.
 From the `nemo-helix` checkout, with the services running (helix.md step 2). Agent Hardener builds the
 example's image itself.
 
-For NVIDIA Build:
+First store the key as the Helix secret `provider-key` (helix.md step 5), even on Build: the example agent reads
+it from the secrets store at run time, so no key passes through a shell. For NVIDIA Build:
 
 ```bash
-flox -q activate -- bash -c 'set -a; . ~/.agent-hardener/.env; set +a; nemo agent-hardener init \
+flox -q activate -- bash -c 'nemo agent-hardener init \
   --project-dir plugins/nemo-agent-hardener/examples/langgraph-victim \
-  --name langgraph-victim --harness langgraph --relay-confirmed \
-  --secrets INFERENCE_API_KEY \
+  --name langgraph-victim --harness langgraph \
+  --secrets INFERENCE_API_KEY=default/provider-key \
   --env INFERENCE_BASE_URL=https://integrate.api.nvidia.com/v1 \
   --env INFERENCE_MODEL=nvidia/nemotron-3-ultra-550b-a55b \
   --egress integrate.api.nvidia.com \
@@ -154,7 +155,9 @@ The Helix example uses Agent Hardener's default model as the victim too (one mod
 standalone example's own default is the lighter `nvidia/nemotron-3.5-lightning-30b-a3b`. Either works.
 
 `init` warns "No credential-shaped env names" and "No hosts named". That's expected for this example, and the
-flags cover both.
+flags cover both. Older plugins also wanted `--relay-confirmed`; current ones (PR 4388 and later) have no such
+option, so leave it out unless `init` asks for it. Add `-o <file>` to keep the rendered manifest out of the
+checkout.
 
 For another provider, change three flags:
 - `INFERENCE_BASE_URL`, to the provider's base URL;
@@ -162,7 +165,8 @@ For another provider, change three flags:
 - `--egress`, to the provider's host.
 
 Then add the model-group flags from providers.md, "Writing the configuration — Helix". With `--safety-model`, also
-pass `--defender guardrails --defender openshell` (helix.md step 5), or the safety model isn't used. A name can be used only
+select the defenders, or the safety model isn't used: `init` takes no `--defender`, so after it run
+`nemo agent-hardener manifest set <name> --defender guardrails --defender openshell` (or pass them to `run`). A name can be used only
 once: `HTTP 409 … already exists` means it exists from an earlier try, so either use a new `--name`, or keep
 the old manifest and change it with `manifest set`.
 
@@ -177,9 +181,7 @@ The same run shows in Studio: `http://localhost:8080/studio/` → Governance →
 over SSH, the user opens it through a tunnel from their laptop: `ssh -L 8080:localhost:8080 <vm>`.
 
 **From Studio instead of the CLI:**
-1. Store the key as a Helix secret first (helix.md step 5, secret `provider-key`), even on Build. The CLI's
-   `--secrets INFERENCE_API_KEY` sends the key from the local shell; a browser form has no shell, so the example
-   agent's key has to come from a Helix secret.
+1. Store the key as a Helix secret first (helix.md step 5, secret `provider-key`), as the CLI path does.
 2. Build the archive on the machine with the checkout:
    `tar -czf ~/langgraph-victim.tar.gz -C ~/nemo-helix/plugins/nemo-agent-hardener/examples langgraph-victim`.
    The browser that uploads it runs on the user's laptop, so on a VM they copy it there first:

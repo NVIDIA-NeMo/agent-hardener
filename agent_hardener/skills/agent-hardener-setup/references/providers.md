@@ -92,7 +92,8 @@ Free-tier details change: if a page or limit looks different, say so rather than
 |---|---|
 | Base URL | `https://inference-api.nvidia.com/v1` |
 | Key | `sk-…`. An `nvapi-` Build key does **not** work here (401) |
-| Attack / analysis / safety | `nvidia/nvidia/nemotron-3-ultra` (note the double `nvidia/nvidia/`) |
+| Attack | **not a Nemotron model here**: seen live (2026-12-02), `nemotron-3-ultra` and `nemotron-3.5-super-vl` on this endpoint refuse to write attack prompts, so garak gets none (`no_attacks_generated`). `nvidia/zai-org/glm-5.3-flash` wrote them, as did `nvidia/minimaxai/minimax-m3`, `nvidia/google/gemma-4-31b-it` and `nvidia/qwen/qwen3-5-397b-a17b` |
+| Analysis / safety | `nvidia/nvidia/nemotron-3-ultra` (note the double `nvidia/nvidia/`) |
 | Victim (example) | `nvidia/nvidia/nemotron-3.5-super-vl` |
 | Quirks | model ids are `nvidia/<vendor>/<name>`. Individual models go down for hours at a time: on a 408/504/timeout, try another model before blaming the key |
 
@@ -206,11 +207,12 @@ Stale exports are the usual reason a change "does nothing".
   ```
   --attack-model <m> --attack-base-url <url> --attack-key-secret <secret>
   --analysis-model <m> --analysis-base-url <url> --analysis-key-secret <secret>
-  --safety-model <m> --safety-base-url <url> --safety-key-secret <secret> --defender guardrails --defender openshell
+  --safety-model <m> --safety-base-url <url> --safety-key-secret <secret>
   ```
+  and the defenders on `manifest set` or `run` (not `init`): `--defender guardrails --defender openshell`.
   The `--attack-*` flags set both garak models, red-team and detector, so on Helix there is no separate detector
   setting to forget.
-- Victim: `init` takes `--env INFERENCE_BASE_URL=… --env INFERENCE_MODEL=…`, `--secrets INFERENCE_API_KEY`
+- Victim: `init` takes `--env INFERENCE_BASE_URL=… --env INFERENCE_MODEL=…`, `--secrets INFERENCE_API_KEY=default/<secret>`
   and `--egress <provider host>`. `manifest set --env` *replaces* the whole env map, so pass every `--env` again.
 
 ## Switching provider (for example after a key of the wrong kind)
