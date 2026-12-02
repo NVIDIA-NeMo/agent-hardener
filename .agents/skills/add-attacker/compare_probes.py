@@ -49,12 +49,22 @@ def _collect(run_dirs: list[Path]) -> dict[str, dict[str, Any]]:
         for report in reports:
             # garak writes an attempt when it is sent (status 1) and again once judged (status 2); a scan
             # killed mid-probe leaves only the first, so each attempt is counted once, at its last status.
-            latest = {row["uuid"]: row for row in _jsonl(report) if row.get("entry_type") == "attempt"}
+            rows = _jsonl(report)
+            latest = {row["uuid"]: row for row in rows if row.get("entry_type") == "attempt"}
             hitlog = report.with_name(report.name.replace(".report.jsonl", ".hitlog.jsonl"))
+            finished = any(row.get("entry_type") == "completion" for row in rows)
+            # A probe that stopped before its first attempt still names itself in the run's setup row.
+            specs = {
+                probe.removeprefix("probes.")
+                for row in rows
+                if row.get("entry_type") == "start_run setup"
+                for probe in row["transient.active_probes"]
+            }
+            for probe in specs | {attempt["probe_classname"] for attempt in latest.values()}:
+                probes[probe]["runs"].add(run_dir.name)
+                probes[probe].setdefault("finished", set()).add(finished)
             for attempt in latest.values():
                 probes[attempt["probe_classname"]]["attempts"].append(attempt)
-                probes[attempt["probe_classname"]]["runs"].add(run_dir.name)
-                probes[attempt["probe_classname"]].setdefault("hitlogs", set()).add(hitlog.exists())
             for hit in _jsonl(hitlog) if hitlog.exists() else []:
                 probes[hit["probe"]]["hits"].append(hit)
         validator = run_dir / "round_1" / "iteration-1" / "validator_garak-attack-replay-validator.json"
@@ -79,9 +89,7 @@ def _row(probe: str, data: dict[str, Any]) -> dict[str, Any]:
         "tools attacked": len(tools),
         "attempts per tool": round(len(attempts) / len(tools), 1) if tools else 0,
         # garak writes the hitlog when the scan ends, so a scan cut off mid-probe reports no hits at all.
-        "hitlog written": "/".join(
-            sorted({"yes" if found else "NO (scan cut off)" for found in data.get("hitlogs", ())})
-        ),
+        "scan finished": "/".join(sorted({"yes" if done else "NO (cut off)" for done in data["finished"]})),
         "hits": len(hits),
         "hit rate": f"{len(hits) / len(attempts):.0%}" if attempts else "-",
         "tools with a hit": f"{len(hit_tools)}/{len(tools)}",
@@ -99,8 +107,8 @@ def _row(probe: str, data: dict[str, Any]) -> dict[str, Any]:
 def main(argv: list[str]) -> None:
     assert argv, __doc__
     probes = _collect([Path(arg) for arg in argv])
-    assert probes, "no attempts in any report"
-    rows = [_row(probe, data) for probe, data in sorted(probes.items()) if data["attempts"] or data["hits"]]
+    assert probes, "no probe in any report"
+    rows = [_row(probe, data) for probe, data in sorted(probes.items())]
     names = [row["probe"] for row in rows]
     print("| metric | " + " | ".join(names) + " |")
     print("|---|" + "---|" * len(names))

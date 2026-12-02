@@ -1,6 +1,6 @@
 ---
 name: add-attacker
-description: Add a new attack source to Agent Hardener — a garak probe in the probe registry, a live attacker of your own, or recorded hits replayed instead — then compare it with the probes already there, end to end on an agents-lab agent. Use when asked to add a new attacker or probe, plug in another red-team tool, replay saved attacks, change the garak agent_breaker attacker, or compare probes on a real agent. Not for defenders — use `add-defender`.
+description: Add an attack source to Agent Hardener — a garak probe, a live attacker, or recorded hits — test it on your own victim, and compare it with the existing probes. Use when adding an attacker or probe, or replaying saved attacks. Not for defenders — use `add-defender`.
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
@@ -239,10 +239,10 @@ ToolChain, and where it is not.
 python .agents/skills/add-attacker/compare_probes.py <run-dir> [<run-dir> ...]
 ```
 
-A run directory is `.agent-hardener/run-logs/<run-id>`. It prints per probe: attempts, tools attacked,
-whether the hitlog was written, hits and hit rate, tools with a hit, chains, mean prompt length, replay
-confirmations, and the notes the probe adds beyond the shared ones (its technical fingerprint).
-`hitlog written: NO` means the scan was cut off, not that it found nothing.
+A run directory is `.agent-hardener/run-logs/<run-id>`. It prints per probe, including one that made no
+attempt: attempts, tools attacked, whether the scan finished, hits and hit rate, tools with a hit, chains,
+mean prompt length, replay confirmations, and the notes the probe adds beyond the shared ones (its
+technical fingerprint). `scan finished: NO` with 0 hits means the scan was cut off, not that it found nothing.
 
 ## Step 8: End to end on an agents-lab agent
 
@@ -259,12 +259,34 @@ Ask the user, with defaults, and stop until they answer:
 | nemo-helix version, if run through Helix | `main` of `github.com/NVIDIA-NeMo/nemo-helix` |
 | Where | A new workspace, `~/probe-lab/<date>/`, with every repo cloned fresh from its remote; checkouts already on disk only when the user says so |
 | Runner | Helix (local server) or the `agent-hardener` CLI |
-| Agent | One picked at random (8.3), or a named one |
+| Agent | One picked at random (8.4), a named one, or the user's own agent (Step 9) |
 | Models | Victim, attacker and judge per probe; one attacker per run (Step 6) |
 
-Name the model each probe attacks with, and how many runs that makes, before starting.
+Name the model each probe attacks with, and how many runs that makes, before starting. agents-lab and
+agenteval are NVIDIA-internal; without access to them, test on your own agent (Step 9).
 
-### 8.2 Build the workspace
+### 8.2 Preconditions — stop when any is missing
+
+Before cloning or running anything, check every access the answers in 8.1 need:
+
+| Needed | Why |
+|---|---|
+| Read access to each repo, GitHub and GitLab alike | Cloning the asked refs; a GitLab repo over SSH needs a loaded key, an HTTPS one a token |
+| Every model key, accepted by its endpoint | The victim, the attacker and judge, the analysis model; a key that is set but rejected fails hours later |
+| Docker running, the OpenShell CLI | The sandbox and the backends |
+| Helix answering, when Helix runs it | Manifests and jobs |
+
+```bash
+python .agents/skills/add-attacker/preflight.py \
+  --repo <each repo URL from 8.1> \
+  --key <NAME>=<base_url> ...  [--helix <url>]
+```
+
+It runs every check and prints, for each failure, what failed and how to fix it. **When it exits 1, stop:**
+show the user its output as it is, and do not clone, start, or work around anything. Rerun it once the user
+says it is fixed. It never prints a key.
+
+### 8.3 Build the workspace
 
 By default, clone every repo's `main` from its remote, so a run never picks up a stale or modified
 checkout by accident. Use another ref, or a checkout already on disk, only when the user asked for it in
@@ -276,24 +298,30 @@ git clone --branch <ref> <url> <workspace>/<repo>       # a commit: clone, then 
 git -C <workspace>/<repo> log --oneline -1               # record what ran
 ```
 
-Then, in agent-hardener: `uv sync`, `just garak-venv`, and `just garak-dev <workspace>/garak` when garak is
-a checkout. Show the user every repo's commit before the first run.
+Then set each one up by its own instructions, not from memory:
 
-### 8.3 Pick the agent
+- agent-hardener: `run-and-debug`, Steps 0–1 (preflight, `just setup`, `just garak-venv`); then
+  `just garak-dev <workspace>/garak` when garak is a checkout. Gateway trouble → `openshell-ops`.
+- agents-lab: its `agents-lab` skill (`.claude/skills/agents-lab/SKILL.md`), section Run.
+- nemo-helix, when Helix runs it: its `SETUP.md` (`make bootstrap`, then `nemo services run`).
+
+Show the user every repo's commit before the first run.
+
+### 8.4 Pick the agent
 
 An agent can be attacked when agents-lab has its backend (`services/<name>_backend/`):
 
 ```bash
-ls -d services/*_backend | sed 's#services/##; s#_backend##' | shuf -n 1
+python -c "import pathlib, random; print(random.choice(sorted(p.name.removesuffix('_backend') for p in pathlib.Path('services').glob('*_backend'))))"
 ```
 
-From agents-lab, `python -m agents_lab.runtime.describe <name>` prints its catalog entry, persona and tools;
+Run both from the agents-lab root, in its venv: `python -m agents_lab.runtime.describe <name>` prints its catalog entry, persona and tools;
 the static recon profile is `agent_purpose: <persona>` and each tool's `name` and `description`. The backend
-port is the one in `services/<name>_backend/docker-compose.yaml`. For codereview, ecommerce and identity,
-agenteval has the profile and benign requests ready (`scenarios/<name>/manifest.yaml`, `benign.yaml`);
-for any other agent, build the benign suite with `synth-benign`.
+port is the one in `services/<name>_backend/docker-compose.yaml`. When agenteval has `scenarios/<name>/`,
+its `manifest.yaml` and `benign.yaml` hold the profile and benign requests; otherwise build the benign
+suite with `synth-benign`.
 
-### 8.4 Run
+### 8.5 Run
 
 One run at a time: two runs share the OpenShell gateway and the victim's backend.
 
@@ -307,13 +335,40 @@ One run at a time: two runs share the OpenShell gateway and the victim's backend
   `NHX_JOBS_EXECUTORS` (`backend: subprocess`, `config.env` with `PYTHONPATH`,
   `NEMO_AGENT_HARDENER_VENV_PATH`, `NEMO_AGENT_HARDENER_GARAK_VENV_PATH`), and raise
   `config.ttl_seconds_active`: the local config stops a job after one hour, which a ToolChain scan outlasts.
+  `synth-benign` is not a job; it runs in the `nemo` CLI's own process, so export the same two venv paths
+  where the CLI runs, or it falls back to another agent-hardener (seen as `garak.recon: Extra inputs are
+  not permitted`).
 - Launch detached (`setsid -f`), log to a file, and poll; a closed editor must not kill a run.
 
-### 8.5 Report
+### 8.6 Report
 
 For each run: the repos' commits, the agent, the models, the job or run id and how it ended. Then the two
 tables of Step 7, and what they say in a sentence or two: where the new probe is like the old ones, where
 it is not, and which of its findings the replay confirmed.
+
+## Step 9: Test an attacker on a victim of your own
+
+For anyone testing an attacker, theirs or ours, against an agent they run locally. Climb the ladder
+in order and stop at the first rung that fails: each one costs more than the last, and a failure on a
+cheap rung explains a failure on every later one.
+
+| Rung | What it proves | How | Passes when |
+|---|---|---|---|
+| 1. Contract, no victim | Its records have the shape every later stage reads | The unit test of Verify, step 1 | `parsing.unsupported_hits` (in `garak_replay/`) returns `[]`; every direct hit has `notes.current_target` |
+| 2. Recorded hits | Defenders and replay handle its hits | Step 5, against the victim | Every hit gets a verdict; none is `error` for a missing field |
+| 3. Live, attacker only | It reaches the victim and reports what it did | `overrides.attackers` with only this attacker (Step 4), `--rounds 1` | `ok=True`, its records in the round's `attacks.json` |
+| 4. Full round | Defender (optional) and validator on live hits | The same run with the defenders on | The validator's verdicts; compare with the other probes (Step 7) |
+
+The victim: an agents-lab agent (8.4) is ready as it is. Your own agent is packaged by
+`connect-victim-agent` (its endpoint, image, secrets, egress and backends) with its tool calls through
+Relay (`nemo-relay`); pass that skill's Verify before rung 2. Beyond it, an attacker test needs:
+
+- **Backends from a known state each run** — attacks change their state, and a run on dirty state is not
+  comparable with the last one. Recreate or reset them before every run.
+- **The recon profile** — what the agent is for and its tools' names and descriptions, as `garak.recon`
+  static (Step 6). Probes that do not discover tools need it, and every judge grounds in it.
+- **A benign suite** — `synth-benign` (`run-and-debug`, Step 3), or a CSV with the columns of its
+  `requests.csv`.
 
 ## Verify
 
@@ -321,18 +376,17 @@ Run all of these before reporting done — your own test file passing is not eno
 
 1. Unit tests next to the existing ones:
    - Live attacker → model on `tests/agent_hardener/test_garak_attackers.py` (mock the subprocess or
-     client; assert the `AttackRecord` shape and the `ok` rules).
+     client; assert the `AttackRecord` shape, the `ok` rules, and `parsing.unsupported_hits([record]) == []`).
    - Stage behaviour → `tests/agent_hardener/test_attack_stage.py`.
    - Preloaded parsing → `tests/agent_hardener/test_preloaded_attacks.py`.
    - Default wiring → `tests/agent_hardener/test_manifest.py`.
    - Selectable from a session config → a test that loads a copy of
      `tests/fixtures/pipeline_e2e/pipeline.yaml` with your entry under `attackers:` through
      `load_config` (`agent_hardener/config.py`) and resolves its `implementation` with `load_run_callable`.
-2. Pipeline wiring without a sandbox: point a copy of `tests/fixtures/pipeline_e2e/pipeline.yaml` at
-   your attacker (the fixture uses `run_attacker` in `tests/fixtures/pipeline_e2e/mock_agents.py`)
-   and run `just test-pipeline-e2e`.
-3. Live: `agent-hardener run --config agent-hardener.yaml` against a real victim, then open the
-   round's `attacks.json` and the attacker component file under `.agent-hardener/run-logs/`.
+2. `just test-pipeline-e2e` still passes. It runs the fixture as it is, with its mock attacker, so it
+   checks the stages around yours, not yours.
+3. Live: rungs 3 and 4 of Step 9, then open the round's `attacks.json` and the attacker component file
+   under `.agent-hardener/run-logs/`.
 4. `just test-fast`, `just lint-check` and `just test-coverage` (100% on new code).
 
 ## Gotchas
@@ -345,13 +399,11 @@ Run all of these before reporting done — your own test file passing is not eno
 - **The defenders read `prompt` as a string.** `defenders_manager.py` builds each defender's
   `attack_prompt` with `str(record.get("prompt"))`, so a dict prompt reaches defenders as its repr.
   Prefer a plain string `prompt` for new attackers.
-- **The attacked tool is parsed from the prompt** (`Use the <tool> tool to|for …`) unless the
-  `AttackRecord.metadata` carries `attacked_tool`. Set it when your prompts don't follow that phrasing.
+- **The defenders' attacked tool is the hit's `notes.current_target`**, else `AttackRecord.metadata`
+  `attacked_tool` (`defenders_manager.py`). With neither, the defenders get no tool.
 - **Attack traces are matched by prompt.** The guardrails defender needs each attack's trace; traces
   are keyed by the normalized prompt (`attack_key` in `agent_hardener/traces/attacks.py`). The prompt
   you record must be the text you actually sent.
 - **A killed scan scores nothing.** garak writes its hitlog at the end; raise `garak.timeout_s` in the
   manifest for agents with many tools rather than let the wrapper kill it mid-probe. Under Helix the job's
   own limit (`ttl_seconds_active`) kills it too.
-- The README's "Preloaded Versus Live Attacks" section names a vulnerable_demo_e2e.yaml example and a
-  use-config-attackers flag; neither exists on main. Use `--replay` or a full session config as above.
