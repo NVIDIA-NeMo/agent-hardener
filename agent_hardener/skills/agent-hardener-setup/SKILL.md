@@ -24,7 +24,8 @@ probe, skip the interview, then standalone.md "Upgrading an existing install" or
 
 **Something already installed is broken** ("my run is stuck", "doctor is red", "401 since yesterday")? Skip the
 interview. Run the probe (step 1), then go straight to [references/troubleshooting.md](references/troubleshooting.md),
-and re-run the matching step 5 checks afterwards. Don't offer the example run unless the user asks.
+and afterwards re-run the step 5 rows the fix touched. A probe from earlier in this session covers the rows it
+didn't touch. Don't offer the example run unless the user asks.
 
 ## How to work
 
@@ -178,7 +179,8 @@ Check the example agent's model here too, even before the user decides about the
 request, and a model that's down is the most common first failure of that run.
 
 `200` is the only pass. If a 404 comes from a wrong model id, fix the id everywhere it is set (`AGENT_HARDENER_MODEL`,
-both `GARAK_*_MODEL_NAME`, a `garak-scan.yaml`). A `NOTE` line about `max_completion_tokens` means Agent Hardener's own preflight will
+both `GARAK_*_MODEL_NAME`, a `garak-scan.yaml`). Off Build, also add the two `GARAK_DETECTOR_*` lines if they are
+missing (providers.md, "Detector"). A `NOTE` line about `max_completion_tokens` means Agent Hardener's own preflight will
 reject that model, even though the check passed. After a 403 or 404, add `--list` to see the model ids this key
 can reach, and offer the user one of those. Say that a model other than the ones providers.md names is an
 untested combination. [references/providers.md](references/providers.md) maps 401,

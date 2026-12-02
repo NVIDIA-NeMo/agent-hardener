@@ -78,7 +78,8 @@ Ubuntu 24.04 arm64 (aarch64) EC2 instance, 32 GB, SSH session, user `ubuntu` wit
   "env_file": "/home/u/.agent-hardener/.env",
   "env_file_keys": null,
   "env_file_empty_keys": null,
-  "shell_exports": null
+  "shell_exports": null,
+  "state_owned_by_root": false
  },
  "ports": {
   "8000": "free",
@@ -88,7 +89,8 @@ Ubuntu 24.04 arm64 (aarch64) EC2 instance, 32 GB, SSH session, user `ubuntu` wit
  "network": {
   "http_proxy": null,
   "https_proxy": null,
-  "no_proxy": null
+  "no_proxy": null,
+  "package_index": null
  }
 }
 ```

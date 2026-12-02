@@ -59,7 +59,8 @@ Ubuntu 24.04, standalone setup done; ~/.agent-hardener/.env has INFERENCE_API_KE
   "python3": "3.12.3",
   "flox": false,
   "curl": true,
-  "git": true
+  "git": true,
+  "sudo": "password"
  },
  "helix": {
   "nemo_bin": null,
@@ -75,7 +76,8 @@ Ubuntu 24.04, standalone setup done; ~/.agent-hardener/.env has INFERENCE_API_KE
   "env_file": "/home/u/.agent-hardener/.env",
   "env_file_keys": "INFERENCE_API_KEY AGENT_HARDENER_BASE_URL AGENT_HARDENER_MODEL GARAK_RED_TEAM_MODEL_NAME GARAK_RED_TEAM_MODEL_URI",
   "env_file_empty_keys": null,
-  "shell_exports": null
+  "shell_exports": null,
+  "state_owned_by_root": false
  },
  "ports": {
   "8000": "free",
@@ -85,7 +87,8 @@ Ubuntu 24.04, standalone setup done; ~/.agent-hardener/.env has INFERENCE_API_KE
  "network": {
   "http_proxy": null,
   "https_proxy": null,
-  "no_proxy": null
+  "no_proxy": null,
+  "package_index": null
  }
 }
 ```

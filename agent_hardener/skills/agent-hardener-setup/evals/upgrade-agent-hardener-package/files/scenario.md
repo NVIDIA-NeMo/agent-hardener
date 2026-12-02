@@ -59,7 +59,8 @@ Ubuntu 24.04. ~/.agent-hardener/venv with nvidia-agent-hardener 0.0.18 (pin v0.1
   "python3": "3.12.3",
   "flox": false,
   "curl": true,
-  "git": true
+  "git": true,
+  "sudo": "password"
  },
  "helix": {
   "nemo_bin": null,
@@ -75,7 +76,8 @@ Ubuntu 24.04. ~/.agent-hardener/venv with nvidia-agent-hardener 0.0.18 (pin v0.1
   "env_file": "/home/u/.agent-hardener/.env",
   "env_file_keys": "INFERENCE_API_KEY",
   "env_file_empty_keys": null,
-  "shell_exports": null
+  "shell_exports": null,
+  "state_owned_by_root": false
  },
  "ports": {
   "8000": "free",
@@ -85,7 +87,8 @@ Ubuntu 24.04. ~/.agent-hardener/venv with nvidia-agent-hardener 0.0.18 (pin v0.1
  "network": {
   "http_proxy": null,
   "https_proxy": null,
-  "no_proxy": null
+  "no_proxy": null,
+  "package_index": null
  }
 }
 ```

@@ -13,7 +13,7 @@ over a local socket.
 |---|---|---|
 | Memory | 16 GB (32 GB recommended) | the sandboxed agent alone takes about 8 GB, plus the attacker, plus Helix on that path |
 | Docker memory (macOS VM) | at least 8 GB | an undersized VM OOM-kills the agent mid-attack, and attacks then look "unblocked" when the agent simply died |
-| Free disk | 50 GB | the attacker's environment is about 2–6 GB, Helix about 2 GB, and every run adds images and logs |
+| Free disk | 50 GB | the attacker's environment is about 2–6 GB, Helix about 2 GB, and every run adds images and logs. Below 50 GB, warn and go on. Below 10 GB, stop: the image build fails |
 | CPU | Linux: x86_64 or arm64. macOS: Apple Silicon only | OpenShell publishes no Intel macOS build (probe `blockers`: `intel-macos`); see "Intel Mac" below |
 | Python | standalone 3.11–3.13; Helix 3.12–3.14 | the package's own supported range. uv installs one, so the system Python doesn't matter |
 | glibc (Linux) | 2.28 or newer | OpenShell's packages need it: CentOS/RHEL 7 and Ubuntu 18.04 are too old (probe `host.glibc`) |

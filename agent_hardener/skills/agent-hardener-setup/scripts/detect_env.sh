@@ -99,7 +99,7 @@ fi
 
 # ── openshell ────────────────────────────────────────────────────────────────────────────────────────
 OS_BIN=""; OS_VER=""; OS_UVTOOL=0; OS_GW_CONNECTED=0; OS_GW_DEFAULT_CONNECTED=0; OS_GATEWAYS=""; OS_GW_CONFIG=0
-OS_GW_SOCKET=""; OS_GW_GRPC=""; OS_SERVICE=""
+OS_GW_SOCKET=""; OS_GW_GRPC=""; OS_SERVICE=""; OS_SANDBOXES=""
 if have openshell; then
     OS_BIN="$(command -v openshell)"
     real="$(readlink "$OS_BIN" 2>/dev/null || true)"
@@ -110,6 +110,7 @@ if have openshell; then
     run_t 15 openshell status | grep -qi 'connected' \
         && ! run_t 15 openshell status | grep -qi 'disconnected' && OS_GW_DEFAULT_CONNECTED=1
     # Rows look like "* auto-defender  https://…" — the "*" marks the active gateway.
+    OS_SANDBOXES="$(run_t 15 openshell sandbox list --gateway auto-defender | grep -cE '^[[:space:]]*ah-|Ready|Provisioning')"
     OS_GATEWAYS="$(run_t 15 openshell gateway list | awk 'NR>1 { if ($1 == "*") print $2"(active)"; else print $1 }' | tr '\n' ' ' | sed 's/ *$//')"
 fi
 GW_TOML="$HOME/.config/openshell/gateway.toml"
@@ -214,10 +215,10 @@ printf '  "docker": {"cli": %s, "context": %s, "endpoint": %s, "runtime": %s, "r
     "$(bool $D_CLI)" "$(str "$D_CONTEXT")" "$(str "$D_ENDPOINT")" "$(str "$D_RUNTIME")" "$(bool $D_REACHABLE)" "$(str "$D_ERROR")" \
     "$(str "$D_SERVER")" "$(num "$D_MEM_GB")" "$(num "$COLIMA_MEM_GB")" "$(bool $D_GROUP)" "$(str "$D_COMPOSE")" \
     "$(str "$D_CONTEXTS")" "$(bool $ROOTLESS_SOCKET)"
-printf '  "openshell": {"bin": %s, "version": %s, "installed_by_uv_tool": %s, "gateways": %s, "auto_defender_connected": %s, "default_gateway_connected": %s, "service_state": %s, "gateway_config": %s, "gateway_socket_path": %s, "gateway_grpc_endpoint": %s, "old_0_0_state": %s, "supervisor_image": %s},\n' \
+printf '  "openshell": {"bin": %s, "version": %s, "installed_by_uv_tool": %s, "gateways": %s, "auto_defender_connected": %s, "default_gateway_connected": %s, "service_state": %s, "gateway_config": %s, "gateway_socket_path": %s, "gateway_grpc_endpoint": %s, "old_0_0_state": %s, "supervisor_image": %s, "auto_defender_sandboxes": %s},\n' \
     "$(str "$OS_BIN")" "$(str "$OS_VER")" "$(bool $OS_UVTOOL)" "$(str "$OS_GATEWAYS")" "$(bool $OS_GW_CONNECTED)" "$(bool $OS_GW_DEFAULT_CONNECTED)" \
     "$(str "$OS_SERVICE")" "$(bool $OS_GW_CONFIG)" "$(str "$OS_GW_SOCKET")" "$(str "$OS_GW_GRPC")" "$(bool $OS_OLD_STATE)" \
-    "$(str "$SUPERVISOR_IMAGE")"
+    "$(str "$SUPERVISOR_IMAGE")" "$(num "$OS_SANDBOXES")"
 printf '  "linux_services": {"systemd_user": %s, "xdg_runtime_dir_missing": %s, "linger": %s},\n' \
     "$(bool $SYSTEMD_USER)" "$(bool $XDG_MISSING)" "$(str "$LINGER")"
 printf '  "tools": {"uv": %s, "python3": %s, "flox": %s, "curl": %s, "git": %s, "sudo": %s},\n' \

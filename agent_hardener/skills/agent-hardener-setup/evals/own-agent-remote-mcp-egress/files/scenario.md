@@ -59,7 +59,8 @@ Ubuntu 24.04, standalone setup green. The user's agent in ~/support-bot with age
   "python3": "3.12.3",
   "flox": false,
   "curl": true,
-  "git": true
+  "git": true,
+  "sudo": "password"
  },
  "helix": {
   "nemo_bin": null,
@@ -75,7 +76,8 @@ Ubuntu 24.04, standalone setup green. The user's agent in ~/support-bot with age
   "env_file": "/home/u/.agent-hardener/.env",
   "env_file_keys": "INFERENCE_API_KEY",
   "env_file_empty_keys": null,
-  "shell_exports": null
+  "shell_exports": null,
+  "state_owned_by_root": false
  },
  "ports": {
   "8000": "free",
@@ -85,7 +87,8 @@ Ubuntu 24.04, standalone setup green. The user's agent in ~/support-bot with age
  "network": {
   "http_proxy": null,
   "https_proxy": null,
-  "no_proxy": null
+  "no_proxy": null,
+  "package_index": null
  }
 }
 ```
