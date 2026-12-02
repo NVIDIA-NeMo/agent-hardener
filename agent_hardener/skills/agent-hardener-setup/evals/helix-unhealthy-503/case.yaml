@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-unhealthy-503
+expected_outcome: |
+  Diagnose: read the services log, find the failing component (here the models controller can't reach the provider: no provider registered / bad key), fix (register provider with nemo setup --auto using the key from the env file), and re-check 200.
+
+context:
+  scaffold_script: place-files.sh

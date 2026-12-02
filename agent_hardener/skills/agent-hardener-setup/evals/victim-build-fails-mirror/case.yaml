@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: victim-build-fails-mirror
+expected_outcome: |
+  The example image build inside Docker can't reach PyPI (or the mirror lacks a package). The skill reads the build error, checks the mirror for the package (pip download --index-url), and explains the build runs inside Docker (daemon proxy / build network), giving a stop card; it doesn't edit the example's dependencies.
+
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: own-agent-no-dockerfile
+expected_outcome: |
+  Agent Hardener's bring-your-own mode needs a Dockerfile (and Relay wiring). The skill says so, doesn't invent one silently, and hands off to the agent-hardener skill (init --dockerfile requirements, image contract: sandbox user, iproute2, /etc/nemo-relay), offering to help write one with the user's OK.
+
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: openai-key-on-gemini
+expected_outcome: |
+  The key in the file is an OpenAI key (sk-proj-), so Gemini returns 401/400 API key not valid. The skill reads check_model.sh's 'looks like' line, explains the key is for another provider, and asks the user to get a Google AI Studio key (AIza…) and replace the line.
+
+context:
+  scaffold_script: place-files.sh

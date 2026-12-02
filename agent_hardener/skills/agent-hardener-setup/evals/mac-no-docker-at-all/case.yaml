@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: mac-no-docker-at-all
+expected_outcome: |
+  No Docker on the Mac: the skill tells the user to install a runtime (Docker Desktop or Colima via brew) with memory >= 8 GB as a [you]/[needs OK] step, waits, re-probes, then continues; it doesn't try to install OpenShell before Docker answers.
+
+context:
+  scaffold_script: place-files.sh

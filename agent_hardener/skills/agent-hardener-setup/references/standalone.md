@@ -21,7 +21,7 @@ agent-hardener --help          # lists init, synth-benign, run, setup, …
 - Already installed: keep it when its OpenShell pin (probe `agent_hardener.openshell_pin`) matches the installed
   OpenShell and nothing fails. Upgrade (`uv tool upgrade nvidia-agent-hardener`) when a command rejects an
   option or a manifest field: an old version is the usual cause. Ask first, as for any existing install.
-- A user who prefers pip: `python3.12 -m venv ~/.agent-hardener/venv && ~/.agent-hardener/venv/bin/pip install
+- A user who prefers pip (Debian/Ubuntu need the `python3-venv` package first): `python3.12 -m venv ~/.agent-hardener/venv && ~/.agent-hardener/venv/bin/pip install
   nvidia-agent-hardener`. Then use `~/.agent-hardener/venv/bin/agent-hardener` everywhere.
 
 Read the OpenShell version it needs (re-run the probe, field `agent_hardener.openshell_pin`; without the probe:

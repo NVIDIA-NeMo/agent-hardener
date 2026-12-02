@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: mac-rancher-desktop
+expected_outcome: |
+  Rancher Desktop with dockerd works like Docker Desktop for the gateway (host alias resolution, grpc_endpoint written by setup). The skill checks the active context is rancher-desktop, memory >= 8 GB (Rancher Desktop → Preferences → Virtual Machine), and proceeds.
+
+context:
+  scaffold_script: place-files.sh

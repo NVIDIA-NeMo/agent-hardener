@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: standalone-to-helix
+expected_outcome: |
+  Adding Helix on top of standalone: OpenShell, the auto-defender gateway, garak env and ~/.agent-hardener/.env are reused; Helix is installed from source and its services started; nemo agent-hardener setup keeps the existing key. Nothing standalone is removed.
+
+context:
+  scaffold_script: place-files.sh

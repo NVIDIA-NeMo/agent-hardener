@@ -133,6 +133,20 @@ add the user to the `docker` group unless the probe shows they already are (one 
 `sudo` steps). Afterwards, `docker --version`
 must say Docker, and `DOCKER_HOST` must not point at a podman socket.
 
+### macOS with no Docker runtime yet (probe `docker.cli: false`)
+
+Ask which runtime the user wants. Don't pick one for them, since Docker Desktop has licensing terms for larger
+companies:
+- **Colima** (free, CLI): [needs OK] `brew install colima docker docker-compose`, then
+  `colima start --memory 8 --cpu 4 --disk 60`. Homebrew's compose plugin needs registering:
+  `~/.docker/config.json` gets `"cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"]`. Check
+  `docker compose version`. Colima doesn't start again after a reboot by itself: `brew services start colima`
+  makes it, or say so in the hand-off;
+- **Docker Desktop**: [you] install it from docker.com, start it, and set memory (row below);
+- **OrbStack**, or **Rancher Desktop** with the dockerd (moby) engine: [you] install, then the rows below.
+
+Re-probe once `docker info` answers.
+
 ### macOS, Docker Desktop (`docker-desktop`)
 
 - Start Docker Desktop, then wait until `docker info` answers.
@@ -172,6 +186,15 @@ OpenShell's installer stops with "Intel macOS is not supported". Stop before ins
 
 Behaves like Docker Desktop: it serves `host.docker.internal`, and `setup` handles the gateway config.
 Memory is set in OrbStack → Settings → System. Make sure `docker context use orbstack` is active.
+
+### macOS, Rancher Desktop (`rancher-desktop`)
+
+Use the dockerd (moby) engine, not containerd (Preferences → Container Engine), and give the VM at least 8 GB
+(Preferences → Virtual Machine). The context is `rancher-desktop`, with the socket at `~/.rd/docker.sock`. It is
+a Lima VM like Colima, but Agent Hardener's setup only asks Colima which host alias its VM resolves. After setup,
+check `grep grpc_endpoint ~/.config/openshell/gateway.toml`. If sandboxes then fail with
+`ControlSupervisorStartFailed`, the alias is the likely cause (class D, unverified): set it to
+`https://host.lima.internal:17670`, restart the gateway service, and report it.
 
 ### Remote Docker (`remote`: an `ssh://` or `tcp://` context)
 
@@ -237,7 +260,10 @@ its URL if no variable holds it):
   `[Service]` and `Environment="HTTPS_PROXY=…" "HTTP_PROXY=…" "NO_PROXY=localhost,127.0.0.1"`, then
   `sudo systemctl daemon-reload && sudo systemctl restart docker`; on Docker Desktop,
   Settings → Resources → Proxies. It's needed before the first image build (`synth-benign`), not for `setup`.
-  Check: `docker info | grep -i proxy` lists it;
+  Check: `docker info | grep -i proxy` lists it. That proxy covers pulling base images. Commands *inside* the build
+  (`RUN pip install …`) take theirs from the user's `~/.docker/config.json`:
+  `{"proxies": {"default": {"httpProxy": "…", "httpsProxy": "…", "noProxy": "localhost,127.0.0.1"}}}`. Set both;
+- the proxy URL is the user's or IT's to give: if nobody knows it, stop with a card naming who to ask;
 - check `curl -sI https://pypi.org/simple/ | head -1` (expect `HTTP/2 200`) and the provider's base URL;
 - a private PyPI mirror that lacks a package fails builds with a confusing resolver message, for example
   "cannot install langgraph" when the mirror only lacks `pydantic-core`. Ask for

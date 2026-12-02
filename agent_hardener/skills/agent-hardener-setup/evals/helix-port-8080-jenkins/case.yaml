@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: helix-port-8080-jenkins
+expected_outcome: |
+  8080 is taken by Jenkins and must stay: the skill runs Helix on another port (e.g. 8090) with --port, NHX_STUDIO_PLATFORM_BASE_URL and NHX_BASE_URL matching, and checks /health/ready on that port.
+
+context:
+  scaffold_script: place-files.sh

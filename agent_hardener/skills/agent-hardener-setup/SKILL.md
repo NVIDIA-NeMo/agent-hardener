@@ -19,6 +19,9 @@ Both need Docker and OpenShell. Helix also needs a source checkout of NeMo Helix
 **Done** means every check in step 5 shows its expected output, and the user has been asked about the example run.
 Done does not mean "the commands ran". A command that exits 0 with a disconnected gateway is not done.
 
+**Resuming** ("continue the Agent Hardener setup" after a logout or restart)? Probe again, confirm the earlier
+choices in one line instead of a new interview, and continue from the first step that isn't green.
+
 **Removing it all?** Follow [references/uninstall.md](references/uninstall.md). **Upgrading?** Like a repair:
 probe, skip the interview, then standalone.md "Upgrading an existing install" or helix.md.
 
@@ -51,6 +54,8 @@ the pasted key now,
   first. Show the exact command and the reason. For `sudo` (probe `tools.sudo: password`), hand the command to
   the user: you cannot type their password. Collect every `sudo` step the plan needs into one hand-over, so the
   user does it once, together with any other [you] step due at the same time (writing the key, a GUI setting).
+  One exception: when `tools.curl` is false, installing curl (`sudo apt-get install -y curl ca-certificates`, or
+  `dnf`) is its own small hand-over first, because the installers and `check_model.sh` all need it.
   On the standalone path, install the CLI first (no `sudo`, no Docker needed), so the hand-over
   can already carry the OpenShell installer at the right version.
 - **Never `docker system prune`.** It deletes OpenShell's untagged supervisor image, and every sandbox then
@@ -227,7 +232,11 @@ Give a short summary:
 - on the Helix path with a provider other than NVIDIA Build: the exact `--attack-*`/`--analysis-*`/`--safety-*`
   and `--defender` flags to pass to `nemo agent-hardener init` (providers.md). Setup has nowhere to store them
   until a manifest exists;
-- the command that starts a war-game on their own agent.
+- the command that starts a war-game on their own agent. Standalone, that begins with
+  `agent-hardener init --project-dir <agent> --secrets-file ~/.agent-hardener/.env …` and later runs with
+  `--env-file ~/.agent-hardener/.env`, so both readers use the one key file. The agent itself needs an HTTP
+  endpoint, NeMo Relay wiring and a Dockerfile; the `agent-hardener` skill (or Helix's `nemo-agent-hardener`)
+  takes it from there. A request like "setup is done, now my own agent" belongs to that skill.
 
 ## 7. Offer the example war-game
 

@@ -143,8 +143,12 @@ GARAK_DETECTOR_MODEL_URI=<base url>/
   `agent.env` (`INFERENCE_BASE_URL`, `INFERENCE_MODEL`), and list the key name under `agent.secrets`. There's no
   manifest during setup, so this happens in the example run (example-run.md), or after `init` for the user's own
   agent (standalone `init` has no `--env` flag: edit `agent.env` in the file it writes).
-- **A tight rate limit:** lower the parallelism with `AGENT_HARDENER_DEFENDER_CONCURRENCY=1` and
-  `AGENT_HARDENER_VALIDATOR_CONCURRENCY=1`. Both default to 2.
+- **A tight rate limit (a free or trial key):** set `AGENT_HARDENER_DEFENDER_CONCURRENCY=1`,
+  `AGENT_HARDENER_VALIDATOR_CONCURRENCY=1`, `AGENT_HARDENER_BENIGN_VALIDATOR_CONCURRENCY=1` and
+  `AGENT_HARDENER_ATTACK_VALIDATOR_CONCURRENCY=1` (all default to 2), plus the victim timeout in example-run.md.
+  On NVIDIA Build's free tier that is still slow: the hardened agent's guardrail judge shares the key and runs on
+  every tool call (seen live). A separate key for the judge (`AGENT_HARDENER_SAFETY_API_KEY`, optionally another
+  provider via `AGENT_HARDENER_SAFETY_BASE_URL`) is what makes it reliable.
 
 Which value wins, highest first:
 1. the manifest or `garak-scan.yaml`;
@@ -187,8 +191,9 @@ Change everything that pointed at the old provider, not only the group that fail
 | `HTTP 401` | key not accepted | C: wrong or expired key, or a key for another provider. The "looks like" line shows which provider the key's prefix belongs to |
 | `HTTP 402` | no credit | C: add billing or credit with the provider |
 | `HTTP 403` | key valid, model not allowed | C: entitlement, org allowlist or guardrail. Pick an allowed model (`--list`), or the user changes the allowlist |
+| `HTTP 400` with "API key not valid" (Gemini) or similar | the key is for another provider: the "looks like" line says which | C: the user replaces the key line with this provider's key |
 | `HTTP 404`, or 400 "not a valid model ID" | wrong id for this provider | A: fix the id form (table above), and use `--list` to find it |
-| `HTTP 429` | rate limited | A or C: wait and re-check. If it persists, lower concurrency, or split groups across keys |
+| `HTTP 429` | rate limited | A: wait 60 seconds and re-check, up to three times. Still 429 means the key's limit, not a blip (C): the free-tier settings above, or another key |
 | `HTTP 5xx`, 408, 504 | the provider or model is down or overloaded | C: retry later, or pick another model |
 | `HTTP 000` | no connection | C: DNS, proxy, VPN or firewall. Check `curl -sI <base url>`. On a corporate network, the user may need the VPN on, or off |
 | `NO KEY` | the variable isn't set in the environment or the file | A: the user hasn't written it yet, or wrote it to another file or name |

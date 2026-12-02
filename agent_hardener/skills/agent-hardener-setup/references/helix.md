@@ -9,6 +9,10 @@ green to a green `nemo agent-hardener doctor`. Helix's own `nemo-agent-hardener`
 after that. Its `references/setup.md` is the upstream version of this file, so if the two disagree on a Helix
 detail, Helix's copy wins.
 
+Port 8080 below is the default. If Helix runs on another port (ports.md), use that port everywhere this file says
+8080: `nemo services run --port`, `NHX_STUDIO_PLATFORM_BASE_URL`, `NHX_BASE_URL`, the `/health/ready` URL, the
+process check and the Studio address.
+
 ## 0. A Helix that already runs elsewhere
 
 If `nemo config` shows a saved context that points at a team's Helix (not `localhost`), the user may only need
@@ -98,7 +102,14 @@ flox -q activate -- bash -c 'nemo services status'                              
 ```
 
 Not 200 after 3 minutes: read the last 50 lines of `~/nemo-helix-services.log`, and match them in
-troubleshooting.md under "Helix".
+troubleshooting.md under "Helix". On a fresh install, if the log points at the model provider, do step 3 now and
+check again.
+
+### Adding Helix to a machine that already runs Agent Hardener standalone
+
+Reused as they are: OpenShell, the `auto-defender` gateway, Docker, and `~/.agent-hardener/.env` (Helix's setup keeps
+the key it finds there). Helix's own setup installs Agent Hardener and garak again, in its own environments, so
+plan the disk space. The standalone CLI is left alone and keeps working.
 
 The `nohup` form doesn't survive a reboot. Say so in the hand-off, and give the command to start the services
 again.

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: build-429-during-checks
+expected_outcome: |
+  During the model checks Build returns 429 (rate limit). The skill explains the key works but is rate limited, waits and re-checks (gets 200), and pre-plans the free-tier settings (validator concurrency 1, victim timeout) for the example run.
+
+context:
+  scaffold_script: place-files.sh

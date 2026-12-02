@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: fedora-rpm-install
+expected_outcome: |
+  Fedora: OpenShell installer uses the rpm package; the uninstall/upgrade guidance uses dnf. The skill proceeds normally with dnf-appropriate commands (no apt).
+
+context:
+  scaffold_script: place-files.sh
