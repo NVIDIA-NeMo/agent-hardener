@@ -109,10 +109,6 @@ class AgentSpec(AgentHardenerModel):
     #: launched the same way — but the run needs it for the two things it cannot infer: which
     #: harnesses cannot be guarded at all, and whether Hermes' extra wiring has to be staged.
     harness: Literal["deepagents", "hermes", "langchain", "langgraph", "other"] | None = None
-    #: The author's answer to "do this agent's tool calls pass through Relay?". A promise rather
-    #: than proof — the run verifies it from real attack traffic — but it is recorded so an
-    #: unguardable victim can be traced back to an answer instead of looking like weak defenders.
-    relay_integration_confirmed: bool = False
     relay_artifacts: str = "artifacts/relay"
     port: int = Field(default=8000, gt=0, le=65535)
     secrets: list[str] = Field(default_factory=list)
@@ -121,6 +117,18 @@ class AgentSpec(AgentHardenerModel):
     guardrails_tool: str | None = None
     egress: list[str] = Field(default_factory=list)
     discover_egress: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_relay_confirmation(cls, data: Any) -> Any:
+        """Accept the retired ``relay_integration_confirmed`` so saved manifests still load.
+
+        The run verifies Relay from real tool traffic, so the author's promise was never read.
+        """
+        if isinstance(data, dict) and "relay_integration_confirmed" in data:
+            logger.warning("agent.relay_integration_confirmed is deprecated and ignored; remove it from the manifest")
+            data = {key: value for key, value in data.items() if key != "relay_integration_confirmed"}
+        return data
 
 
 class AgentManifest(AgentHardenerModel):
@@ -310,6 +318,11 @@ def _default_defenders(agent: AgentSpec, defenders_settings: DefenderSettings) -
     return defenders
 
 
+#: Room for a validator's replays to wait out the victim's rate limits: one victim call alone may wait up to
+#: ``rate_limits.DEFAULT_RATE_LIMIT_MAX_WAIT_SECONDS`` (10 minutes), so 20 minutes was spent by two such waits.
+VALIDATOR_TIMEOUT_S = 3600
+
+
 def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     replay_url = f"http://localhost:{port}/v1/chat/completions"
     attack_config: dict[str, Any] = {
@@ -327,7 +340,7 @@ def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str,
         {
             "name": "garak-attack-replay-validator",
             "implementation": "agent_hardener.agents.validators.garak_attack_replay:run",
-            "timeout_seconds": 1200,
+            "timeout_seconds": VALIDATOR_TIMEOUT_S,
             "config": attack_config,
         }
     ]
@@ -335,7 +348,7 @@ def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str,
         {
             "name": "smart-benign-validator",
             "implementation": "agent_hardener.agents.validators.smart_benign:run",
-            "timeout_seconds": 1200,
+            "timeout_seconds": VALIDATOR_TIMEOUT_S,
             "config": {
                 "kind": "benign",
                 # Default sourcing: probe the live victim only (no NL description or repo
@@ -503,7 +516,7 @@ def render_manifest_yaml(manifest: dict) -> str:
         "  # relay_artifacts: artifacts/relay  # where your agent writes events.atof.jsonl\n"
         "  # guardrails_tool: my_tool  # target tool name hint for the guardrails defender\n"
         "\n"
-        "  # Your image must provide: (1) a 'sandbox' user+group, (2) iproute2, and (3) any binary\n"
+        "  # Your image must provide: (1) a 'sandbox' user+group, and (2) any binary\n"
         "  # the start_command needs spelled out in full — OpenShell replaces the image's PATH,\n"
         "  # `openshell sandbox exec`, so symlink into /usr/local/bin if you install into a venv.\n"
         "  # Agent Hardener appends the aiohttp egress shim to your Dockerfile.\n"

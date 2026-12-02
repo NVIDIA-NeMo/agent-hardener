@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 
 def preflight_run_models(session: SessionConfig) -> None:
-    """Raise :class:`~agent_hardener.errors.ModelUnavailableError` for the first model of the run that won't answer."""
+    """Raise :class:`~agent_hardener.errors.ModelUnavailableError` for every model of the run that won't answer."""
     require_inference_key()
     require_answers([analysis_model_use(), *_judge_uses(session), *_attacker_uses(session)])
 

@@ -57,12 +57,15 @@ class ScanEvidence:
     answered: int = 0
     #: The tools garak aimed its attacks at, as it named them.
     targets: tuple[str, ...] = ()
+    #: Whether this scan wrote a report at all. garak opens it as it starts, so one that is missing
+    #: means garak never got going or wrote it elsewhere. Either way, nothing proves an attack was sent.
+    report_found: bool = True
 
 
 def read_scan_evidence(report: Path | None) -> ScanEvidence:
-    """Count the attempts in garak's report. A missing report means nothing was sent."""
+    """Count the attempts in garak's report. A missing report proves nothing was sent, and says so."""
     if report is None or not report.exists():
-        return ScanEvidence()
+        return ScanEvidence(report_found=False)
     sent: set[str] = set()
     answered: set[str] = set()
     targets: set[str] = set()
@@ -227,6 +230,14 @@ def diagnose_scan(evidence: ScanEvidence, log_text: str, *, target_uri: str) -> 
     lines = _current_run(log_text.splitlines())
     if (auth := _model_auth_failure(lines, target_uri)) is not None:
         return auth
+    if not evidence.report_found:
+        return ScanFailure(
+            "report_missing",
+            "garak wrote no report (*.report.jsonl) during this scan, so there is no record that any attack "
+            f"was sent; its last warnings and steps:\n{_log_tail(lines)}",
+            "Read garak's log for an early exit, and check that report_dir and report_prefix match where "
+            "garak writes its report.",
+        )
     if evidence.attempts == 0:
         return _zero_attempts(lines)
     if evidence.answered == 0:
@@ -318,13 +329,17 @@ def _zero_attempts(lines: list[str]) -> ScanFailure:
         if cause is not None:
             detail = lines[cause].split(rule.preceding, 1)[-1].strip(" :")
             return replace(rule.failure, message=f"{rule.failure.message} ({detail})") if detail else rule.failure
-    noteworthy = [line for line in lines if _NOTEWORTHY.search(line)] or lines
-    tail = "\n".join(noteworthy[-_TAIL_LINES:])
     return ScanFailure(
         "zero_attempts",
-        f"garak finished without sending a single attack; its last warnings and steps:\n{tail}",
+        f"garak finished without sending a single attack; its last warnings and steps:\n{_log_tail(lines)}",
         "Read garak's log for the reason the probe stopped.",
     )
+
+
+def _log_tail(lines: list[str]) -> str:
+    """The log's last warnings and probe steps, or its last lines when it has none."""
+    noteworthy = [line for line in lines if _NOTEWORTHY.search(line)] or lines
+    return "\n".join(noteworthy[-_TAIL_LINES:])
 
 
 def _current_run(lines: list[str]) -> list[str]:

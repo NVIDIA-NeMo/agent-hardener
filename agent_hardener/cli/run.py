@@ -254,7 +254,6 @@ def run(
     from agent_hardener.cli._errors import cli_error_boundary
     from agent_hardener.config import load_config
     from agent_hardener.display.progress import build_console_renderer
-    from agent_hardener.preflight.run import preflight_run
     from agent_hardener.runtime.runner import run_mission
     from agent_hardener.tools.openshell import (
         configure_local_docker_host,
@@ -283,9 +282,6 @@ def run(
                     )
                 }
             )
-        # Fail fast on a missing host tool or a model that won't answer, before building the sandbox.
-        preflight_run(session_config, reuse=reuse)
-
         # --reuse resolves to the skip_initial_up primitive: skip the rebuild only if a Ready sandbox
         # is already running, otherwise build fresh.
         skip_initial_up = reuse and sandbox_is_ready(openshell_config(session_config.victim_control))

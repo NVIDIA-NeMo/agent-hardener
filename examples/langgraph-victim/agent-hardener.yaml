@@ -10,10 +10,6 @@ agent:
   # A hand-built LangGraph graph. Not a victim kind — every victim is built and launched the same
   # way — but the run needs it to know this harness can be guarded at all (claude/codex cannot).
   harness: langgraph
-  # The author's answer to "do this agent's tool calls pass through Relay?". Here that is
-  # ToolNode(..., awrap_tool_call=...) in agent.py. The run still verifies it from real attack
-  # traffic — this only records who said so.
-  relay_integration_confirmed: true
   # Spelled out in full because `openshell sandbox exec` does not propagate the image's ENV: PATH is
   # not visible to it, so relying on a bare `python` would start nothing.
   start_command: /usr/local/bin/python /app/server.py

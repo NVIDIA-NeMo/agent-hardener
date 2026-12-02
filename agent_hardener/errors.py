@@ -21,6 +21,10 @@ import logging
 import os
 import traceback
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +49,31 @@ class AgentHardenerError(RuntimeError):
     def __init__(self, message: str, *, remediation: str | None = None) -> None:
         super().__init__(message)
         self.remediation = self.default_remediation if remediation is None else remediation
+        #: The rounds finished before this error stopped the run, so their report is still written.
+        self.completed_rounds: list[Any] = []
+
+
+def run_all_checks(*checks: Callable[[], object]) -> None:
+    """Run every check, then raise what failed: so one rerun fixes them all, not one per rerun.
+
+    One failure is raised as is. Several are raised as one error of the first failure's class, listing each
+    failure with its own fix under it, in order.
+    """
+    errors: list[AgentHardenerError] = []
+    for check in checks:
+        try:
+            check()
+        except AgentHardenerError as exc:
+            errors.append(exc)
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        lines = [f"{len(errors)} checks failed:"]
+        for number, error in enumerate(errors, start=1):
+            lines.append(f"  {number}. {error}")
+            if error.remediation:
+                lines.append(f"     → {error.remediation}")
+        raise type(errors[0])("\n".join(lines), remediation="Fix each one above, then retry.") from errors[0]
 
 
 class ConfigError(AgentHardenerError):

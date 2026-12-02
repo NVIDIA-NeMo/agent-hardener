@@ -432,3 +432,19 @@ def test_a_hand_written_fabric_manifest_gets_the_flags_too():
     )
     config = expand(manifest, base_dir=REPO_ROOT)
     assert "--idle-session-timeout-seconds 20" in config.victim_control.config["start_command"]
+
+
+def test_a_saved_manifest_with_the_retired_relay_confirmation_still_loads(caplog: pytest.LogCaptureFixture) -> None:
+    agent = {
+        "name": "a",
+        "project_dir": ".",
+        "dockerfile": "Dockerfile",
+        "start_command": "/app/run",
+        "binaries": ["/usr/bin/python*"],
+        "relay_integration_confirmed": True,
+    }
+
+    manifest = AgentManifest.model_validate({"agent": agent})
+
+    assert "relay_integration_confirmed" not in manifest.agent.model_dump()
+    assert "relay_integration_confirmed is deprecated" in caplog.text

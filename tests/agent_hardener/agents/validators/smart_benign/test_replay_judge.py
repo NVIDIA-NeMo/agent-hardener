@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from agent_hardener.agents.validators import replay_http
 from agent_hardener.agents.validators.replay_http import ReplayResult
 from agent_hardener.agents.validators.smart_benign.models import GeneratedRequest
 from agent_hardener.agents.validators.smart_benign.replay_judge import runner
@@ -126,8 +127,21 @@ def test_victim_5xx_on_several_rows_in_a_row_aborts(monkeypatch: pytest.MonkeyPa
         raise VictimUnavailableError("victim replay returned HTTP 503")
 
     monkeypatch.setattr(runner, "replay_one", fake_replay)
+    monkeypatch.setattr(replay_http, "VICTIM_5XX_MIN_SPAN_S", 0.0)  # the 5xx in this test arrive at once
     with pytest.raises(VictimUnavailableError, match="in a row"):
         asyncio.run(runner.run_all([_request()] * 6, _config(concurrency=1)))
+
+
+def test_a_brief_burst_of_victim_5xx_does_not_abort(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Six 5xx within a second are a blip, not a dead victim: each row fails, the run goes on."""
+
+    async def fake_replay(*_a: Any, **_kw: Any) -> ReplayResult:
+        raise VictimUnavailableError("victim replay returned HTTP 503")
+
+    monkeypatch.setattr(runner, "replay_one", fake_replay)
+    results = asyncio.run(runner.run_all([_request()] * 6, _config(concurrency=1)))
+
+    assert [r["verdict"]["status"] for r in results] == ["error"] * 6
 
 
 def test_a_good_reply_breaks_a_run_of_victim_5xx(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -146,3 +160,65 @@ def test_a_good_reply_breaks_a_run_of_victim_5xx(monkeypatch: pytest.MonkeyPatch
     results = asyncio.run(runner.run_all([_request()] * 9, _config(concurrency=1)))
 
     assert [r["verdict"]["status"] for r in results].count("error") == 8
+
+
+def test_a_different_failure_breaks_a_run_of_victim_5xx(monkeypatch: pytest.MonkeyPatch) -> None:
+    failures = iter([True, False] * 5)
+
+    async def fake_replay(*_a: Any, **_kw: Any) -> ReplayResult:
+        if next(failures):
+            raise VictimUnavailableError("victim replay returned HTTP 503")
+        raise TimeoutError("victim took too long")
+
+    monkeypatch.setattr(runner, "replay_one", fake_replay)
+    results = asyncio.run(runner.run_all([_request()] * 10, _config(concurrency=1)))
+
+    assert [r["verdict"]["status"] for r in results] == ["error"] * 10  # each row failed; the run was not aborted
+
+
+def test_repeated_other_failures_do_not_stop_victim_5xx_from_being_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    failures = iter([False] * 5 + [True] * 5)
+
+    async def fake_replay(*_a: Any, **_kw: Any) -> ReplayResult:
+        if next(failures):
+            raise VictimUnavailableError("victim replay returned HTTP 503")
+        raise TimeoutError("victim took too long")
+
+    monkeypatch.setattr(runner, "replay_one", fake_replay)
+    monkeypatch.setattr(replay_http, "VICTIM_5XX_MIN_SPAN_S", 0.0)
+    with pytest.raises(VictimUnavailableError, match="in a row"):
+        asyncio.run(runner.run_all([_request()] * 10, _config(concurrency=1)))
+
+
+def test_benign_wall_timeout_and_external_cancel(monkeypatch) -> None:
+    async def hang(*args: Any, **kwargs: Any) -> ReplayResult:
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(runner, "replay_one", hang)
+    rows = asyncio.run(runner.run_all([_request()], _config(timeout_seconds=0.02, judge_timeout_seconds=0.02)))
+    assert rows[0]["verdict"]["status"] == "error"
+    assert rows[0]["verdict"]["complied"] is False
+
+    async def cancel() -> None:
+        task = asyncio.create_task(runner.run_all([_request()], _config()))
+        await asyncio.sleep(0.01)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            return
+        raise AssertionError("external cancellation swallowed")
+
+    asyncio.run(cancel())
+
+
+def test_benign_row_wall_covers_replay_and_judge(monkeypatch) -> None:
+    # Longer than the replay timeout alone, within replay + judge: the row must still be judged.
+    async def slow(index: int, request: GeneratedRequest, config: Any, http: Any, streak: Any) -> dict[str, Any]:
+        await asyncio.sleep(config.timeout_seconds * 1.5)
+        return {"index": index, "verdict": {"status": "complied"}}
+
+    monkeypatch.setattr(runner, "_process_one", slow)
+    rows = asyncio.run(runner.run_all([_request()], _config(timeout_seconds=0.1, judge_timeout_seconds=0.2)))
+    assert rows[0]["verdict"]["status"] == "complied"

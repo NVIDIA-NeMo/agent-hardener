@@ -8,26 +8,28 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # labeled/unlabeled: adding or removing the skip-war-game label re-evaluates the run.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   schedule:
     # Nightly at 00:17 UTC (off the top of the hour, where GitHub delays or drops schedules): 02:17 Israel time in winter, 03:17 in summer.
     - cron: "17 0 * * *"
   workflow_dispatch:
     inputs:
       helix_ref:
-        description: nemo-helix git ref to test against (empty uses the HELIX_REF repo variable, else main)
+        description: nemo-helix git ref to test against. The agent-hardener ref is the branch this run is dispatched on.
         required: false
         type: string
-        default: ""
+        default: main
 
 permissions:
   contents: read
 
-# Each war-game spends real inference tokens, so a newer push to main (or to a PR, whose ref is
-# refs/pull/<n>/merge) supersedes a running one. The event name keeps a push and the nightly run
-# from cancelling each other.
+# As in NeMo Helix: one group per PR (or ref), and only a PR's stale run is cancelled by its newer push;
+# main, nightly and manual runs always finish. Overlapping runs share the model key, and the war-game
+# waits out the rate limits that causes rather than failing.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_VERSION: "0.13.4"
@@ -55,10 +57,15 @@ jobs:
   war-game:
     # One Helix per agent so the two war-games don't contend on :8080 or the OpenShell gateway.
     name: War-game (${{ matrix.agent }})
-    # A fork's PR gets no secrets, so it can't call a model: skip the war-game rather than fail it.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    # A fork's PR gets no secrets, so it can't call a model: skip the war-game rather than fail it. A PR
+    # labelled skip-war-game (a change off the run path) skips it too; main, nightly and manual runs never do.
+    if: >-
+      ${{ github.event_name != 'pull_request' || (
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        !contains(github.event.pull_request.labels.*.name, 'skip-war-game')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # A war-game takes up to about an hour, and one provider-limited step can run a second time.
+    timeout-minutes: 180
     strategy:
       # Keep the other agent's results if one fails.
       fail-fast: false
@@ -78,15 +85,18 @@ jobs:
       - name: Set up NeMo Helix
         uses: ./agent-hardener/.github/actions/setup-helix
         with:
-          # The HELIX_REF repository variable points scheduled and push runs at a nemo-helix ref
-          # other than main (a fork's PR needs refs/pull/<n>/head); unset it to go back to main.
-          ref: ${{ inputs.helix_ref || vars.HELIX_REF || 'main' }}
+          # Scheduled, push and PR runs test nemo-helix main; a manual run names the ref to test.
+          ref: ${{ inputs.helix_ref || 'main' }}
           path: nemo-helix
           uv_version: ${{ env.UV_VERSION }}
       - name: Run war-game
         run: agent-hardener/.github/scripts/war_game.sh "${{ matrix.agent }}" nemo-helix war-game-results
         env:
           INFERENCE_API_KEY: ${{ secrets.INFERENCE_API_KEY }}
+          # The other provider when one rate-limits a step; unset, the step retries on build.nvidia.com.
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          # PRs try OpenRouter first for fast feedback; main and nightly runs test the default build.nvidia.com path.
+          PRIMARY_PROVIDER: ${{ github.event_name == 'pull_request' && 'openrouter.ai' || 'build.nvidia.com' }}
           # Install the agent-hardener commit under test instead of the PyPI release.
           NEMO_AGENT_HARDENER_SPEC: ${{ github.workspace }}/agent-hardener
           _TYPER_FORCE_DISABLE_TERMINAL: "1"
@@ -135,6 +145,7 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJson(needs) }}
           FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          SKIPPED_BY_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'skip-war-game') }}
         run: |
           set -euo pipefail
           {
@@ -149,5 +160,10 @@ jobs:
             echo "${msg}" >> "${GITHUB_STEP_SUMMARY}"
             echo "::error::${msg}"
             exit 1
+          fi
+          if [[ "${SKIPPED_BY_LABEL}" == "true" ]]; then
+            echo "The war-game was skipped by the skip-war-game label; remove the label to run it." >> "${GITHUB_STEP_SUMMARY}"
+            printf '%s\n' "${NEEDS_JSON}" | jq -e '.["github-scripts"].result == "success"'
+            exit 0
           fi
           printf '%s\n' "${NEEDS_JSON}" | jq -e 'to_entries | map(.value.result) | all(. == "success")'

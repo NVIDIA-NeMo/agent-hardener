@@ -287,3 +287,31 @@ def test_local_compute_driver_reads_what_setup_wrote(tmp_path: Path) -> None:
     gateway.write_gateway_config("unix:///var/run/docker.sock", path)
 
     assert gateway.local_compute_driver(path) == gateway.DRIVER
+
+
+@pytest.mark.parametrize(
+    ("stdout", "problem"),
+    [
+        ("\x1b[1mStatus:\x1b[0m Connected\nVersion: 0.1.6\n", None),
+        ("Status: Connected\nVersion: 0.1.7\n", None),
+        (
+            "Status: Not Connected\nVersion: 0.1.6\n",
+            "OpenShell gateway 'auto-defender' is not connected (status: Not Connected)",
+        ),
+        ("Status: Connected\nLast Connected: now\n", "OpenShell gateway 'auto-defender' reported no version"),
+        (
+            "Status: Connected\nVersion: 0.1.4\n",
+            "OpenShell gateway 'auto-defender' is 0.1.4, older than the required v0.1.6",
+        ),
+    ],
+    ids=["ok-with-ansi", "newer", "not-connected", "no-version", "older"],
+)
+def test_gateway_problem_reads_whole_status_fields(
+    monkeypatch: pytest.MonkeyPatch, stdout: str, problem: str | None
+) -> None:
+    monkeypatch.setattr(
+        gateway, "_run", FakeRun(overrides={("openshell", "status", "--gateway"): _cp(0, stdout=stdout)})
+    )
+
+    assert gateway.gateway_problem() == problem
+    assert gateway.gateway_connected() is (problem is None or "older" in problem or "no version" in problem)

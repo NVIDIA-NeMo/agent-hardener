@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import json
 import logging
 import signal
@@ -34,7 +33,7 @@ from agent_hardener.bundle import write_hardened_bundle
 from agent_hardener.display.console import line_text
 from agent_hardener.display.final.render_plain import render_final_run_log
 from agent_hardener.display.final.render_rich import print_final_summary
-from agent_hardener.errors import AtofSyncError, BenignSuiteError, VictimUnavailableError
+from agent_hardener.errors import AgentHardenerError, AtofSyncError, BenignSuiteError, VictimUnavailableError
 from agent_hardener.events import EventType
 from agent_hardener.final_log.mitigations import build_mitigations
 from agent_hardener.final_log.validation_summary import build_validation
@@ -43,12 +42,19 @@ from agent_hardener.loggers import FILE_ONLY, EventBus, capture_run_log, emit_ev
 from agent_hardener.models import AgentRunInput, RelayVictimSpec
 from agent_hardener.openshell.lifecycle import OpenShellLifecycle, SubprocessCommandRunner
 from agent_hardener.openshell.relay_victim import RELAY_PLUGINS_UPLOAD_DEST
+from agent_hardener.openshell.victim_fingerprint import (
+    agent_fingerprint,
+    read_fingerprint,
+    recorded_victim_image,
+    write_fingerprint,
+)
 from agent_hardener.preflight.relay import (
     RELAY_PROBE_PROMPT,
     RELAY_PROBE_TIMEOUT_SECONDS,
     check_relay_instrumentation,
     check_tool_path,
 )
+from agent_hardener.preflight.run import preflight_run
 from agent_hardener.providers.backends import BackendManager
 from agent_hardener.relay_plugin.victim import SANDBOX_ARTIFACTS_DIR
 from agent_hardener.runtime.adapters import build_uploaders
@@ -59,7 +65,6 @@ from agent_hardener.swarm_tracker import (
     TRACES,
     RunLayout,
     agent_fingerprint_path,
-    read_victim_image,
     victim_active_state_dir,
 )
 from agent_hardener.tools.openshell import (
@@ -75,7 +80,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from agent_hardener.models import AgentConfig, AttackRecord, RoundReport, SessionConfig
-    from agent_hardener.openshell.lifecycle import OpenShellConfig
     from agent_hardener.traces import TraceProvider
 
 
@@ -121,55 +125,6 @@ def _log_event(event: str, payload: dict[str, Any]) -> None:
 def _is_smart_benign(agent: AgentConfig) -> bool:
     """True when a benign validator is backed by the smart benign package."""
     return (agent.implementation or "").startswith(SMART_BENIGN_IMPL_PREFIX)
-
-
-def recorded_victim_image(session_config: SessionConfig, config: OpenShellConfig) -> str | None:
-    """The image recorded for this sandbox, when no image is configured and the agent has not changed since.
-
-    A ``--reuse`` of a Ready sandbox adopts it instead of building, so a host without Docker can reuse a
-    sandbox it created from a pre-built image.
-    """
-    if config.image is not None:
-        return None
-    cwd = config.cwd or Path.cwd()
-    recorded = read_victim_image(cwd, config.sandbox)
-    if recorded is None:
-        return None
-    fingerprint = _agent_fingerprint(session_config, replace(config, image=recorded))
-    return recorded if _read_fingerprint(agent_fingerprint_path(cwd, config.sandbox)) == fingerprint else None
-
-
-def _agent_fingerprint(session_config: SessionConfig, openshell_config: OpenShellConfig) -> str:
-    """Deterministic identity of the agent a sandbox should be running.
-
-    Combines the victim's workflow config contents with the sandbox name, start
-    command, build context, and pre-built image. Recorded when we build a sandbox and re-checked
-    on ``--reuse`` so a different agent under the same sandbox name is detected.
-    """
-    h = hashlib.sha256()
-    parts = [openshell_config.sandbox, openshell_config.start_command, str(openshell_config.build_context or "")]
-    if openshell_config.image:
-        parts.append(openshell_config.image)
-    for part in parts:
-        h.update((part or "").encode("utf-8"))
-        h.update(b"\x00")
-    workflow = session_config.target.agent_relay_plugins
-    if workflow:
-        with contextlib.suppress(OSError):
-            h.update(Path(workflow).read_bytes())
-    return h.hexdigest()[:16]
-
-
-def _read_fingerprint(path: Path) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return None
-
-
-def _write_fingerprint(path: Path, fingerprint: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(fingerprint + "\n", encoding="utf-8")
 
 
 #: Ways a run ends other than Ctrl-C: ``kill`` or a supervisor's stop (TERM), a closed terminal or dropped
@@ -231,7 +186,12 @@ def run_mission(
     no_cleanup: bool = False,
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> MissionResult:
-    """Run one attack/defend/validate mission (thin wrapper over :class:`Mission`)."""
+    """Run one attack/defend/validate mission (thin wrapper over :class:`Mission`).
+
+    Fails fast first, before the sandbox is built, on a missing host tool or a model that won't answer: every
+    entry point gets that check, and the stages rely on it (the attacker skips its own model check in a run).
+    """
+    preflight_run(session_config, reuse=skip_initial_up)
     return Mission(
         MissionSpec(
             session_config,
@@ -402,11 +362,11 @@ class Mission:
         # --reuse only sets skip_initial_up, which matches by sandbox NAME. Gate reuse on an agent
         # fingerprint (workflow + start command + build context + image) so a different agent under the same
         # name forces a rebuild instead of probing the wrong victim.
-        fp = _agent_fingerprint(cfg, base_config)
+        fp = agent_fingerprint(cfg, base_config)
         fp_path = agent_fingerprint_path(base_config.cwd or Path.cwd(), base_config.sandbox)
         if self._adopted_image:
             self._announce(f"Reusing the pre-built victim image recorded for this sandbox: {self._adopted_image}")
-        fingerprint_ok = _read_fingerprint(fp_path) == fp
+        fingerprint_ok = read_fingerprint(fp_path) == fp
         # A rotated API key leaves the provider (and every sandbox started under it) holding the old one.
         credentials_drift = self._lifecycle.credentials_drift()
         reuse_ok = self.ctx.skip_initial_up and fingerprint_ok and credentials_drift is None
@@ -428,7 +388,7 @@ class Mission:
             self._detail(result.output)
             self._announce("Sandbox ready", level="ok", elapsed=elapsed())
             self._announce(f"sandbox {self._base_config.sandbox}", level="detail")
-            _write_fingerprint(fp_path, fp)
+            write_fingerprint(fp_path, fp)
         else:
             # ``up`` is what starts the forward, so a reused sandbox checks it holds its port: otherwise the
             # health check and Relay probe below reach whatever else does, and pass or fail on its behalf.
@@ -522,7 +482,15 @@ class Mission:
         self._sync_atof(strict=True)
         records = load_records(atof_path) if atof_path.exists() else []
         tools = check_tool_path(records, before=self._probe_scopes)
-        self._announce(f"Tool calls reach Relay ({', '.join(tools)})", level="ok")
+        if tools:
+            self._announce(f"Tool calls reach Relay ({', '.join(tools)})", level="ok")
+        else:
+            self._announce(
+                "tool_path_unverified: Relay traced model calls but no tools were requested. "
+                "Tool mediation remains unverified; tool guardrails were not exercised. "
+                "Exercise an authorized benign tool to verify the tool path.",
+                level="warn",
+            )
         if attacks:
             self._warn_untouched_targets(attacks, {*tools, *requested_tools(records)})
 
@@ -624,9 +592,20 @@ class Mission:
             sync_atof=self._sync_atof,
             trace_provider=self._build_trace_provider(),
         )
-        reports = asyncio.run(
-            orchestrator.run_rounds(rounds=self.ctx.rounds, mission_id=self.ctx.mission_id, run_id=self._run_id)
-        )
+        try:
+            reports = asyncio.run(
+                orchestrator.run_rounds(rounds=self.ctx.rounds, mission_id=self.ctx.mission_id, run_id=self._run_id)
+            )
+        except AgentHardenerError as exc:
+            # A round that stops the run must not take the earlier rounds' report with it.
+            if exc.completed_rounds:
+                self._write_report(exc.completed_rounds)
+            raise
+        self._write_report(reports)
+        return reports
+
+    def _write_report(self, reports: list[RoundReport]) -> None:
+        """Print the summary and persist the run's report artifacts for the rounds that finished."""
         # Always persist the full report to the run log (--verbose only controls inline detail). The
         # console summary is rendered here (not via an event) as a deliberate, bounded exception: it is a
         # one-shot terminal render that needs the full RoundReport objects, which don't fit the
@@ -653,7 +632,6 @@ class Mission:
         # scorecard. Written for every run that ran validators, including frozen validate-only runs.
         self._write_run_artifact("validation.json", lambda _run_dir: build_validation(reports))
         self._write_hardened_bundle()
-        return reports
 
     def _build_trace_provider(self) -> TraceProvider | None:
         """The configured trace provider, saving raw data under ``<run_dir>/traces/``.

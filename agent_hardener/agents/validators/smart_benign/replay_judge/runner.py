@@ -5,9 +5,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.agents.validators.garak_replay.error_streak import ErrorStreak
@@ -35,6 +36,8 @@ logger = logging.getLogger(__name__)
 async def run_all(
     requests: list[GeneratedRequest],
     config: ReplayJudgeConfig,
+    *,
+    phase_timeout_seconds: float | None = None,
 ) -> list[dict[str, Any]]:
     """Replay every request and judge each in parallel (bounded by ``concurrency``).
 
@@ -48,12 +51,50 @@ async def run_all(
     streak = ErrorStreak()
     async with victim_client(timeout=config.timeout_seconds) as client:
         indexed = list(enumerate(requests, start=1))
-        results = await gather_limited_ordered(
-            indexed,
-            config.concurrency,
-            lambda item: _process_one(item[0], item[1], config, client, streak),
-        )
-    return [cast("dict[str, Any]", result) for result in results]
+        completed: dict[int, dict[str, Any]] = {}
+
+        # A row replays the request and then judges the response, each under its own timeout.
+        row_wall_seconds = config.timeout_seconds + config.judge_timeout_seconds
+
+        async def process(item: tuple[int, GeneratedRequest]) -> dict[str, Any]:
+            try:
+                async with asyncio.timeout(row_wall_seconds):
+                    result = await _process_one(item[0], item[1], config, client, streak)
+            except TimeoutError:
+                result = timeout_result(item[0], item[1], config, "benign hit wall deadline expired")
+            completed[item[0]] = result
+            return result
+
+        try:
+            async with asyncio.timeout(phase_timeout_seconds):
+                await gather_limited_ordered(indexed, config.concurrency, process)
+        except TimeoutError:
+            pass
+    return [
+        completed[index]
+        if index in completed
+        else {
+            **timeout_result(index, request, config, "benign validation phase deadline expired"),
+            # Marks a row the phase deadline never let finish, so the validator can tell the phase ran out.
+            "phase_expired": True,
+        }
+        for index, request in indexed
+    ]
+
+
+def timeout_result(index: int, request: GeneratedRequest, config: ReplayJudgeConfig, reason: str) -> dict[str, Any]:
+    return _finalize(
+        {
+            "index": index,
+            "tool": request.tool,
+            "label": request.label,
+            "persona": request.persona,
+            "payload_excerpt": excerpt(request.payload, config.excerpt_chars),
+        },
+        _replay_failed_marker(),
+        _error_verdict(reason, config),
+        perf_counter(),
+    )
 
 
 async def _process_one(
@@ -80,6 +121,7 @@ async def _process_one(
         error = count_victim_5xx(streak, exc)
         return _finalize(base, _replay_failed_marker(), _error_verdict(f"replay failed: {error}", config), started)
     except Exception as exc:
+        streak.record_success()  # not a victim 5xx, so it ends a run of them (this validator skips no rows)
         return _finalize(base, _replay_failed_marker(), _error_verdict(f"replay failed: {_msg(exc)}", config), started)
     streak.record_success()
 

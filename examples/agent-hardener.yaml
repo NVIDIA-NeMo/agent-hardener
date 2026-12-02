@@ -40,7 +40,7 @@ agent:
   #   INFERENCE_MODEL: nvidia/nemotron-3.5-lightning-30b-a3b
   #   INFERENCE_BASE_URL: https://integrate.api.nvidia.com/v1
 
-  # Your image must carry a 'sandbox' user/group, iproute2, a writable /etc/nemo-relay/ (Agent Hardener
+  # Your image must carry a 'sandbox' user/group, a writable /etc/nemo-relay/ (Agent Hardener
   # uploads each round's guardrails there as the sandbox user), and whatever start_command needs on
   # the DEFAULT PATH — `openshell sandbox exec` does not propagate image ENV. Use a wrapper script,
   # not a symlink, if you install into a venv: Python locates a venv relative to its own executable,

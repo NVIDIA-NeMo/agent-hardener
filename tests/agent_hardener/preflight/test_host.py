@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from agent_hardener.errors import ConfigError, SandboxProvisioningError
+from agent_hardener.errors import ConfigError, ModelUnavailableError, SandboxProvisioningError
 from agent_hardener.manifest import AGENT_BREAKER_IMPLEMENTATION
 from agent_hardener.models import SessionConfig
 from agent_hardener.preflight import host
@@ -44,9 +44,9 @@ class HostProbes:
         self.docker_probes += 1
         return self.docker_up
 
-    def gateway_connected(self, gateway: str, *, openshell_bin: str, timeout_s: float | None = None) -> bool:
+    def gateway_problem(self, gateway: str, *, openshell_bin: str, timeout_s: float | None = None) -> str | None:
         self.gateways.append((gateway, openshell_bin))
-        return self.gateway_up
+        return None if self.gateway_up else f"OpenShell gateway '{gateway}' is not connected"
 
     def outdated_openshell(self, openshell_bin: str, *, timeout_s: float | None = None) -> str | None:
         return self.outdated
@@ -62,7 +62,7 @@ def probes(monkeypatch: pytest.MonkeyPatch) -> HostProbes:
     scripted = HostProbes()
     monkeypatch.setattr(host.shutil, "which", scripted.which)
     monkeypatch.setattr(host, "docker_reachable", scripted.docker_reachable)
-    monkeypatch.setattr(host, "gateway_connected", scripted.gateway_connected)
+    monkeypatch.setattr(host, "gateway_problem", scripted.gateway_problem)
     monkeypatch.setattr(host, "outdated_openshell", scripted.outdated_openshell)
     monkeypatch.setattr(host, "resolve_compose_command", scripted.resolve_compose_command)
     monkeypatch.setattr(host, "local_compute_driver", lambda: scripted.driver)
@@ -258,18 +258,44 @@ def test_garak_command_override_must_resolve(
     host.preflight_host(_session(tmp_path, agent_breaker=True))
 
 
-def test_preflight_run_stops_at_the_host_before_probing_models(
+def test_preflight_run_reports_a_host_and_a_model_failure_together(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_probes: list[ModelProbe]
 ) -> None:
+    """A stopped Docker and a bad key are both reported, so one rerun fixes both."""
+
     def broken_host(_session: SessionConfig, *, reuse: bool) -> None:
-        raise SandboxProvisioningError("docker down")
+        raise SandboxProvisioningError("docker down", remediation="start Docker")
+
+    def broken_models(_session: SessionConfig) -> None:
+        raise ModelUnavailableError("judge key rejected", remediation="set the judge key")
 
     monkeypatch.setattr(preflight_run, "preflight_host", broken_host)
+    monkeypatch.setattr(preflight_run, "preflight_run_models", broken_models)
 
-    with pytest.raises(SandboxProvisioningError):
+    with pytest.raises(SandboxProvisioningError) as exc_info:  # classified as the first failure
         preflight_run.preflight_run(_session(tmp_path))
-    assert model_probes == []
+    assert str(exc_info.value) == (
+        "2 checks failed:\n  1. docker down\n     → start Docker\n  2. judge key rejected\n     → set the judge key"
+    )
+    assert exc_info.value.remediation == "Fix each one above, then retry."
 
-    monkeypatch.setattr(preflight_run, "preflight_host", lambda _session, **_options: None)
-    preflight_run.preflight_run(_session(tmp_path))
-    assert model_probes
+
+def test_the_host_only_preflight_checks_the_default_gateway_and_garak(probes: HostProbes) -> None:
+    probes.driver = "docker"
+    probes.docker_up = False
+
+    with pytest.raises(SandboxProvisioningError, match="2 checks failed") as caught:
+        host.preflight_host_tools()
+    assert "Docker daemon not reachable" in str(caught.value)
+    assert "garak command not found" in str(caught.value)
+    assert probes.gateways == [("auto-defender", "openshell")]
+
+
+def test_a_missing_secrets_file_fails_naming_its_path(tmp_path: Path, probes: HostProbes) -> None:
+    missing = tmp_path / ".env.agnet"
+
+    with pytest.raises(ConfigError, match=r"secrets file was not found: .*\.env\.agnet"):
+        host.preflight_host(_session(tmp_path, openshell={"provider_env_file": str(missing)}))
+
+    missing.write_text("API_KEY=x\n", encoding="utf-8")
+    host.preflight_host(_session(tmp_path, openshell={"provider_env_file": str(missing)}))

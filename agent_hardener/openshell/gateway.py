@@ -46,6 +46,7 @@ _COLIMA_SOCKET = re.compile(r"/\.colima/(?P<profile>[^/]+)/docker\.sock$")
 SETUP_COMMAND_TIMEOUT_S = 30.0
 SYSTEMD_USER_SERVICE = "openshell-gateway"
 READY_TIMEOUT_S = 30
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 @dataclass
@@ -93,11 +94,41 @@ def gateway_connected(
     gateway: str = GATEWAY_NAME, *, openshell_bin: str = "openshell", timeout_s: float = SETUP_COMMAND_TIMEOUT_S
 ) -> bool:
     """True when ``openshell status`` reports ``gateway`` as connected."""
+    rows = _gateway_status(gateway, openshell_bin=openshell_bin, timeout_s=timeout_s)
+    return isinstance(rows, dict) and rows.get("status", "").casefold() == "connected"
+
+
+def gateway_problem(
+    gateway: str = GATEWAY_NAME, *, openshell_bin: str = "openshell", timeout_s: float = SETUP_COMMAND_TIMEOUT_S
+) -> str | None:
+    """Why ``gateway`` cannot run sandboxes (not connected, or older than :data:`OPENSHELL_VERSION`), or None."""
+    rows = _gateway_status(gateway, openshell_bin=openshell_bin, timeout_s=timeout_s)
+    if isinstance(rows, str):
+        return rows
+    status = rows.get("status", "")
+    if status.casefold() != "connected":
+        return f"OpenShell gateway '{gateway}' is not connected" + (f" (status: {status})" if status else "")
+    installed, required = _release(rows.get("version", "")), _release(OPENSHELL_VERSION)
+    if installed is None:
+        return f"OpenShell gateway '{gateway}' reported no version"
+    if required is not None and installed < required:
+        return f"OpenShell gateway '{gateway}' is {'.'.join(map(str, installed))}, older than the required {OPENSHELL_VERSION}"
+    return None
+
+
+def _gateway_status(gateway: str, *, openshell_bin: str, timeout_s: float) -> dict[str, str] | str:
+    """``openshell status``'s ``Field: value`` rows, keyed lowercase; or why the command failed.
+
+    Whole fields, not a substring search: ``Not Connected`` must not read as connected.
+    """
     try:
         proc = _run([openshell_bin, "status", "--gateway", gateway], timeout_s=timeout_s)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return proc.returncode == 0 and "Connected" in proc.stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"`{openshell_bin} status --gateway {gateway}` failed ({exc})"
+    if proc.returncode != 0:
+        return f"OpenShell gateway '{gateway}' is not connected (`{openshell_bin} status` exited {proc.returncode})"
+    rows = (line.partition(":") for line in _ANSI.sub("", proc.stdout).splitlines())
+    return {name.strip().casefold(): value.strip() for name, sep, value in rows if sep and name.strip()}
 
 
 def local_compute_driver(path: Path = GATEWAY_CONFIG) -> str | None:

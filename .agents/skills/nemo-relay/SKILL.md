@@ -131,9 +131,8 @@ and cannot refuse anything.
 
 ### Step A5: Declare it in the manifest
 
-In `agent-hardener.yaml`, set `harness:` (`langchain`, `langgraph`, `deepagents` or `hermes`), and
-`relay_integration_confirmed: true` once Step A2 is done (see `examples/langgraph-victim/agent-hardener.yaml`).
-The run still verifies it from real traffic; the flag records who said so. The image also needs
+In `agent-hardener.yaml`, set `harness:` (`langchain`, `langgraph`, `deepagents` or `hermes`; see
+`examples/langgraph-victim/agent-hardener.yaml`). The run verifies Step A2 from real tool traffic. The image also needs
 `/etc/nemo-relay/` and `/tmp/agent-hardener/relay/` writable by the `sandbox` user (see
 `examples/langgraph-victim/Dockerfile`).
 

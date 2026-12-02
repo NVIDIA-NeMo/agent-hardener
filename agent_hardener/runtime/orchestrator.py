@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from agent_hardener.agents.attackers.preloaded import load_preloaded_attack_traces
 from agent_hardener.agents.victims.openshell_victim import contract_for
+from agent_hardener.errors import AgentHardenerError
 from agent_hardener.events import EventType
 from agent_hardener.ids import format_round_id, generate_round_id
 from agent_hardener.models import (
@@ -126,14 +127,17 @@ class Orchestrator:
         reports: list[RoundReport] = []
         while len(reports) < effective_max:
             round_number = starting_round + len(reports)
-            reports.append(
-                await self.run_round(
+            try:
+                report = await self.run_round(
                     mission_id=effective_mission_id,
                     round_dir=create_round_dir(run_dir, round_number),
                     run_dir=run_dir,
                     round_id=format_round_id(round_number),
                 )
-            )
+            except AgentHardenerError as exc:
+                exc.completed_rounds = reports
+                raise
+            reports.append(report)
             if len(reports) < effective_max and self.config.run.round_interval_seconds:
                 await asyncio.sleep(self.config.run.round_interval_seconds)
         return reports

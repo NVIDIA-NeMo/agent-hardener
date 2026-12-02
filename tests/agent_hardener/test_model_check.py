@@ -99,6 +99,21 @@ def test_models_are_probed_together_and_the_first_failure_in_input_order_is_rais
         )
 
 
+def test_every_model_that_fails_is_reported_in_one_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mc, "probe_generation", lambda *_a, **_k: mc.Validation(ok=False, reason="auth", detail="401"))
+
+    with pytest.raises(ModelUnavailableError) as exc:
+        mc.require_answers(
+            [
+                mc.ModelUse("red-team", "first", "https://x/v1", "k", "A"),
+                mc.ModelUse("judge", "second", "https://y/v1", "k", "B"),
+            ]
+        )
+    assert str(exc.value).splitlines()[0] == "2 checks failed:"
+    assert "red-team" in str(exc.value)
+    assert "judge" in str(exc.value)
+
+
 def test_a_rejected_key_names_the_variable_that_holds_it(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mc, "probe_generation", lambda *_a, **_k: mc.Validation(ok=False, reason="auth", detail="401"))
 

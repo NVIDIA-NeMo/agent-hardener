@@ -71,24 +71,13 @@ def test_a_victim_rate_limit_is_waited_out_then_the_answer_returned(post: _Post,
     assert victim.bodies == [b'{"q":1}'] * 2
 
 
-def test_a_brief_server_error_is_retried_with_the_same_request(post: _Post) -> None:
-    victim = _Victim(httpx.Response(502), httpx.Response(200, json={"ok": True}))
+def test_a_server_error_reaches_the_caller_without_a_resend(post: _Post) -> None:
+    """The agent may already have called its tools before failing, so a resend could repeat them."""
+    victim = _Victim(httpx.Response(502, json={"error": "boom"}), httpx.Response(200, json={"ok": True}))
 
     response, slept = post(victim)
 
-    assert response.status_code == 200
-    assert slept == [1.0]
-    assert victim.bodies == [b'{"q":1}'] * 2
-
-
-def test_a_persistent_server_error_reaches_the_caller_after_the_last_retry(post: _Post) -> None:
-    victim = _Victim(*(httpx.Response(500, json={"error": f"boom {n}"}) for n in range(3)))
-
-    response, slept = post(victim)
-
-    assert response.status_code == 500
-    assert response.json() == {"error": "boom 2"}
-    assert slept == [1.0, 3.0]
+    assert (response.status_code, slept, len(victim.bodies)) == (502, [], 1)
 
 
 def test_a_client_error_is_not_retried(post: _Post) -> None:

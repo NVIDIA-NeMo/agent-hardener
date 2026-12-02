@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 import typer
@@ -71,6 +73,18 @@ def test_boundary_writes_the_contract_the_platform_reads(
     assert payload["category"] == error_type.category != AgentHardenerError.category
     assert payload["message"] == "it broke"
     assert payload["remediation"].strip()
+
+
+TRIAGE_DOC = Path(__file__).parents[2] / ".agents" / "skills" / "run-and-debug" / "SKILL.md"
+
+
+def test_every_error_category_is_in_the_run_and_debug_triage_table() -> None:
+    """A new error category must come with a triage row, or the skill leaves operators without a next step."""
+    triage = TRIAGE_DOC.read_text(encoding="utf-8").split("## Triage", 1)[1].split("\n## ", 1)[0]
+    rows = (line for line in triage.splitlines() if line.startswith("|"))
+    documented = {name for row in rows for name in re.findall(r"`([a-z_]+)`", row.split("|")[1])}
+    categories = {cls.category for cls in (AgentHardenerError, *_concrete_errors())}
+    assert categories <= documented, f"add a Triage row for: {sorted(categories - documented)}"
 
 
 def test_boundary_prints_bracketed_text_verbatim(capsys: pytest.CaptureFixture[str]) -> None:

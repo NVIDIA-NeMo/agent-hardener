@@ -17,10 +17,10 @@ import httpx
 
 from agent_hardener.rate_limits import AsyncRetryTransport, RetryPolicy
 
-#: A victim's rate limit (often its model's 429, passed through) is waited out like any other. A victim 5xx
-#: gets a couple of quick retries: one flaky upstream call should not end an hours-long run, but a victim
-#: that is really down should end it within seconds.
-VICTIM_RETRY = RetryPolicy(server_error_delays_s=(1.0, 3.0))
+#: A victim's rate limit (often its model's 429, passed through) is waited out: the victim never ran the turn.
+#: A victim 5xx is not resent, since the agent may already have called its tools; callers count it instead,
+#: and only a run of them ends the run.
+VICTIM_RETRY = RetryPolicy()
 
 
 def victim_client(*, timeout: float, transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:

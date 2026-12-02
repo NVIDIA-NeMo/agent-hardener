@@ -18,6 +18,7 @@ from agent_hardener.rate_limits import (
     RateLimitError,
     RetryPolicy,
     RetryTransport,
+    deadline,
     is_rate_limited_response,
     raise_for_rate_limit_response,
     rate_limit_error_from_exception,
@@ -227,3 +228,28 @@ def test_a_wait_starting_is_one_console_warning_per_host_per_minute(
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert warnings == ["provider.test is rate limiting requests (HTTP 429); waiting up to 600s before retrying"] * 2
     assert sum(r.levelno == logging.INFO for r in caplog.records) == 4  # every retry, in the log only
+
+
+def test_a_rate_limit_wait_never_runs_past_the_callers_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(rate_limits.time, "monotonic", lambda: clock[0])
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    transport = RetryTransport(
+        httpx.MockTransport(_Provider(*[_LIMITED] * 50)), policy=RetryPolicy(rate_limit_budget_s=600), sleep=sleep
+    )
+    with deadline(5) as scope, httpx.Client(transport=transport) as client:
+        response = client.post("https://provider.test/v1/chat")
+
+    assert response.status_code == 429
+    assert clock[0] == pytest.approx(5)  # 600s of budget, cut to the 5s the caller had left
+    assert scope.rate_limited_by == "provider.test (HTTP 429)"
+
+
+def test_an_inner_deadline_never_outlasts_the_outer_one() -> None:
+    with deadline(1) as outer, deadline(60) as inner:
+        assert inner is outer
+    with deadline(60) as outer, deadline(1) as inner:
+        assert inner.time_left() < outer.time_left()

@@ -59,9 +59,7 @@ The user owns the Dockerfile. It must provide:
 
 1. **A `sandbox` user and group.** Without it the container crash-loops with "sandbox user not
    found in image".
-2. **`iproute2`** (the `ip` binary). Without it: "Network namespace creation failed ... trusted ip
-   helper not found".
-3. **A start command that works without the image's `ENV PATH`.** `openshell sandbox exec` replaces
+2. **A start command that works without the image's `ENV PATH`.** `openshell sandbox exec` replaces
    PATH, so spell the interpreter out in full: `/usr/local/bin/python /app/server.py` or
    `/app/.venv/bin/python -m pkg.serve`. With a venv, use a wrapper script, not a symlink, because a
    symlinked python misses `pyvenv.cfg`.
@@ -109,7 +107,6 @@ Then edit the fields `init` doesn't set:
 | Field | Set it to |
 |---|---|
 | `harness` | `langgraph`, `langchain`, `deepagents`, `hermes` or `other`. Needed for Hermes wiring and for the guardability preflight. |
-| `relay_integration_confirmed` | `true` once the agent's tool calls go through Relay (`nemo-relay`). The run still verifies it from real traffic. |
 | `binaries` | Globs for the processes allowed to egress, e.g. `["/usr/local/bin/python*"]`. Agent Hardener can't infer an image layout. |
 | `env` | Non-secret env for the agent. Rewrite `localhost` backend URLs to `host.docker.internal`. |
 | `relay_artifacts` | A **relative host** path (default `artifacts/relay`). An absolute `/home/...` path fails on macOS. |

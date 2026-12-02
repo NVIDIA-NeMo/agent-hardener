@@ -58,6 +58,17 @@ After installing, run `agent-hardener setup` once. garak is deliberately not a d
 [Garak agent_breaker](#garak-agent_breaker)), so a freshly installed copy has no garak until setup
 provisions its dedicated virtual environment.
 
+### Requirements
+
+- Python 3.11 to 3.13.
+- OpenShell CLI and gateway 0.1.6 or newer.
+- Docker, only when the local gateway runs sandboxes on it or the victim image is built on the host.
+- garak, which `agent-hardener setup` installs into its own venv.
+- An inference API key (`INFERENCE_API_KEY`).
+
+Run `agent-hardener preflight` to check a host; add `--config agent-hardener.yaml` to also test each model.
+HTTP(S) proxies are not supported yet: the host needs direct access to the model endpoints.
+
 To work on Agent Hardener itself rather than consume it, skip this section and follow
 [Environment Setup](#environment-setup) below.
 

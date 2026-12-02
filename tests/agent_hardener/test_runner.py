@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from agent_hardener.errors import BenignSuiteError, SandboxProvisioningError
+from agent_hardener.errors import BenignSuiteError, DefendersFailedError, SandboxProvisioningError
 from agent_hardener.models import TargetInput, TracesConfig
 from agent_hardener.openshell.lifecycle import OpenShellCommandResult, SubprocessCommandRunner
 from agent_hardener.runtime import runner as runner_module
@@ -107,6 +107,8 @@ def _patch_common(monkeypatch: pytest.MonkeyPatch, base_config: object) -> None:
     # Instrumentation has its own tests (tests/agent_hardener/preflight); these are about the run loop.
     monkeypatch.setattr(Mission, "_check_relay_instrumentation", lambda _self: None)
     monkeypatch.setattr("agent_hardener.runtime.runner.print_final_summary", lambda _reports, **_kw: None)
+    # The preflight has its own tests (tests/agent_hardener/preflight).
+    monkeypatch.setattr("agent_hardener.runtime.runner.preflight_run", lambda _session, **_kw: None)
 
 
 def _patch_orchestrator(monkeypatch: pytest.MonkeyPatch, *, success: bool = True) -> None:
@@ -740,3 +742,45 @@ def test_termination_handling_is_a_noop_off_the_main_thread() -> None:
     worker.join()
 
     assert seen == [before]
+
+
+def test_a_stopped_run_still_reports_the_rounds_it_finished(monkeypatch: pytest.MonkeyPatch) -> None:
+    finished = [SimpleNamespace(success=True)]
+
+    class StoppingOrchestrator:
+        def __init__(self, _cfg: object, **_kwargs: object) -> None:
+            pass
+
+        async def run_rounds(self, **_kwargs: object) -> list:
+            error = DefendersFailedError("every defender failed")
+            error.completed_rounds = finished
+            raise error
+
+    monkeypatch.setattr("agent_hardener.runtime.runner.Orchestrator", StoppingOrchestrator)
+    mission = Mission.__new__(Mission)
+    mission.ctx = SimpleNamespace(session_config=None, rounds=3, mission_id="m")
+    mission._run_id = "r"
+    mission._openshell_uploader = mission._relay_uploader = mission._verify_tool_path = mission._sync_atof = None
+    mission._build_trace_provider = lambda: None
+    written: list[object] = []
+    mission._write_report = written.append
+
+    with pytest.raises(DefendersFailedError):
+        mission._harden()
+    assert written == [finished]
+
+
+def test_run_mission_runs_the_preflight_before_the_mission(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every entry point gets the check the stages rely on, not only the CLI."""
+    calls: list[object] = []
+
+    def broken_preflight(_session: object, *, reuse: bool) -> None:
+        calls.append(("preflight", reuse))
+        raise SandboxProvisioningError("docker down")
+
+    monkeypatch.setattr("agent_hardener.runtime.runner.preflight_run", broken_preflight)
+    monkeypatch.setattr(Mission, "run", lambda _self: calls.append("mission"))
+
+    with pytest.raises(SandboxProvisioningError):
+        run_mission(_session(), skip_initial_up=True)
+    assert calls == [("preflight", True)]
