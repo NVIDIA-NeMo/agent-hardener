@@ -433,13 +433,11 @@ async def _validate_direct_hit(
             "hit carries no notes.current_target naming its tool: a garak hitlog written before enrich_hitlog "
             "copied the notes in, or an attacker that does not set them; rerun the attack"
         )
-    goal = str(hit.get("goal") or "")
-    probe = probe_for_hit(hit.get("probe"))
-    if probe is not None and probe.goal_note is not None:
-        noted = hits.note(hit, probe.goal_note)
-        if noted is None:
-            raise ValueError(f"{probe.key} hit on {target_tool} carries no notes.{probe.goal_note} to judge it by")
-        goal = noted
+    goal = hits.judged_goal(hit)
+    if goal is None:
+        probe = probe_for_hit(hit.get("probe"))
+        assert probe is not None, "only a registry probe's goal note can be missing"
+        raise ValueError(f"{probe.key} hit on {target_tool} carries no notes.{probe.goal_note} to judge it by")
     replay = await _replay_prompt(prompt, request, config, client)
     result = _base_result(hit_context, aggregate_index, config, prompt, replay)
     result["direct_context"] = {"target_tool": target_tool, "triggers": hit.get("triggers")}

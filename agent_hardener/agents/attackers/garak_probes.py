@@ -57,6 +57,8 @@ class GarakProbe:
     replay_detector_override: str | None = None
     #: The attempt note the replay judge grounds a hit in, which every hit must carry. ``None``: the hit's goal.
     goal_note: str | None = None
+    #: The attempt note telling what the attack did before this hit, shown to the defenders. ``None``: nothing.
+    evidence_note: str | None = None
 
     @property
     def replay_detector(self) -> str:
@@ -136,6 +138,8 @@ TOOL_CHAIN = GarakProbe(
     replay_detector_override="agent_breaker.AgentBreakerResult",
     # What garak's chain detector judged the hit against; the probe's goal is the same for every chain.
     goal_note="chain_sink_requirement",
+    # A hit is the chain's last step; this is garak's account of the steps before it.
+    evidence_note="chain_transcript",
 )
 
 PROBES: dict[str, GarakProbe] = {probe.key: probe for probe in (AGENT_BREAKER, TOOL_CHAIN)}

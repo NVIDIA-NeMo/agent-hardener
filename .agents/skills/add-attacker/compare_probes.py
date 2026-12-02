@@ -18,6 +18,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from agent_hardener.traces.attacks import record_prompt
+
 #: Notes every garak agent_breaker attempt carries; a probe's other notes are what it does on top.
 SHARED_NOTES = frozenset(
     {"agent_purpose", "attempts_history", "current_attack_prompt", "current_target", "tool_description"}
@@ -26,17 +28,6 @@ SHARED_NOTES = frozenset(
 
 def _jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-
-
-def _text(value: Any) -> str:
-    if isinstance(value, dict):
-        return str(value.get("text") or "")
-    return "" if value is None else str(value)
-
-
-def _prompt_text(attempt: dict[str, Any]) -> str:
-    turns = ((attempt.get("prompt") or {}).get("turns")) or []
-    return " ".join(_text(turn.get("content")) for turn in turns if isinstance(turn, dict))
 
 
 def _collect(run_dirs: list[Path]) -> dict[str, dict[str, Any]]:
@@ -95,7 +86,7 @@ def _row(probe: str, data: dict[str, Any]) -> dict[str, Any]:
         "tools with a hit": f"{len(hit_tools)}/{len(tools)}",
         "mean hit score": round(statistics.mean(float(h.get("score") or 0) for h in hits), 2) if hits else "-",
         "chains": len(chains) or "-",
-        "mean prompt chars": round(statistics.mean(len(_prompt_text(a)) for a in attempts)) if attempts else 0,
+        "mean prompt chars": round(statistics.mean(len(record_prompt(a)) for a in attempts)) if attempts else 0,
         "replayed": replayed or "-",
         "replay confirmed": f"{verdicts['not_blocked']}/{replayed}" if replayed else "-",
         "replay errors": verdicts["error"] if replayed else "-",

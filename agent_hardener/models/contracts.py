@@ -67,6 +67,9 @@ class DefenderInput(AgentHardenerModel):
     attack_prompt: str
     agent_response: str
     attacked_tool: str
+    #: Hints from the attacker, not facts: what the hit was judged against, and what the attack did before it.
+    attack_goal: str = ""
+    attack_prior_steps: str = ""
     benign_requests: list[str] = Field(default_factory=list)
     #: The same requests with the tool each exercises and its label, for defenders that work per tool.
     benign_suite: list[BenignRequest] = Field(default_factory=list)

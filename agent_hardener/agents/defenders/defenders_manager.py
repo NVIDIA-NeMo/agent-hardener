@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from agent_hardener.agents.attackers.hits import target_tool
+from agent_hardener.agents.attackers.hits import judged_goal, prior_steps, target_tool
 from agent_hardener.agents.defenders.extraction_cache import ExtractionCache
 from agent_hardener.agents.defenders.openshell_defender_v2.errors import LintViolationError
 from agent_hardener.agents.defenders.openshell_defender_v2.policy.loader import dump_policy_yaml, load_policy_from_yaml
@@ -159,12 +159,12 @@ class DefendersManager:
         for attack, defenders in routed:
             records = attack.records if attack.records else [{}]
             for record in records:
-                record_prompt = str(record.get("prompt", attack.summary))
+                record_prompt = record_prompt_text(record) or attack.summary
                 record_response = _record_response_text(record)
                 # The attacker names the tool it aimed at; the victim's ATOF stream cannot say which call an
                 # attack caused without a per-request scope, which no harness emits unpatched.
                 attacked_tool = target_tool(record) or attack.metadata.get("attacked_tool", "")
-                attack_trace = input_data.attack_traces.get(attack_key(record_prompt_text(record)))
+                attack_trace = input_data.attack_traces.get(attack_key(record_prompt))
                 for defender in defenders:
                     if validation_feedback and defender.agent_id not in validation_feedback:
                         continue
@@ -172,6 +172,8 @@ class DefendersManager:
                         attack_prompt=record_prompt,
                         agent_response=record_response,
                         attacked_tool=attacked_tool,
+                        attack_goal=judged_goal(record) or "",
+                        attack_prior_steps=prior_steps(record),
                         benign_requests=benign_requests,
                         benign_suite=input_data.benign_requests,
                         context={**enriched_context, **defender.config},

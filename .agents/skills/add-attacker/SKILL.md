@@ -273,8 +273,9 @@ Before cloning or running anything, check every access the answers in 8.1 need:
 |---|---|
 | Read access to each repo, GitHub and GitLab alike | Cloning the asked refs; a GitLab repo over SSH needs a loaded key, an HTTPS one a token |
 | Every model key, accepted by its endpoint | The victim, the attacker and judge, the analysis model; a key that is set but rejected fails hours later |
-| Docker running, the OpenShell CLI | The sandbox and the backends |
 | Helix answering, when Helix runs it | Manifests and jobs |
+
+Docker, OpenShell, uv and just are checked by `just setup` (8.3), not here.
 
 ```bash
 python .agents/skills/add-attacker/preflight.py \
@@ -396,9 +397,6 @@ Run all of these before reporting done — your own test file passing is not eno
   first, then a declared `attack_type`, then garak's names. A hit it cannot type is counted as unsupported
   and fails the validator, so it is never quietly left out. Declare `attack_type` rather than borrowing
   `probe: agent_breaker`, and keep your own name in `source`.
-- **The defenders read `prompt` as a string.** `defenders_manager.py` builds each defender's
-  `attack_prompt` with `str(record.get("prompt"))`, so a dict prompt reaches defenders as its repr.
-  Prefer a plain string `prompt` for new attackers.
 - **The defenders' attacked tool is the hit's `notes.current_target`**, else `AttackRecord.metadata`
   `attacked_tool` (`defenders_manager.py`). With neither, the defenders get no tool.
 - **Attack traces are matched by prompt.** The guardrails defender needs each attack's trace; traces
