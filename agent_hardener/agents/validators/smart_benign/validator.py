@@ -11,6 +11,7 @@ victim. See ``CLAUDE.md`` in this package for the full contract.
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import logging
@@ -67,6 +68,12 @@ class SynthResult:
         return self.request_count > 0
 
 
+TRACES_EXPIRED_FINDING = (
+    "victim traces were not applied: the trace step did not finish before the validation phase deadline; "
+    "verdicts are judge-only"
+)
+
+
 async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None = None) -> ValidatorReport:
     """Replay the pre-synthesized benign suite against the victim and judge refusal.
 
@@ -79,6 +86,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     the judge-only validator.
     """
     started = perf_counter()
+    phase_deadline = asyncio.get_running_loop().time() + agent.timeout_seconds * 0.9
     log_fields: dict[str, Any] = {
         "agent_name": agent.name,
         "agent_id": agent.agent_id,
@@ -106,11 +114,33 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     # Opened before any replay so the window excludes everything the victim did earlier.
     window = await open_trace_window(ctx)
     with quiet_warnings():
-        row_results = await run_all(requests, cfg)
-    traced = window is not None and await trace_section.apply_traces(
-        row_results, requests, window, build_args_judge(agent, "benign")
-    )
-    return _build_report(agent, artifact_dir, row_results, started, traced=traced)
+        row_results = await run_all(
+            requests, cfg, phase_timeout_seconds=max(0, phase_deadline - asyncio.get_running_loop().time())
+        )
+    # Rows the phase never reached are errors, the trace step is skipped once the phase has run out,
+    # and a trace step that alone runs out is not a failure.
+    phase_expired = any(row.get("phase_expired") for row in row_results)
+    traced = False
+    traces_expired = False
+    if not phase_expired:
+        try:
+            async with asyncio.timeout_at(phase_deadline):
+                traced = window is not None and await trace_section.apply_traces(
+                    row_results, requests, window, build_args_judge(agent, "benign")
+                )
+        except TimeoutError:
+            # Every row already has a judge verdict; only the trace relabel is missing.
+            traced = False
+            traces_expired = True
+    report = _build_report(agent, artifact_dir, row_results, started, traced=traced)
+    report.metadata["phase_timed_out"] = phase_expired
+    report.metadata["traces_timed_out"] = traces_expired
+    report.metadata["completed_requests"] = sum(1 for row in row_results if not row.get("phase_expired"))
+    if phase_expired:
+        report.ok = False
+    if traces_expired:
+        report.findings.append(TRACES_EXPIRED_FINDING)
+    return report
 
 
 def cached_suite_count(request: AgentRunInput, agent: AgentConfig) -> int | None:

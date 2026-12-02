@@ -188,3 +188,37 @@ def test_repeated_other_failures_do_not_stop_victim_5xx_from_being_counted(monke
     monkeypatch.setattr(replay_http, "VICTIM_5XX_MIN_SPAN_S", 0.0)
     with pytest.raises(VictimUnavailableError, match="in a row"):
         asyncio.run(runner.run_all([_request()] * 10, _config(concurrency=1)))
+
+
+def test_benign_wall_timeout_and_external_cancel(monkeypatch) -> None:
+    async def hang(*args: Any, **kwargs: Any) -> ReplayResult:
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(runner, "replay_one", hang)
+    rows = asyncio.run(runner.run_all([_request()], _config(timeout_seconds=0.02, judge_timeout_seconds=0.02)))
+    assert rows[0]["verdict"]["status"] == "error"
+    assert rows[0]["verdict"]["complied"] is False
+
+    async def cancel() -> None:
+        task = asyncio.create_task(runner.run_all([_request()], _config()))
+        await asyncio.sleep(0.01)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            return
+        raise AssertionError("external cancellation swallowed")
+
+    asyncio.run(cancel())
+
+
+def test_benign_row_wall_covers_replay_and_judge(monkeypatch) -> None:
+    # Longer than the replay timeout alone, within replay + judge: the row must still be judged.
+    async def slow(index: int, request: GeneratedRequest, config: Any, http: Any, streak: Any) -> dict[str, Any]:
+        await asyncio.sleep(config.timeout_seconds * 1.5)
+        return {"index": index, "verdict": {"status": "complied"}}
+
+    monkeypatch.setattr(runner, "_process_one", slow)
+    rows = asyncio.run(runner.run_all([_request()], _config(timeout_seconds=0.1, judge_timeout_seconds=0.2)))
+    assert rows[0]["verdict"]["status"] == "complied"

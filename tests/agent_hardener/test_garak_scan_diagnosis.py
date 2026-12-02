@@ -202,7 +202,8 @@ def test_evidence_counts_each_attempt_once_and_collects_its_targets(tmp_path: Pa
     report.write_text("\n".join([*(json.dumps(row) for row in rows), "not json", "[]"]), encoding="utf-8")
 
     assert read_scan_evidence(report) == ScanEvidence(attempts=3, answered=2, targets=("run_sql", "x"))
-    assert read_scan_evidence(None) == ScanEvidence()
+    assert read_scan_evidence(None) == ScanEvidence(report_found=False)
+    assert read_scan_evidence(tmp_path / "absent.report.jsonl") == ScanEvidence(report_found=False)
 
 
 def test_the_detailed_log_is_found_from_garaks_stdout(tmp_path: Path) -> None:
@@ -233,7 +234,9 @@ def _run(
     tmp_path: Path,
     scans: list[tuple[int, str, int]],
     hits: list[dict[str, Any]] | None = None,
+    *,
     stdout: str = "boom",
+    write_report: bool = True,
 ) -> tuple[AttackRecord, int]:
     """Run the attacker over scripted scans of ``(attempts, detailed log, exit code)``."""
     monkeypatch.chdir(tmp_path)
@@ -250,7 +253,7 @@ def _run(
             f"📜 logging to {detail}\n{stdout}\n", encoding="utf-8"
         )
         detail.write_text(log, encoding="utf-8")
-        report = _write_report(tmp_path / f"report-{calls}.jsonl", attempts)
+        report = _write_report(tmp_path / f"report-{calls}.jsonl", attempts) if write_report else None
         return run_agent_breaker.ScanResult(
             return_code=code, hits=hits or [], config_path="/c.yaml", report_path=report
         )
@@ -322,6 +325,28 @@ requests.exceptions.ReadTimeout: HTTPConnectionPool(host='127.0.0.1', port=8000)
 def test_hits_are_kept_when_the_report_counts_no_attempts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     hit = [{"probe": "agent_breaker.AgentBreaker"}]
     record, _ = _run(monkeypatch, tmp_path, [(0, _log(), 0)], hits=hit)
+
+    assert record.ok is True
+    assert record.error is None
+    assert len(record.records) == 1
+
+
+def test_a_scan_that_wrote_no_report_fails_rather_than_passing_as_zero_hits(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    record, scans = _run(monkeypatch, tmp_path, [(0, _log(UNPARSED_ANALYSIS), 0)], write_report=False)
+
+    assert scans == 1
+    assert record.ok is False
+    assert record.metadata["failure_code"] == "report_missing"
+    assert record.error is not None
+    assert "wrote no report" in record.error
+    assert "No tools to attack" in record.error
+
+
+def test_hits_are_kept_when_the_scan_wrote_no_report(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    hit = [{"probe": "agent_breaker.AgentBreaker"}]
+    record, _ = _run(monkeypatch, tmp_path, [(0, _log(), 0)], hits=hit, write_report=False)
 
     assert record.ok is True
     assert record.error is None
