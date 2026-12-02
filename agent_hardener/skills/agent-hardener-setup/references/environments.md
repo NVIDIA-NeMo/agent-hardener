@@ -41,9 +41,44 @@ The probe's `docker.runtime` field names the row.
   probe's `docker.all_contexts`. When the active context points at a stopped daemon but another context works
   (rootless, Colima), switching context is the fix, not starting a daemon. `docker context use <name>` changes the
   user's default for every shell, so it is [needs OK].
-- Docker not installed: **[you]** install Docker Engine from https://docs.docker.com/engine/install/ for the
-  distribution. Don't use the distribution's old `docker.io` package if a newer one is available, because Agent
-  Hardener needs `docker compose` (the plugin) for agents with backends.
+- Docker not installed: **[you]** the hand-over in "Installing Docker Engine on Linux" below. Don't use the
+  distribution's old `docker.io` package, because Agent Hardener needs `docker compose` (the plugin) for agents
+  with backends.
+
+### Installing Docker Engine on Linux
+
+One [you] block (it needs `sudo`), from Docker's own install pages (https://docs.docker.com/engine/install/).
+Pick by the probe's `host.os_version` (the `ID` from `/etc/os-release`). Ubuntu (for Debian, write `debian` for `ubuntu` in both URLs):
+
+```bash
+sudo apt-get update && sudo apt-get install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}") stable" | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"
+```
+
+Fedora 41 and later (`dnf` is dnf5; on older Fedora: `sudo dnf -y install dnf-plugins-core && sudo dnf
+config-manager --add-repo <the same URL>`; on RHEL, Rocky or Alma write `rhel` for `fedora`):
+
+```bash
+sudo dnf config-manager addrepo --from-repofile=https://download.docker.com/linux/fedora/docker-ce.repo
+sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"
+```
+
+Leave out the `usermod` line when the probe showed `user_in_docker_group: true` *and* that group came from a real
+Docker Engine (not on a snap or podman machine, where it may be left over or created by the shim). The group
+takes effect after logging out and back in, which ends this Claude session: the card says to start Claude again.
+The OpenShell installer can sit at the end of the same block, since it needs a running Docker Engine.
+
+Check: `hash -r; command -v docker` prints `/usr/bin/docker`, `docker --version` says Docker (not podman),
+`docker compose version` answers, and `docker info` works without `sudo`.
 
 ### Linux, rootless Docker (`rootless`)
 
@@ -112,13 +147,14 @@ Ubuntu's snap store offers Docker, and OpenShell doesn't work with it. Stop befo
 `snap remove docker` deletes the snap's images, containers and volumes, so the user saves anything they need. Then
 one [you] hand-over, in this order:
 1. `sudo snap remove docker`;
-2. Docker Engine from Docker's apt repository, following https://docs.docker.com/engine/install/ubuntu/ ("Install
-   using the apt repository"): `docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin`;
-3. `sudo systemctl enable --now docker`;
-4. `sudo usermod -aG docker $USER`, and log out and back in, then restart Claude. Skip this if the probe already
-   showed `user_in_docker_group: true` (check `docker info` first). The same rule applies to podman below;
-5. only then the OpenShell installer, which needs a running Docker Engine. It can sit at the end of the same
+2. the Ubuntu block from "Installing Docker Engine on Linux" above, including `usermod` (the snap's group
+   membership doesn't tell whether it works with the new daemon). Then log out and back in, and restart Claude;
+3. only then the OpenShell installer, which needs a running Docker Engine. It can sit at the end of the same
    hand-over.
+
+Why the snap fails, if asked: the snap is strictly confined. It keeps its data and configuration under `/var/snap/`
+and can't reach paths the OpenShell gateway and its sandboxes use, so sandboxes don't start. Say it this plainly;
+don't invent a more specific cause.
 
 Afterwards: `hash -r`, then `command -v docker` must print `/usr/bin/docker` (not `/snap/bin/docker`). The `docker`
 group is a system group and survives removing the snap.
@@ -127,25 +163,42 @@ group is a system group and survives removing the snap.
 
 The `podman-docker` package makes `docker` run podman, so `docker info` answers and nothing looks wrong. Agent
 Hardener's setup configures OpenShell's **Docker** driver, and running it against podman's socket is unverified.
-Say so plainly (class C), and don't install OpenShell against it. The supported fix is Docker Engine: remove
-`podman-docker`, install `docker-ce` from Docker's repository (with the compose plugin), enable the service, and
-add the user to the `docker` group unless the probe shows they already are (one [you] hand-over with the other
-`sudo` steps). Afterwards, `docker --version`
-must say Docker, and `DOCKER_HOST` must not point at a podman socket.
+Say so plainly (class C), and don't install OpenShell against it. The plan still goes ahead (interview, CLI
+install): only Docker and OpenShell wait. The supported fix is Docker Engine, in one [you] hand-over with the other
+`sudo` steps: `sudo dnf remove -y podman-docker` (`apt-get remove` on Debian/Ubuntu), then the block from
+"Installing Docker Engine on Linux" above, including `usermod`. Podman itself can stay.
+
+`DOCKER_HOST` is often set to podman's socket (`unix:///run/user/<uid>/podman/podman.sock`), in the shell profile or
+by the shim. Check with `env | cut -d= -f1 | grep -x DOCKER_HOST` (the name only); if it is set, the user removes
+the line from their profile. Open shells keep it until they restart, Claude's included: say so in the card. After
+the restart, `docker --version` must say Docker and `docker context inspect --format '{{.Endpoints.docker.Host}}'`
+must print `unix:///var/run/docker.sock`.
 
 ### macOS with no Docker runtime yet (probe `docker.cli: false`)
 
 Ask which runtime the user wants. Don't pick one for them, since Docker Desktop has licensing terms for larger
 companies:
 - **Colima** (free, CLI): [needs OK] `brew install colima docker docker-compose`, then
-  `colima start --memory 8 --cpu 4 --disk 60`. Homebrew's compose plugin needs registering:
-  `~/.docker/config.json` gets `"cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"]`. Check
-  `docker compose version`. Colima doesn't start again after a reboot by itself: `brew services start colima`
+  `colima start --memory 8 --cpu 4 --disk 60`. Homebrew's compose plugin needs registering in
+  `~/.docker/config.json`, which may already exist (Colima writes `currentContext` there). Merge, don't overwrite:
+  ```bash
+  python3 - <<'PY'
+  import json, pathlib
+  p = pathlib.Path.home() / ".docker/config.json"; p.parent.mkdir(exist_ok=True)
+  c = json.loads(p.read_text()) if p.exists() else {}
+  d = c.setdefault("cliPluginsExtraDirs", [])
+  if "/opt/homebrew/lib/docker/cli-plugins" not in d: d.append("/opt/homebrew/lib/docker/cli-plugins")
+  p.write_text(json.dumps(c, indent=2) + "\n")
+  PY
+  ```
+  Check `docker compose version`. Colima doesn't start again after a reboot by itself: `brew services start colima`
   makes it, or say so in the hand-off;
 - **Docker Desktop**: [you] install it from docker.com, start it, and set memory (row below);
 - **OrbStack**, or **Rancher Desktop** with the dockerd (moby) engine: [you] install, then the rows below.
 
-Re-probe once `docker info` answers.
+Re-probe once `docker info` answers. The re-probe must show `docker.reachable: true`, the runtime the user chose,
+and (Colima) `vm_memory_gb` of at least 8. `docker context show`, `docker info` and `colima list` together are an
+equally good check.
 
 ### macOS, Docker Desktop (`docker-desktop`)
 
@@ -237,6 +290,12 @@ OpenShell's installer publishes Linux and Apple Silicon macOS builds only. On Wi
   `127.0.0.1:17670`, which is the macOS problem that `grpc_endpoint` solves, and `setup` writes `grpc_endpoint`
   only on macOS. If every sandbox fails with `ControlSupervisorStartFailed` under Docker Desktop on WSL, that is
   the cause (class D): switch to Docker Engine inside WSL.
+- Switching is a [you] hand-over (it needs `sudo`): in Docker Desktop, Settings → Resources → WSL integration,
+  turn off this distribution (Docker Desktop owns `/var/run/docker.sock` while it is on); then the Ubuntu block
+  from "Installing Docker Engine on Linux" above; then restart Claude, and re-run `agent-hardener setup`.
+- If the user keeps Docker Desktop: go ahead, and say in the plan and the hand-off that this combination is
+  unverified. The gateway showing Connected is still the step 5 row, but the first real test is the first
+  sandbox (`synth-benign` in the example run). If that fails with `ControlSupervisorStartFailed`, switch.
 - WSL shuts the distribution down a while after the last terminal closes, and the gateway service with it. Keep
   a WSL terminal open during runs, and say so in the hand-off.
 
@@ -267,7 +326,8 @@ its URL if no variable holds it):
 - check `curl -sI https://pypi.org/simple/ | head -1` (expect `HTTP/2 200`) and the provider's base URL;
 - a private PyPI mirror that lacks a package fails builds with a confusing resolver message, for example
   "cannot install langgraph" when the mirror only lacks `pydantic-core`. Ask for
-  `pip download --no-deps <the package>` against the mirror before touching dependencies.
+  `pip download --no-deps --index-url <the mirror URL> <the package>` before touching dependencies (plain `pip`
+  may not read uv's index setting).
 
 A sandboxed agent's traffic leaves through OpenShell's own egress proxy, to the allow-listed hosts only. If the
 agent's model is reachable only through a corporate proxy, expect its calls to fail, and say so (class C). This

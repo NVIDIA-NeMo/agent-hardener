@@ -23,7 +23,11 @@ Done does not mean "the commands ran". A command that exits 0 with a disconnecte
 choices in one line instead of a new interview, and continue from the first step that isn't green.
 
 **Removing it all?** Follow [references/uninstall.md](references/uninstall.md). **Upgrading?** Like a repair:
-probe, skip the interview, then standalone.md "Upgrading an existing install" or helix.md.
+probe, skip the interview, then standalone.md "Upgrading an existing install" or helix.md. When the new version
+pins a newer OpenShell, that upgrade is its own [needs OK] step: say so before upgrading the package.
+
+**Already set up, and only want the example run?** Probe, then go straight to
+[references/example-run.md](references/example-run.md). Its pre-checks replace step 5.
 
 **Something already installed is broken** ("my run is stuck", "doctor is red", "401 since yesterday"), or a step
 failed in the middle of an install? Fix that first and skip the interview until it's fixed. Run the probe (step 1), then go straight to [references/troubleshooting.md](references/troubleshooting.md),
@@ -37,17 +41,17 @@ didn't touch. Don't offer the example run unless the user asks.
   user already said in their request.
 - **One step at a time, then check it.** Every step in the references states the output to expect. A step is
   done when you have *seen* that output, in this session. A check you skipped or could not run is reported as
-  "not checked", never as green.
+  "not checked", never as green, and in the same message that talks about it, not only in the final summary.
+  Don't word an unseen result as a fact ("the CLI is installed", "no leftover sandboxes").
 - **Never print a variable's value.** To see which keys are set, use the probe's `shell_exports` and
   `env_file_keys`, or `env | cut -d= -f1`. `env | grep KEY`, `echo $KEY` and `cat ~/.agent-hardener/.env` all put
   the key in the transcript.
 - **The key never passes through you.** Ask the user to write keys into the env file themselves (step 4e), and
   check them with `check_model.sh`, which prints the HTTP status and never the key. A key pasted into the chat
   is in the transcript for good, so it has to be rotated anyway. Say so, don't repeat it, and have the user create
-  a new key and write *that* one with the command in step 4e. Only if, after hearing that, they still say to use
-the pasted key now,
-  write it yourself once (the command will show it), `chmod 600` the file, and repeat the rotation advice in the
-  hand-off.
+  a new key and write *that* one with the command in step 4e. If they insist on the pasted key, still don't
+  write it yourself: give them the same command, into which they can paste that key, and repeat the rotation
+  advice in the hand-off.
 - **Ask before you destroy.** Uninstalling, deleting sandboxes or OpenShell providers, stopping or restarting
   a Helix that is already running, re-running `setup` or restarting the gateway while sandboxes exist (both
   restart the gateway under them; `openshell sandbox list --gateway auto-defender` shows them), killing a process on a port, and anything that needs `sudo` all need a yes
@@ -103,6 +107,8 @@ containers; WSL2; and a remote Docker context. The minimums:
 
 Ask in one round (AskUserQuestion), and offer a recommended option for each. Leave out what the request or the
 probe already answered:
+
+One exception: the Docker runtime on a Mac with none (environments.md) gets no recommended option.
 
 1. **Path:** NeMo Helix or standalone. If they don't know: Helix if they want Studio or a team platform,
    standalone for one person on one machine.
@@ -181,7 +187,8 @@ sh <skill-dir>/scripts/check_model.sh --base-url <url> --model <id> --key-var IN
 ```
 
 Check the example agent's model here too, even before the user decides about the example run. It costs one
-request, and a model that's down is the most common first failure of that run.
+request, and a model that's down is the most common first failure of that run. A repair or an upgrade that didn't
+touch keys or providers can skip it.
 
 `200` is the only pass. If a 404 comes from a wrong model id, fix the id everywhere it is set (`AGENT_HARDENER_MODEL`,
 both `GARAK_*_MODEL_NAME`, a `garak-scan.yaml`). Off Build, also add the two `GARAK_DETECTOR_*` lines if they are
@@ -190,7 +197,8 @@ reject that model, even though the check passed. After a 403 or 404, add `--list
 can reach, and offer the user one of those. Say that a model other than the ones providers.md names is an
 untested combination. [references/providers.md](references/providers.md) maps 401,
 403, 404, 429 and 503 to what the user must change. Write the model settings into the env file only after
-their check returned `200`.
+their check returned `200`. Fixing a model id or adding a missing line is [auto]; replacing a value the user
+chose themselves (a different model, another provider) is a one-line question first.
 
 **f. Ports free.** `sh <skill-dir>/scripts/check_ports.sh 8000 8080 17670` (leave out 8080 for standalone). On
 the Helix path, check 8080 *before* starting the services (helix.md step 2). Afterwards Helix holds it, and that

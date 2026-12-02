@@ -16,6 +16,8 @@ agent-hardener --help          # lists init, synth-benign, run, setup, …
 ```
 
 - No `uv`: `curl -LsSf https://astral.sh/uv/install.sh | sh` [auto], then `export PATH="$HOME/.local/bin:$PATH"`.
+  Your shell doesn't keep that export between commands: prefix each later `uv` or `agent-hardener` command with it,
+  or call `~/.local/bin/agent-hardener` directly, until Claude is restarted in a new terminal.
 - `--python 3.12` because the package supports 3.11–3.13. uv downloads 3.12 if the machine lacks it, so the
   system Python doesn't matter.
 - Already installed: keep it when its OpenShell pin (probe `agent_hardener.openshell_pin`) matches the installed

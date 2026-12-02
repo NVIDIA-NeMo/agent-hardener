@@ -42,6 +42,10 @@ overrides:
     timeout_seconds: 600
 ```
 
+These lines stay in `~/.agent-hardener/.env` and slow the user's own runs too: tell the user, and that deleting
+them restores the defaults once they have a key without a free-tier limit. They are standalone settings; on the
+Helix path the only advice is a key without that limit, so say that instead.
+
 Run the long commands in the background, and report progress from their log:
 - the stages are build, attack, defend, validate;
 - don't poll every few seconds: check every few minutes;
@@ -154,14 +158,18 @@ The same run shows in Studio: `http://localhost:8080/studio/` → Governance →
 over SSH, the user opens it through a tunnel from their laptop: `ssh -L 8080:localhost:8080 <vm>`.
 
 **From Studio instead of the CLI:**
-1. Store the key as a Helix secret first (helix.md step 5, secret `provider-key`).
+1. Store the key as a Helix secret first (helix.md step 5, secret `provider-key`), even on Build. The CLI's
+   `--secrets INFERENCE_API_KEY` sends the key from the local shell; a browser form has no shell, so the example
+   agent's key has to come from a Helix secret.
 2. Build the archive on the machine with the checkout:
    `tar -czf ~/langgraph-victim.tar.gz -C ~/nemo-helix/plugins/nemo-agent-hardener/examples langgraph-victim`.
    The browser that uploads it runs on the user's laptop, so on a VM they copy it there first:
    `scp <vm>:langgraph-victim.tar.gz .` [you].
 3. In Studio: Governance → Agent Hardening → Manifests → **New manifest** → *Bring your own*. Upload the archive
-   and fill the same values as the `init` command above.
-4. Open the manifest → **Run war-game** → fill the env vars → submit.
+   and fill the same values as the `init` command above: name, harness `langgraph`, start command, binary,
+   egress host, env `INFERENCE_BASE_URL` and `INFERENCE_MODEL`, and the secret `INFERENCE_API_KEY` taken from
+   `provider-key`.
+4. Open the manifest → **Run war-game**. The env vars come prefilled from the manifest; check them, then submit.
 5. A run stuck in `created` means the jobs controller is missing: helix.md, "Check how the services run".
 
 ## Reading the result

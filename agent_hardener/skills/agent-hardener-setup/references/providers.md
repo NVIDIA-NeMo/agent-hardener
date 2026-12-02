@@ -28,7 +28,13 @@ from the manifest's `secrets_file` (below), so one name can't hold two providers
 - **Agent Hardener's models on provider X, the example agent on provider Y:** give the agent its own secrets
   file, so the agent's `INFERENCE_API_KEY` (provider Y) lives apart from the one Agent Hardener reads (provider
   X). Set `agent.secrets_file` in the manifest to that second file, and keep `--env-file` pointing at the first.
-  Spell out to the user which file holds which key.
+  Spell out to the user which file holds which key. Either direction works. On an existing install that is
+  switching Agent Hardener to a new provider while the agent's key already sits in `~/.agent-hardener/.env`, the
+  reverse is less work: keep that file as the agent's `secrets_file`, and put the new provider's key in a second
+  file passed with `--env-file`.
+- **A key saved under the provider's own name** (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, …): Agent Hardener
+  doesn't read those names on the standalone path. `check_model.sh --key-var <that name>` can still test it; then
+  the user writes it again as `INFERENCE_API_KEY` with step 4e's command.
 - **Only the attack or safety group elsewhere:** those have their own variables. Attack: `NIM_API_KEY`, which
   defaults to `INFERENCE_API_KEY`.
 - **Detector:** when `GARAK_DETECTOR_MODEL_NAME`/`_URI` are unset, garak's detector uses the built-in default
