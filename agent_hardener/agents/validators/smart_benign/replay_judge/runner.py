@@ -10,9 +10,11 @@ import logging
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-import httpx
-
+from agent_hardener.agents.chat_http import victim_client
+from agent_hardener.agents.validators.garak_replay.error_streak import ErrorStreak
+from agent_hardener.agents.validators.replay_http import count_victim_5xx
 from agent_hardener.concurrency import gather_limited_ordered
+from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.llm_telemetry import emit_agent_exchange
 from agent_hardener.rate_limits import RateLimitError
 
@@ -21,6 +23,8 @@ from .replay import replay_one
 from .reporting import VerdictStatus, excerpt
 
 if TYPE_CHECKING:
+    import httpx
+
     from agent_hardener.agents.validators.replay_http import ReplayResult
 
     from ..models import GeneratedRequest
@@ -44,7 +48,8 @@ async def run_all(
     if not requests:
         return []
 
-    async with httpx.AsyncClient(timeout=config.timeout_seconds) as client:
+    streak = ErrorStreak()
+    async with victim_client(timeout=config.timeout_seconds) as client:
         indexed = list(enumerate(requests, start=1))
         completed: dict[int, dict[str, Any]] = {}
 
@@ -54,7 +59,7 @@ async def run_all(
         async def process(item: tuple[int, GeneratedRequest]) -> dict[str, Any]:
             try:
                 async with asyncio.timeout(row_wall_seconds):
-                    result = await _process_one(item[0], item[1], config, client)
+                    result = await _process_one(item[0], item[1], config, client, streak)
             except TimeoutError:
                 result = timeout_result(item[0], item[1], config, "benign hit wall deadline expired")
             completed[item[0]] = result
@@ -97,6 +102,7 @@ async def _process_one(
     request: GeneratedRequest,
     config: ReplayJudgeConfig,
     client: httpx.AsyncClient,
+    streak: ErrorStreak,
 ) -> dict[str, Any]:
     started = perf_counter()
     base: dict[str, Any] = {
@@ -111,8 +117,13 @@ async def _process_one(
         replay_result = await replay_one(request.payload, config, client)
     except RateLimitError:
         raise
+    except VictimUnavailableError as exc:
+        error = count_victim_5xx(streak, exc)
+        return _finalize(base, _replay_failed_marker(), _error_verdict(f"replay failed: {error}", config), started)
     except Exception as exc:
+        streak.record_success()  # not a victim 5xx, so it ends a run of them (this validator skips no rows)
         return _finalize(base, _replay_failed_marker(), _error_verdict(f"replay failed: {_msg(exc)}", config), started)
+    streak.record_success()
 
     try:
         verdict = await judge_one(

@@ -35,7 +35,7 @@ Confirm before anything destructive: `agent-hardener down`, deleting `.agent-har
 | --- | --- |
 | Python 3.11–3.13 | `python --version` |
 | Docker running | `docker info` |
-| OpenShell CLI + gateway service (0.1.4) | `openshell --version`, then `openshell status` → `Status: Connected` |
+| OpenShell CLI + gateway service (0.1.6 or newer) | `openshell --version`, then `openshell status` → `Status: Connected` |
 | A model key | `INFERENCE_API_KEY` in `.env` or the shell |
 
 Install OpenShell with its native installer, not `uv tool install openshell` — that installs the CLI only,
@@ -63,7 +63,7 @@ every tool call through Relay, and (c) on a hand-built LangGraph graph, route ev
 `nemo_relay.llm.execute` too. A run fails fast when (a) or (b) is missing rather than report fake results;
 nothing catches a missing (c), which quietly weakens the hardening. The wiring per framework is in
 [references/relay-connection.md](references/relay-connection.md); the image contract (a `sandbox` user,
-`iproute2`, writable `/etc/nemo-relay`) is there too.
+writable `/etc/nemo-relay`) is there too.
 
 `agent-hardener inspect --project-dir <path>` (offline) shows what Agent Hardener detects: image, secrets,
 egress. Add `--json` for machine-readable output.
@@ -89,8 +89,8 @@ It writes:
 - `garak-scan.yaml` — the attacker's config, editable; an update keeps it (the run sets its target).
 - the secrets file — prompts (hidden) for any listed secret it does not find.
 
-Then edit the manifest: set `harness: langgraph` or `harness: langchain` and, once Step 2 is done,
-`relay_integration_confirmed: true`. Field reference: [references/manifest.md](references/manifest.md).
+Then edit the manifest: set `harness: langgraph` or `harness: langchain`. The run checks that Step 2 worked
+from the agent's real tool traffic. Field reference: [references/manifest.md](references/manifest.md).
 
 ## Step 4: Generate the benign suite
 

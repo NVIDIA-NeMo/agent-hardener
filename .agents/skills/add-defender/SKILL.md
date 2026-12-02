@@ -57,7 +57,8 @@ consumed by `agent_hardener/runtime/adapters.py`):
 |---|---|---|
 | A stricter OpenShell policy | `ok=True`, `new_policy_yaml=<full policy YAML>` | Merged with the other defenders' candidates, written once to the run's active-state policy, deployed as `openshell_policy_candidate` |
 | A Relay guardrail | `ok=True`, `resource_type="relay_guardrail_component"`, plus the rendered config in `new_policy_yaml`; the defender writes the guardrail into `relay_plugins_path` itself | `relay_plugins_candidate`; the sandbox is recreated with the new plugin config |
-| Nothing — out of scope, or no safe fix | `ok=False`, `error_message="<code>: <detail>"` | Logged; no patch |
+| Nothing — the attack is outside what it can defend | `ok=False`, `not_applicable="<code>: <detail>"` | Recorded as skipped, not a failure; no patch. A round every defender skips stops as `attacks_out_of_scope` |
+| Nothing — it tried and failed | `ok=False`, `error_message="<detail>"` | Counted as a failure; a round every defender fails stops as `defenders_failed` |
 
 ## Step 2: Write the defender
 

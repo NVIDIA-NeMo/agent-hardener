@@ -38,9 +38,19 @@ Keys: analysis uses `INFERENCE_API_KEY`. garak authenticates with `NIM_API_KEY`,
 
 1. Read the current values: `env | grep -E '^(AGENT_HARDENER_|GARAK_|INFERENCE_API_KEY|NIM_API_KEY)'` and the
    `garak:` block of `agent-hardener.yaml`.
-2. Confirm the new endpoint serves an OpenAI-compatible `GET /models` with your key:
-   `curl -s -H "Authorization: Bearer $KEY" "$BASE_URL/models" | head`. The pre-run check uses the same call.
+2. Confirm the new endpoint answers a one-token chat completion with your key:
+   `curl -s -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"model":"<id>","messages":[{"role":"user","content":"ping"}],"max_tokens":1}' "$BASE_URL/chat/completions"`.
+   The pre-run check sends the same request (`require_answers` in `agent_hardener/model_check.py`); a model
+   list is not enough, since `/models` is often public.
 3. Note the exact model id the provider lists — ids differ per provider (OpenRouter's are `vendor/model`).
+
+## Adding a model group
+
+A new place that calls an LLM needs a pre-run check too. Add one `_<group>_uses(session) -> list[ModelUse]`
+function in `agent_hardener/preflight/models.py`, returning a `ModelUse` (label, model, base URL, key, the
+variable holding the key) for each model as the run will call it, and include it in the list passed to
+`require_answers` in `preflight_run_models`. Resolve the values with the code the run itself uses, so the
+check cannot disagree with the run. Then add a row to the model groups table above.
 
 ## Step 1: Know which value wins
 
@@ -118,9 +128,11 @@ tightly rate-limited key. Slow reasoning models: raise `garak.model_timeout` and
 
 ## Verify
 
-1. `uv run agent-hardener run --config agent-hardener.yaml` — the pre-run check
-   (`preflight_configured_models` in `agent_hardener/model_check.py`) fails in seconds with the list of
-   reachable models if a name, URL or key is wrong.
+1. `uv run agent-hardener preflight --config agent-hardener.yaml` (or `run`, which does the same first) —
+   `preflight_run_models` in `agent_hardener/preflight/models.py` sends one token to the analysis model, the
+   guardrail judge and the attacker models, one call per distinct model, endpoint and key. All failures are
+   reported together, in seconds; an unknown model lists the reachable ones. `serve` and `synth-benign` check
+   only the analysis model (`preflight_configured_models`).
 2. `uv run pytest tests/agent_hardener/test_model_check.py -q` after changing anything in the check itself.
 3. In the run log, confirm calls go to the new host.
 
@@ -132,9 +144,12 @@ tightly rate-limited key. Slow reasoning models: raise `garak.model_timeout` and
   shadows the file. `unset` it, or change the export instead.
 - **Restating `defenders:` in `overrides` pins their timeouts.** Lists replace, so a copied entry's
   `timeout_seconds` wins over a later `defenders.timeout_s`.
-- **The pre-run check only covers env overrides.** It checks `AGENT_HARDENER_MODEL` and
-  `GARAK_RED_TEAM_MODEL_NAME`, nothing else. A model set in the manifest `garak:` block, the detector model,
-  and `safety_llm` are not checked and fail later, mid-run.
+- **The pre-run check covers every group a run calls, as the run resolves it.** The analysis model, the
+  guardrail judge (with `safety_llm` and its key as the defender will write them) and the attacker's red-team
+  and detector models (from the resolved garak config) each get a one-token request. It does not check the
+  victim's own model.
+- **A busy provider fails the check.** A 429 that outlasts the probe's retry budget (about 20 seconds) is
+  reported as `model_unavailable`; retry later or lower the provider's load.
 - **Missing key on the default endpoint fails fast.** No `INFERENCE_API_KEY` and no `AGENT_HARDENER_BASE_URL`
   raises `ModelUnavailableError` before the sandbox builds. A custom base URL skips the presence check, so a
   keyless local server works.

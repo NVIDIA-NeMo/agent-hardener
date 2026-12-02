@@ -144,6 +144,7 @@ class AttackStage:
 _FAILURE_ERRORS: dict[str, type[AgentHardenerError]] = {
     ATTACKER_LLM_UNAVAILABLE: ModelUnavailableError,
     "victim_unreachable": VictimUnavailableError,
+    "victim_turn_timeout": VictimUnavailableError,
 }
 
 

@@ -54,7 +54,7 @@ def saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     )
     assert first.exit_code == 0, first.output
     data = yaml.safe_load(output.read_text(encoding="utf-8"))
-    data["agent"].update(harness="langgraph", relay_integration_confirmed=True, env={"MODE": "demo"})
+    data["agent"].update(harness="langgraph", env={"MODE": "demo"})
     data["defenders"] = {"timeout_s": 900}
     data["overrides"] = {"rounds": 3}
     output.write_text("# my notes\n" + yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
@@ -74,9 +74,8 @@ def test_init_again_updates_in_place_and_keeps_what_the_user_set(saved: tuple[Pa
     data = yaml.safe_load(output.read_text(encoding="utf-8"))
     agent = data["agent"]
     assert (agent["port"], agent["start_command"]) == (9001, "/app/serve-v2")
-    assert (agent["harness"], agent["relay_integration_confirmed"], agent["env"]) == (
+    assert (agent["harness"], agent["env"]) == (
         "langgraph",
-        True,
         {"MODE": "demo"},
     )
     assert agent["egress"] == ["kept.example.com"]

@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 from agent_hardener.agents.defenders.defenders_manager import DefendersManager
 from agent_hardener.agents.validators.smart_benign.validator import load_requests
+from agent_hardener.errors import DefendersFailedError, DefendersNotApplicableError
 from agent_hardener.events import EventType
 from agent_hardener.loggers import using_current_agent
 from agent_hardener.models import (
@@ -41,7 +42,7 @@ from agent_hardener.models import (
 from agent_hardener.runtime.agent_loader import load_run_callable
 from agent_hardener.runtime.stages.context import DefenseResult
 from agent_hardener.storage import to_jsonable
-from agent_hardener.swarm_tracker import benign_profiles_dir, victim_active_state_dir
+from agent_hardener.swarm_tracker import benign_profiles_dir, current_victim_file, deployed_victim_file
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -79,7 +80,7 @@ class DefenseStage:
         # there; the victim-control adapter then deploys it), so they need the active-state workflow path.
         manager_context = self.invoker.request_context()
         if ctx.run_dir is not None and self.config.target.agent_relay_plugins is not None:
-            active_state_config = victim_active_state_dir(ctx.run_dir) / self.config.target.agent_relay_plugins.name
+            active_state_config = deployed_victim_file(ctx.run_dir, self.config.target.agent_relay_plugins)
             manager_context = {**manager_context, "agent_relay_plugins": str(active_state_config)}
         # The policy defender edits the current policy: feed it the run's active-state policy (seeded from the
         # inferred initial policy), preferring the per-run copy and falling back to the configured seed.
@@ -87,7 +88,7 @@ class DefenseStage:
         if policy_seed is not None:
             manager_context = {**manager_context, CURRENT_POLICY_KEY: policy_seed.read_text(encoding="utf-8")}
         if ctx.run_dir is not None and self.config.storage.victim_policy_path is not None:
-            active_state_policy = victim_active_state_dir(ctx.run_dir) / self.config.storage.victim_policy_path.name
+            active_state_policy = deployed_victim_file(ctx.run_dir, self.config.storage.victim_policy_path)
             manager_context = {**manager_context, "victim_policy_path": str(active_state_policy)}
         recorder.emit(
             EventType.ATTACKER_SUMMARIES_PREPARED,
@@ -167,6 +168,7 @@ class DefenseStage:
             ctx.store.write_component(ctx.iteration_dir, "defenders_manager", "manager", manager_output)
             for analysis in defenders:
                 ctx.store.write_component(ctx.iteration_dir, "defender", analysis.agent_name, analysis)
+        _require_mitigation(manager_output, ctx)
         return DefenseResult(analyses=defenders, policy_patches=policy_patches)
 
     def _policy_seed(self, run_dir: Path | None) -> Path | None:
@@ -178,11 +180,8 @@ class DefenseStage:
         policy_path = self.config.storage.victim_policy_path
         if policy_path is None:
             return None
-        if run_dir is not None:
-            active = victim_active_state_dir(run_dir) / policy_path.name
-            if active.exists():
-                return active
-        return policy_path if policy_path.exists() else None
+        current = current_victim_file(run_dir, policy_path)
+        return current if current.exists() else None
 
     def _relay_victim_spec(self) -> RelayVictimSpec | None:
         """The run's ``victim_control.config["relay_victim"]`` block, typed, if this target has one."""
@@ -261,5 +260,21 @@ class DefenseStage:
             duration_seconds=round(duration_seconds, 6),
             summary="",
             error=output.error_message,
+            not_applicable=output.not_applicable,
         )
         return output
+
+
+def _require_mitigation(manager_output: DefendersManagerOutput, ctx: IterationContext) -> None:
+    """Stop before deploy and validation when no defender produced anything for this round's attacks.
+
+    Failed only when a defender failed; when every one abstained, the attacks are out of their scope.
+    A retry is exempt: the attempt before it already deployed and validated mitigations, and failing
+    here would discard that attempt's report.
+    """
+    if manager_output.ok or not ctx.attacks or ctx.validation_feedback:
+        return
+    if manager_output.error is None and manager_output.not_applicable:
+        reasons = " | ".join(manager_output.not_applicable)
+        raise DefendersNotApplicableError(f"no defender applies to this round's attacks: {reasons}")
+    raise DefendersFailedError(f"no defender produced a mitigation: {manager_output.error or 'no error reported'}")

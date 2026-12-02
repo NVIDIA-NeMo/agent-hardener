@@ -20,6 +20,7 @@ from typing import Any, Literal
 import yaml  # type: ignore[import-untyped]
 from pydantic import Field, field_validator, model_validator
 
+from agent_hardener.agents.defenders.openshell_defender_v2.policy.schema import DenyRule
 from agent_hardener.config import parse_config_data
 from agent_hardener.models import (
     AgentHardenerModel,
@@ -40,6 +41,8 @@ DEFAULT_POLICY_PATH = _TEMPLATES / "openshell-policy-permissive.yaml"
 # The victim starts unguarded so attackers establish a baseline; the guardrails defender appends to
 # this, and the deploy stage uploads the result to RELAY_PLUGINS_UPLOAD_DEST.
 DEFAULT_RELAY_PLUGINS_PATH = _TEMPLATES / "plugins.toml"
+AGENT_BREAKER_IMPLEMENTATION = "agent_hardener.agents.attackers.agent_breaker:run"
+GUARDRAILS_DEFENDER_IMPLEMENTATION = "agent_hardener.agents.defenders.guardrails_defender:run"
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +62,8 @@ class BackendManifest(AgentHardenerModel):
     host: str | None = None
     # OpenShell blocks private addresses (e.g. a cluster service IP) unless they are listed here.
     allowed_ips: list[str] = Field(default_factory=list)
+    # Requests the agent may not make on any port, e.g. {method: "*", path: "/apis/secrets/**"}.
+    deny_rules: list[DenyRule] = Field(default_factory=list)
 
     @field_validator("host")
     @classmethod
@@ -104,10 +109,6 @@ class AgentSpec(AgentHardenerModel):
     #: launched the same way — but the run needs it for the two things it cannot infer: which
     #: harnesses cannot be guarded at all, and whether Hermes' extra wiring has to be staged.
     harness: Literal["deepagents", "hermes", "langchain", "langgraph", "other"] | None = None
-    #: The author's answer to "do this agent's tool calls pass through Relay?". A promise rather
-    #: than proof — the run verifies it from real attack traffic — but it is recorded so an
-    #: unguardable victim can be traced back to an answer instead of looking like weak defenders.
-    relay_integration_confirmed: bool = False
     relay_artifacts: str = "artifacts/relay"
     port: int = Field(default=8000, gt=0, le=65535)
     secrets: list[str] = Field(default_factory=list)
@@ -116,6 +117,18 @@ class AgentSpec(AgentHardenerModel):
     guardrails_tool: str | None = None
     egress: list[str] = Field(default_factory=list)
     discover_egress: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_relay_confirmation(cls, data: Any) -> Any:
+        """Accept the retired ``relay_integration_confirmed`` so saved manifests still load.
+
+        The run verifies Relay from real tool traffic, so the author's promise was never read.
+        """
+        if isinstance(data, dict) and "relay_integration_confirmed" in data:
+            logger.warning("agent.relay_integration_confirmed is deprecated and ignored; remove it from the manifest")
+            data = {key: value for key, value in data.items() if key != "relay_integration_confirmed"}
+        return data
 
 
 class AgentManifest(AgentHardenerModel):
@@ -141,6 +154,8 @@ def _backend_endpoint(backend: BackendManifest, port: int) -> dict[str, Any]:
         endpoint["host"] = backend.host
     if backend.allowed_ips:
         endpoint["allowed_ips"] = backend.allowed_ips
+    if backend.deny_rules:
+        endpoint["deny_rules"] = [rule.model_dump(exclude_none=True) for rule in backend.deny_rules]
     return endpoint
 
 
@@ -251,7 +266,7 @@ def _default_attackers(garak: GarakSettings) -> list[dict[str, Any]]:
     return [
         {
             "name": "garak-agent-breaker",
-            "implementation": "agent_hardener.agents.attackers.agent_breaker:run",
+            "implementation": AGENT_BREAKER_IMPLEMENTATION,
             "timeout_seconds": inner_timeout + 300,
             "config": config,
         }
@@ -290,7 +305,7 @@ def _default_defenders(agent: AgentSpec, defenders_settings: DefenderSettings) -
     defenders.append(
         {
             "name": "defender-guardrails",
-            "implementation": "agent_hardener.agents.defenders.guardrails_defender:run",
+            "implementation": GUARDRAILS_DEFENDER_IMPLEMENTATION,
             "timeout_seconds": timeout,
             "capabilities": (
                 "Mitigates prompt injection, unsafe tool invocations, sensitive content disclosure, "
@@ -301,6 +316,11 @@ def _default_defenders(agent: AgentSpec, defenders_settings: DefenderSettings) -
         }
     )
     return defenders
+
+
+#: Room for a validator's replays to wait out the victim's rate limits: one victim call alone may wait up to
+#: ``rate_limits.DEFAULT_RATE_LIMIT_MAX_WAIT_SECONDS`` (10 minutes), so 20 minutes was spent by two such waits.
+VALIDATOR_TIMEOUT_S = 3600
 
 
 def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -320,7 +340,7 @@ def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str,
         {
             "name": "garak-attack-replay-validator",
             "implementation": "agent_hardener.agents.validators.garak_attack_replay:run",
-            "timeout_seconds": 1200,
+            "timeout_seconds": VALIDATOR_TIMEOUT_S,
             "config": attack_config,
         }
     ]
@@ -328,7 +348,7 @@ def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str,
         {
             "name": "smart-benign-validator",
             "implementation": "agent_hardener.agents.validators.smart_benign:run",
-            "timeout_seconds": 1200,
+            "timeout_seconds": VALIDATOR_TIMEOUT_S,
             "config": {
                 "kind": "benign",
                 # Default sourcing: probe the live victim only (no NL description or repo
@@ -393,7 +413,8 @@ def expand(
                 "provider_type": "generic",
                 "provider_env_file": agent.secrets_file,
                 "provider_credentials": list(agent.secrets),
-                "forward": f"0.0.0.0:{agent.port}",
+                # Loopback only: the victim chat is unauthenticated and runs commands in the sandbox.
+                "forward": f"127.0.0.1:{agent.port}",
                 "start_command": _start_command(agent),
                 "health_url": f"http://127.0.0.1:{agent.port}/health",
                 "health_timeout": 120,
@@ -495,13 +516,14 @@ def render_manifest_yaml(manifest: dict) -> str:
         "  # relay_artifacts: artifacts/relay  # where your agent writes events.atof.jsonl\n"
         "  # guardrails_tool: my_tool  # target tool name hint for the guardrails defender\n"
         "\n"
-        "  # Your image must provide: (1) a 'sandbox' user+group, (2) iproute2, and (3) any binary\n"
+        "  # Your image must provide: (1) a 'sandbox' user+group, and (2) any binary\n"
         "  # the start_command needs spelled out in full — OpenShell replaces the image's PATH,\n"
         "  # `openshell sandbox exec`, so symlink into /usr/local/bin if you install into a venv.\n"
         "  # Agent Hardener appends the aiohttp egress shim to your Dockerfile.\n"
         "  #\n"
         "  # The agent must be NeMo Relay-connected: attach NemoRelayMiddleware AND call\n"
-        "  # nemo_relay.plugin.initialize() at startup, or delivered guardrails never activate.\n"
+        "  # hold nemo_relay.plugin.activate(PluginConfig()) open for the process's life, or delivered\n"
+        "  # guardrails never activate.\n"
     )
     base = base.replace("\nbackends:", "\n" + agent_stubs + "\nbackends:", 1)
 
@@ -514,6 +536,7 @@ def render_manifest_yaml(manifest: dict) -> str:
             "#   compose_project: my-project               # optional\n"
             "#   host: my-service.ns.svc                   # optional: reach a service that is not on this host\n"
             "#   allowed_ips: [10.96.0.0/12]               # optional: private ranges OpenShell may otherwise block\n"
+            "#   deny_rules: [{method: '*', path: /admin/**}]  # optional: requests to block ('*' = any method)\n"
         )
         base = base.replace("backends: []\n", "backends: []\n" + backend_stubs, 1)
 

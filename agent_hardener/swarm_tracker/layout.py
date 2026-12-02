@@ -184,6 +184,18 @@ def victim_active_state_dir(run_dir: Path) -> Path:
     return run_dir / _VICTIM_ACTIVE_STATE
 
 
+def deployed_victim_file(run_dir: Path, configured: Path) -> Path:
+    """The run's copy of a configured victim file: defenders patch it and the victim is deployed from it."""
+    return victim_active_state_dir(run_dir) / configured.name
+
+
+def current_victim_file(run_dir: Path | None, configured: Path) -> Path:
+    """The victim file in force: the run's copy once it has one, else the configured seed."""
+    if run_dir is not None and (deployed := deployed_victim_file(run_dir, configured)).exists():
+        return deployed
+    return configured
+
+
 def init_dir(run_dir: Path) -> Path:
     """The ``<run_dir>/init`` dir holding the baseline victim files (not created here)."""
     return run_dir / _INIT

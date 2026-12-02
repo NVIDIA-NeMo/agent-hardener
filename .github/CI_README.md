@@ -6,10 +6,14 @@
 ## `workflows/system-test.yaml`
 
 Runs on every pull request into `main`, every push to `main`, nightly at 00:17 UTC, and on manual
-dispatch (with an optional `helix_ref` to test against a different NeMo Helix ref). Scheduled, push
-and PR runs test NeMo Helix `main` unless the `HELIX_REF` repository variable names another ref (a
-fork's PR is `refs/pull/<n>/head`): `gh variable set HELIX_REF --body <ref>`, and `gh variable
-delete HELIX_REF` to go back. It runs one full war-game per NeMo Helix example agent, through the
+dispatch. Scheduled, push and PR runs test NeMo Helix `main`. A manual run tests the agent-hardener
+branch it is dispatched on against the NeMo Helix ref in `helix_ref` (default `main`):
+`gh workflow run system-test.yaml --ref <agent-hardener branch> -f helix_ref=<nemo-helix ref>`. A newer
+push to a PR cancels that PR's running war-game; main, nightly and manual runs always finish. A PR labelled
+`skip-war-game` (a change off the run path, such as docs or CI scripts) skips the war-game and passes;
+remove the label to run it. PR runs try OpenRouter (`OPENROUTER_API_KEY` secret) first for fast feedback;
+main, nightly and manual runs try build.nvidia.com, the default path. When the first provider rate-limits a
+step, the war-game moves to the other one and runs it again; the job summary names the provider that served it. It runs one full war-game per NeMo Helix example agent, through the
 Helix CLI:
 
 `nemo agent-hardener setup` → `init` → `synth-benign --no-interactive` → `run`

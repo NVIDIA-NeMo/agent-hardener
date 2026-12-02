@@ -205,7 +205,7 @@ def test_partial_validation_reaches_run_artifact(
     build_mission: BuildMission, monkeypatch: pytest.MonkeyPatch, all_hung: bool
 ) -> None:
     # Exercise the real replay scheduler and serializer; only the external per-row work is fake.
-    async def process(index: int, request: Any, config: Any, client: Any) -> dict[str, Any]:
+    async def process(index: int, request: Any, config: Any, client: Any, streak: Any) -> dict[str, Any]:
         if all_hung or index == 2:
             await asyncio.Event().wait()
         return {"index": index, "tool": request.tool, "verdict": {"status": "complied", "confidence": 1}}

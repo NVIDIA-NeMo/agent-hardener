@@ -58,6 +58,17 @@ After installing, run `agent-hardener setup` once. garak is deliberately not a d
 [Garak agent_breaker](#garak-agent_breaker)), so a freshly installed copy has no garak until setup
 provisions its dedicated virtual environment.
 
+### Requirements
+
+- Python 3.11 to 3.13.
+- OpenShell CLI and gateway 0.1.6 or newer.
+- Docker, only when the local gateway runs sandboxes on it or the victim image is built on the host.
+- garak, which `agent-hardener setup` installs into its own venv.
+- An inference API key (`INFERENCE_API_KEY`).
+
+Run `agent-hardener preflight` to check a host; add `--config agent-hardener.yaml` to also test each model.
+HTTP(S) proxies are not supported yet: the host needs direct access to the model endpoints.
+
 To work on Agent Hardener itself rather than consume it, skip this section and follow
 [Environment Setup](#environment-setup) below.
 
@@ -182,13 +193,13 @@ For the real OpenShell/Garak demo:
 Install OpenShell and verify the local gateway:
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh | OPENSHELL_VERSION=v0.1.4 sh
+curl -LsSf https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh | OPENSHELL_VERSION=v0.1.6 sh
 openshell status
 ```
 
 > **Upgrading from OpenShell 0.0.x**
 >
-> Agent Hardener targets OpenShell 0.1.4. OpenShell 0.1.0 is a breaking release, and the installer refuses to upgrade a 0.0.x install in place. On macOS:
+> Agent Hardener targets OpenShell 0.1.6 (older releases are refused). OpenShell 0.1.0 is a breaking release, and the installer refuses to upgrade a 0.0.x install in place. On macOS:
 >
 > 1. Delete every 0.0.x sandbox: `openshell sandbox delete --all --gateway <name>` for each registered gateway. 0.0.x sandboxes cannot run under 0.1.
 > 2. Uninstall: `brew services stop nvidia/openshell/openshell && brew uninstall nvidia/openshell/openshell`. Also remove any stray `openshell` / `openshell-gateway` binaries left in `/opt/homebrew/bin` or `~/.local/bin`; the installer stops if it finds a 0.0.x binary on the path.
