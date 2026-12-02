@@ -98,9 +98,9 @@ different provider than the analysis group. A stale explicit `NIM_API_KEY` wins 
 
 ```bash
 openshell status --gateway auto-defender      # Status: Connected
-sh <skill-dir>/scripts/check_model.sh --base-url <analysis base url> --model <analysis model> \
+bash <skill-dir>/scripts/check_model.sh --base-url <analysis base url> --model <analysis model> \
    --key-var INFERENCE_API_KEY --env-file ~/.agent-hardener/.env          # HTTP 200
-sh <skill-dir>/scripts/check_ports.sh 8000                                # 8000 free
+bash <skill-dir>/scripts/check_ports.sh 8000                                # 8000 free
 ```
 
 There is no `doctor` command in standalone. These three checks, plus a clean `agent-hardener setup`, are the

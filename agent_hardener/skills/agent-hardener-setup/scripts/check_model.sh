@@ -34,6 +34,7 @@ BASE_URL="${BASE_URL%/}"
 HOST="$(printf '%s' "$BASE_URL" | sed -E 's#^[a-z]+://([^/]+).*#\1#')"
 
 # Key: the environment first (that is what Agent Hardener does too), then the env file.
+case "$KEY_VAR" in ''|[0-9]*|*[!A-Za-z0-9_]*) echo "--key-var must be a variable name" >&2; exit 2 ;; esac
 eval "KEY=\"\${$KEY_VAR:-}\""
 SOURCE="environment"
 if [ -z "$KEY" ] && [ -n "$ENV_FILE" ] && [ -f "$ENV_FILE" ]; then
@@ -79,7 +80,7 @@ if [ "$CODE" = "400" ] && grep -q 'max_completion_tokens' "$TMP" 2>/dev/null; th
 # Some gateways echo part of the key or its hash in the error; strip anything key-like before printing.
 ERR="$(grep -Eo '"(message|detail|error)"[[:space:]]*:[[:space:]]*"[^"]{0,200}' "$TMP" 2>/dev/null | head -n1 \
     | sed -E 's/^"[a-z]+"[[:space:]]*:[[:space:]]*"//' \
-    | sed -E 's/(API Key|Key Hash[^=]*|Token)[[:space:]]*=[[:space:]]*[^,]*/\1 = [redacted]/g; s/(nvapi-|sk-)[A-Za-z0-9._*-]+/\1[redacted]/g; s/[0-9a-f]{32,}/[redacted]/g' \
+    | sed -E 's/(API Key|Key Hash[^=]*|Token)[[:space:]]*=[[:space:]]*[^,]*/\1 = [redacted]/g; s/(nvapi-|sk-|AIza)[A-Za-z0-9._*-]+/\1[redacted]/g; s/[0-9a-f]{32,}/[redacted]/g' \
     | cut -c1-160)"
 
 case "$CODE" in

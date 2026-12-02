@@ -30,6 +30,7 @@ Why: after hardening, the guardrail judge inside the agent calls the model on ev
 validators send requests in parallel; on one rate-limited key that overruns the validators' timeouts (seen live):
 
 ```bash
+AGENT_HARDENER_DEFENDER_CONCURRENCY=1
 AGENT_HARDENER_VALIDATOR_CONCURRENCY=1
 AGENT_HARDENER_BENIGN_VALIDATOR_CONCURRENCY=1
 AGENT_HARDENER_ATTACK_VALIDATOR_CONCURRENCY=1
@@ -80,7 +81,7 @@ manifest's `secrets_file`, default `.env` *next to the manifest*, not from `--en
 `agent-hardener.yaml`, with the absolute path (an edit with your file tool, then read the block back):
 
 ```yaml
-  secrets_file: /home/<user>/.agent-hardener/.env
+  secrets_file: /home/<user>/.agent-hardener/.env    # the path `printf '%s\n' "$HOME/.agent-hardener/.env"` prints (/Users/<user>/… on macOS)
 ```
 
 Don't copy the key into a second `.env`: one file, written by the user, stays the only place it lives. The one
@@ -104,7 +105,7 @@ After editing the manifest, check that the edit landed where it counts. A mispla
 is silently ignored, and the run then fails late on the default model:
 
 ```bash
-python3 -c "import yaml; a = yaml.safe_load(open('agent-hardener.yaml'))['agent']; print(a.get('port'), a.get('secrets_file'), a.get('env'))"
+"$(uv tool dir)/nvidia-agent-hardener/bin/python" -c "import yaml; a = yaml.safe_load(open('agent-hardener.yaml'))['agent']; print(a.get('port'), a.get('secrets_file'), a.get('env'))"
 ```
 
 Then, from `~/agent-hardener-example`:
@@ -144,6 +145,9 @@ flox -q activate -- bash -c 'nemo agent-hardener init \
   --egress integrate.api.nvidia.com \
   --start-command "/usr/local/bin/python /app/server.py" --binary "/usr/local/bin/python*"'
 ```
+
+The Helix example uses Agent Hardener's default model as the victim too (one model to check on Build); the
+standalone example's own default is the lighter `nvidia/nemotron-3.5-lightning-30b-a3b`. Either works.
 
 `init` warns "No credential-shaped env names" and "No hosts named". That's expected for this example, and the
 flags cover both.

@@ -51,7 +51,8 @@ didn't touch. Don't offer the example run unless the user asks.
 - **Never print a variable's value**, also when the user asks to "see the key": say the transcript keeps
   whatever is printed, and offer the safe view (names, and `check_model.sh`'s key type and length) instead.
   To see which keys are set, use the probe's `shell_exports` and
-  `env_file_keys`, or `env | cut -d= -f1`. `env | grep KEY`, `echo $KEY` and `cat ~/.agent-hardener/.env` all put
+  `env_file_keys`, or `awk 'BEGIN{for (k in ENVIRON) print k}'` (`env | cut -d= -f1` prints the continuation lines
+  of a multi-line value). `env | grep KEY`, `echo $KEY` and `cat ~/.agent-hardener/.env` all put
   the key in the transcript.
 - **The key never passes through you.** Ask the user to write keys into the env file themselves (step 4e), and
   check them with `check_model.sh`, which prints the HTTP status and never the key. A key pasted into the chat
@@ -80,14 +81,14 @@ didn't touch. Don't offer the example run unless the user asks.
 - **When something fails**, classify it (see "When something fails") and act on the class. Don't improvise
   around a failure you can't explain. A half-working sandbox produces results that look real and aren't.
 
-The helper scripts are in this skill's scripts folder. Run them with `sh`, giving the full path to this skill's
+The helper scripts are in this skill's scripts folder. Run them with `bash`, giving the full path to this skill's
 directory (`<skill-dir>` below: the folder this SKILL.md is in, usually `.claude/skills/agent-hardener-setup` in
 the project or under `~`). They only read state: they install and change nothing.
 
 ## 1. Detect
 
 ```bash
-sh <skill-dir>/scripts/detect_env.sh
+bash <skill-dir>/scripts/detect_env.sh
 ```
 
 It prints one JSON object covering:
@@ -104,8 +105,8 @@ It prints one JSON object covering:
 
 **Blockers come first.** If `blockers` is not empty, stop before the interview and before installing anything.
 Most mean another machine; `no-user-systemd` on WSL is fixed in place (environments.md, "Windows").
-`docker.runtime` `snap` or `podman` isn't a blocker in that list, but it stops the plan the same way before
-OpenShell: Docker Engine has to replace it first (environments.md).
+`docker.runtime` `snap` or `podman` isn't a blocker: the interview and the CLI install go ahead, but Docker Engine
+has to replace it before OpenShell (environments.md).
 Show a stop card per blocker with the alternatives from
 [references/environments.md](references/environments.md). Installing tools on a machine that can never run
 OpenShell only leaves clutter behind.
@@ -143,11 +144,12 @@ Show the user the steps *this* machine needs, in order, and tag each one:
 
 - **[auto]**: you do it.
 - **[needs OK]**: you do it after a yes (uninstall, delete, stop a process, change a VM size).
-- **[you]**: only the user can do it: a `sudo` command, a GUI setting, logging out and back in, putting a
+- **[you]**: only the user can do it: a `sudo` command when `tools.sudo` is `password`, a GUI setting, logging out and back in, putting a
   key in a file, or a VPN.
 
 Leave out steps that are already green. Act on what the probe already shows, instead of waiting for it to fail:
-- a key variable in `agent_hardener.shell_exports` will override the env file. Ask the user to remove it from
+- a key variable in `agent_hardener.shell_exports` will override the env file for standalone commands and Helix
+  jobs (`nemo agent-hardener setup` keeps a key already in the file). Ask the user to remove it from
   their shell profile, as a [you] step. Your own shell inherited it too and keeps it until Claude restarts, so
   until then prefix Agent Hardener commands and checks with `env -u <NAME>` (for example
   `env -u INFERENCE_API_KEY agent-hardener setup`). To find the line without printing the key:
@@ -159,7 +161,7 @@ Leave out steps that are already green. Act on what the probe already shows, ins
   "Windows"), as a [you] step (it needs `sudo` and a Docker Desktop setting). Docker Desktop there is unverified;
 - an SSH session on Linux with `linux_services.linger: no`: `loginctl enable-linger` goes in the `sudo`
   hand-over, or the gateway dies when the user logs out (openshell.md);
-- disk below 50 GB, or a Docker VM below 8 GB: plan those [you] steps first.
+- disk below 10 GB (below 50 GB: warn and go on), or a Docker VM below 8 GB: plan those [you] steps first.
 
 Tell the user roughly how long it takes. A first install is about 10–20 minutes, most of it the attacker's
 environment and, on the Helix path, `make bootstrap`.
@@ -194,7 +196,7 @@ IDs and exact variables for each provider and path. Tell the user which kind of 
 file themselves. Give them this to run **in their own terminal**, not through you:
 
 ```bash
-mkdir -p ~/.agent-hardener && printf 'Paste the key, then Enter: ' && stty -echo && IFS= read -r K; stty echo; printf '\n'; [ -n "$K" ] && printf '\nINFERENCE_API_KEY=%s\n' "$K" >> ~/.agent-hardener/.env && chmod 600 ~/.agent-hardener/.env; unset K
+mkdir -p ~/.agent-hardener && umask 077 && printf 'Paste the key, then Enter: ' && stty -echo && IFS= read -r K; stty echo; printf '\n'; [ -n "$K" ] && printf '\nINFERENCE_API_KEY=%s\n' "$K" >> ~/.agent-hardener/.env && chmod 600 ~/.agent-hardener/.env; unset K
 ```
 
 It works in bash, zsh (macOS's default) and sh; don't use `read -s -p`, which zsh reads differently. Change
@@ -207,7 +209,7 @@ Then check the models Agent Hardener will call. One request per distinct base UR
 both share one check), and only the status is printed:
 
 ```bash
-sh <skill-dir>/scripts/check_model.sh --base-url <url> --model <id> --key-var INFERENCE_API_KEY --env-file ~/.agent-hardener/.env
+bash <skill-dir>/scripts/check_model.sh --base-url <url> --model <id> --key-var INFERENCE_API_KEY --env-file ~/.agent-hardener/.env
 ```
 
 Check the example agent's model here too, even before the user decides about the example run. It costs one
@@ -215,7 +217,7 @@ request, and a model that's down is the most common first failure of that run. A
 touch keys or providers can skip it.
 
 `200` is the only pass. If a 404 comes from a wrong model id, fix the id everywhere it is set (`AGENT_HARDENER_MODEL`,
-both `GARAK_*_MODEL_NAME`, a `garak-scan.yaml`). Off Build, the four `GARAK_RED_TEAM_*` and `GARAK_DETECTOR_*` lines
+both `GARAK_*_MODEL_NAME`, a `garak-scan.yaml`). Standalone, off Build, the four `GARAK_RED_TEAM_*` and `GARAK_DETECTOR_*` lines
 must all be there (providers.md, the example for one provider on every group): add any that are missing. A `NOTE` line about `max_completion_tokens` means Agent Hardener's own preflight will
 reject that model, even though the check passed. After a 403 or 404, add `--list` to see the model ids this key
 can reach, and offer the user one of those. Say that a model other than the ones providers.md names is an
@@ -224,7 +226,7 @@ untested combination. [references/providers.md](references/providers.md) maps 40
 their check returned `200`. Fixing a model id or adding a missing line is [auto]; replacing a value the user
 chose themselves (a different model, another provider) is a one-line question first.
 
-**f. Ports free.** `sh <skill-dir>/scripts/check_ports.sh 8000 8080 17670` (leave out 8080 for standalone). On
+**f. Ports free.** `bash <skill-dir>/scripts/check_ports.sh 8000 8080 17670` (leave out 8080 for standalone). On
 the Helix path, check 8080 *before* starting the services (helix.md step 2). Afterwards Helix holds it, and that
 is correct.
 [references/ports.md](references/ports.md) says what to do about each kind of process holding a port, and how to
@@ -237,7 +239,7 @@ move the agent's port.
 | both | `openshell status --gateway auto-defender` shows `Status: Connected`, **and** the probe's `openshell.gateway_socket_path` is a local socket path (not `ssh://` or `tcp://`). Connected alone does not prove sandboxes can start |
 | both | `check_model.sh` returns `HTTP 200`, with no `NOTE`, for each distinct model and base URL configured |
 | both | `check_ports.sh` shows the agent port `free` |
-| standalone | `agent-hardener setup` ends with `garak ready` and `OpenShell gateway 'auto-defender' ready.` (a trailing "restarting … failed" is in troubleshooting.md, section 2). On an install that was already complete (probe: `garak_venv: true`, `gateway_config: true`, `auto_defender_connected: true`) and that you changed nothing under, those probe fields stand in for this row: don't re-run setup just to see its output |
+| standalone | `agent-hardener setup` ends with `garak ready` and `OpenShell gateway 'auto-defender' ready.` (a trailing "restarting … failed" is in troubleshooting.md, section 2). On an install that was already complete (probe: `garak_venv: true`, `gateway_config: true`, `auto_defender_connected: true`) and that you changed nothing under, those probe fields stand in for this row, unless an earlier setup was interrupted (then `setup --force`) |
 | Helix | `curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/health/ready` prints `200`, and `nemo services status` shows `healthy` (a remote Helix: its own URL, see helix.md) |
 | Helix | the running services were started with `--controllers models,jobs`, `--host 0.0.0.0` and `NHX_STUDIO_PLATFORM_BASE_URL` (helix.md, "Check how the services run"). `doctor` doesn't check this, and without it every war-game hangs in `created` |
 | Helix | `nemo agent-hardener doctor` ends with `All checks passed.` |

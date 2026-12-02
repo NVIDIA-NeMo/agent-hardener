@@ -24,8 +24,8 @@ Remove in this order. Each later step depends on the earlier ones.
    `.claude/skills/agent-hardener*`. The example run's folders, `~/agent-hardener-example` and
    `~/agent-hardener-src`, go too if the user agrees (the example's results are under its `.agent-hardener/`).
 4. **OpenShell**, only if nothing else uses it (ask: other projects may):
-   - Linux: `systemctl --user disable --now openshell-gateway`, then [you] `sudo apt remove openshell` (or
-     `sudo dnf remove openshell`), then `rm -rf ~/.local/state/openshell ~/.config/openshell`;
+   - Linux: `systemctl --user disable --now openshell-gateway`, then [you] remove the package by its name (`dpkg -l | grep -i openshell`, or `rpm -qa | grep -i openshell`): `sudo apt remove <name>` (or
+     `sudo dnf remove <name>`), then `rm -rf ~/.local/state/openshell ~/.config/openshell`;
    - macOS: `brew services stop nvidia/openshell/openshell && brew uninstall nvidia/openshell/openshell`, then
      `rm -rf "$(brew --prefix)/var/openshell" ~/.local/state/openshell ~/.config/openshell`;
    - OpenShell's other gateway: the installer also registers a default `openshell` gateway. Its sandboxes
@@ -37,5 +37,5 @@ Remove in this order. Each later step depends on the earlier ones.
 5. **Leave Docker, uv, Flox and lingering alone** unless the user asks. Other tools use them.
 
 Check: `which openshell nemo agent-hardener` prints nothing for what was removed, `check_ports.sh 8000 8080 17670`
-shows them free, `ls -d ~/.agent-hardener ~/.local/state/openshell ~/.config/openshell` finds nothing, and the
+shows them free (17670 only if OpenShell was removed), `ls -d ~/.agent-hardener ~/.local/state/openshell ~/.config/openshell` finds nothing, and the
 image and network listings above come back empty. Remind the user to revoke the API keys at their provider if they won't use them again.

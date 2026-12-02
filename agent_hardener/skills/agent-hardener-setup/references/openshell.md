@@ -47,7 +47,7 @@ From the probe (`openshell.*`):
 ## Install or upgrade
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh | OPENSHELL_VERSION=v0.1.6 sh
+curl -LsSf https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh | OPENSHELL_VERSION=v0.1.6 sh   # the package's pin
 ```
 
 Expected on Linux: it ends with `openshell status reports connected`. On macOS it ends with Homebrew starting the
@@ -134,14 +134,14 @@ Setup can't do it all when:
 |---|---|
 | `restarting the openshell-gateway user service failed … Failed to connect to bus` | this shell lacks `XDG_RUNTIME_DIR` (probe `xdg_runtime_dir_missing: true`). `XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart openshell-gateway`, then check `Connected` again. If `~/.config/openshell/gateway.toml` existed before setup and its `socket_path` didn't change, no restart is needed at all. If setup created the file (probe `gateway_config: false` before), the config changed: restart |
 | `restarting the openshell-gateway user service failed` (other errors) | Linux: `systemctl --user restart openshell-gateway`; then `journalctl --user -u openshell-gateway -n 50` if it won't stay up. |
-| `systemd not found` | the gateway can't run as a service here (class C; see environments.md, "Linux VM over SSH") |
+| `systemd not found` | the gateway can't run as a service here (class C; see environments.md, "Linux container", or "Windows" on WSL) |
 | `Could not resolve the Docker socket` | Docker isn't answering, or no context is active: environments.md |
 | `Gateway not connected yet` | wait 30 s and check again; then read the service log. A crash right after an upgrade from 0.0.x means old state is left: Migrate. |
 
 ## Keep it working
 
 - **Over SSH**, the user service stops at logout unless lingering is on: `sudo loginctl enable-linger $USER`
-  [you].
+  (tagged as in environments.md, "Linux VM over SSH").
 - **After a reboot**, the service comes back only if it is enabled: `systemctl --user is-enabled
   openshell-gateway` must print `enabled`; if not, `systemctl --user enable --now openshell-gateway` [auto].
   With lingering on, it then starts at boot without a login. On macOS, `brew services list` shows it `started`.

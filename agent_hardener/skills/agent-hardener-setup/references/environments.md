@@ -70,7 +70,8 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.
 ```
 
 Fedora 41 and later (`dnf` is dnf5; on older Fedora: `sudo dnf -y install dnf-plugins-core && sudo dnf
-config-manager --add-repo <the same URL>`; on RHEL, Rocky or Alma write `rhel` for `fedora`):
+config-manager --add-repo <the same URL>`; on RHEL, Rocky or Alma 8/9, dnf4: `sudo dnf -y install dnf-plugins-core && sudo dnf config-manager --add-repo
+https://download.docker.com/linux/rhel/docker-ce.repo` instead of the `addrepo` line):
 
 ```bash
 sudo dnf remove -y podman-docker            # only on a podman machine: it owns /usr/bin/docker
@@ -96,7 +97,7 @@ Works, with one difference: the socket is `unix:///run/user/<uid>/docker.sock`. 
 `docker.rootless_socket_exists: true`, and a `rootless` entry in `docker.all_contexts`, even while the active
 context is still the default (rootful) one, which then reports as `engine` and unreachable. `agent-hardener setup`
 follows the active `docker context`, so make sure the rootless context is the active one
-(`docker context use rootless`) *before* running setup. Running setup first writes the wrong socket into the
+(`docker context use rootless`, [needs OK]) *before* running setup. Running setup first writes the wrong socket into the
 gateway config. In that case, switch the context and run setup again.
 
 ### Linux VM over SSH (probe: `ssh_session: true`)
@@ -215,7 +216,7 @@ companies:
 - **OrbStack**, or **Rancher Desktop** with the dockerd (moby) engine: [you] install, then the rows below.
 
 Re-probe once `docker info` answers. The re-probe must show `docker.reachable: true`, the runtime the user chose,
-and (Colima) `vm_memory_gb` of at least 8. `docker context show`, `docker info` and `colima list` together are an
+and (Colima) `colima_memory_gb` of at least 8. `docker context show`, `docker info` and `colima list` together are an
 equally good check.
 
 ### macOS, Docker Desktop (`docker-desktop`)
@@ -237,7 +238,7 @@ equally good check.
   colima stop && colima start --memory 8 --cpu 4 --disk 60
   ```
 - Colima registers its own `docker context` (`colima`, or `colima-<profile>`). It must be the active one:
-  `docker context use colima`. A Docker Desktop socket left behind next to Colima, or the reverse, makes Docker
+  `docker context use colima` [needs OK]. A Docker Desktop socket left behind next to Colima, or the reverse, makes Docker
   talk to a stopped runtime.
 - Sandboxes reach the host as `host.lima.internal` on some Colima releases. `setup` asks Colima which alias it
   resolves and writes that one. If Colima's network was changed after setup, run setup again.
@@ -256,7 +257,7 @@ OpenShell's installer stops with "Intel macOS is not supported". Stop before ins
 ### macOS, OrbStack (`orbstack`)
 
 Behaves like Docker Desktop: it serves `host.docker.internal`, and `setup` handles the gateway config.
-Memory is set in OrbStack → Settings → System. Make sure `docker context use orbstack` is active.
+Memory is set in OrbStack → Settings → System. Make sure the `orbstack` context is active (`docker context use orbstack` [needs OK]).
 
 ### macOS, Rancher Desktop (`rancher-desktop`)
 
@@ -287,7 +288,7 @@ all three. So:
   - outbound HTTPS to the model provider, GitHub and PyPI;
   - port 8000 free (and 8080 on the Helix path).
 - **Supported:** keep a remote context for other work, but switch to a local one for Agent Hardener:
-  `docker context use default` (or `colima` / `desktop-linux` / `orbstack`) before `setup`. First check that
+  `docker context use default` (or `colima` / `desktop-linux` / `orbstack`) [needs OK] before `setup`. First check that
   the local daemon exists: `docker --context default info`. If none answers, the choice is to install a local
   runtime or to move to the host.
 - **Not supported:** OpenShell on this machine running sandboxes on a remote daemon. If `setup` already ran
@@ -304,7 +305,9 @@ OpenShell's installer publishes Linux and Apple Silicon macOS builds only. On Wi
 - Use WSL2 with a systemd-enabled distribution (Ubuntu). `/etc/wsl.conf` needs `[boot]` `systemd=true`. Check
   `cat /etc/wsl.conf` first; with no `[boot]` section, the user appends one:
   `printf '\n[boot]\nsystemd=true\n' | sudo tee -a /etc/wsl.conf`; with one, adds the line inside it:
-  `sudo sed -i.bak '/^\[boot\]/a systemd=true' /etc/wsl.conf` (other `[boot]` lines such as `command = …` stay). Then `wsl --shutdown` in Windows PowerShell [you]: it stops every WSL distribution and ends this Claude
+  `sudo sed -i.bak '/^\[boot\]/a systemd=true' /etc/wsl.conf` (other `[boot]` lines such as `command = …` stay). If
+  `grep -n systemd /etc/wsl.conf` already shows `systemd=false`, change it instead:
+  `sudo sed -i.bak 's/^systemd=.*/systemd=true/' /etc/wsl.conf`. Then `wsl --shutdown` in Windows PowerShell [you]: it stops every WSL distribution and ends this Claude
   session, so the card says to reopen the WSL terminal and start Claude again. Afterwards `systemctl --user
   status` answers, and `docker info` must still work (Docker Engine's service now starts with systemd). Lingering
   isn't needed on a WSL desktop: WSL itself stops when the last terminal closes (below). Follow the Linux rows
@@ -336,8 +339,8 @@ its URL if no variable holds it):
   export NO_PROXY=localhost,127.0.0.1,::1,host.docker.internal
   export https_proxy=$HTTPS_PROXY http_proxy=$HTTP_PROXY no_proxy=$NO_PROXY   # some tools read only these
   ```
-  Then the user restarts Claude, so its shell picks them up. Re-check with `curl -sI https://pypi.org/simple/ | head -1`
-  (expect `HTTP/2 200`) and the probe's `network` fields: `https_proxy` and `no_proxy` both set. A missing
+  Then the user restarts Claude, so its shell picks them up. Re-check with `curl -s -o /dev/null -w '%{http_code}\n' https://pypi.org/simple/`
+  (expect `200`) and the probe's `network` fields: `https_proxy` and `no_proxy` both set. A missing
   `no_proxy` is a [you] fix before setup, or local traffic goes to the proxy;
 - `docker build` pulls base images through the Docker daemon, which has its own proxy setting. On Linux that is
   a systemd drop-in, `/etc/systemd/system/docker.service.d/http-proxy.conf` (`sudo`, [you]), holding
@@ -348,7 +351,7 @@ its URL if no variable holds it):
   (`RUN pip install …`) take theirs from the user's `~/.docker/config.json`:
   `{"proxies": {"default": {"httpProxy": "…", "httpsProxy": "…", "noProxy": "localhost,127.0.0.1"}}}`. Set both;
 - the proxy URL is the user's or IT's to give: if nobody knows it, stop with a card naming who to ask;
-- check `curl -sI https://pypi.org/simple/ | head -1` (expect `HTTP/2 200`) and the provider's base URL;
+- check pypi.org as above, and the provider's base URL;
 - a private PyPI mirror that lacks a package fails builds with a confusing resolver message, for example
   "cannot install langgraph" when the mirror only lacks `pydantic-core`. Ask for
   `pip download --no-deps --index-url <the mirror URL> <the package>` before touching dependencies (plain `pip`

@@ -25,11 +25,11 @@ the local half. In that case:
   `nemo agent-hardener setup` and `doctor` here;
 - secrets and manifests live on the remote Helix, so ask the user which workspace to use;
 - every `nemo` command still runs from the local checkout inside Flox (`flox -q activate -- bash -c '…'`);
-- in step 5, the Helix health row uses the remote URL, and the "how the services run" row is the remote team's
+- in SKILL.md step 5, the Helix health row uses the remote URL, and the "how the services run" row is the remote team's
   business: say it is not checked from here. The probe's `health_ready_http` only tries localhost, so its `000`
   means nothing on this path.
 
-Then skip to step 4.
+Then do step 1 (the checkout and `make bootstrap`, but don't start services), and skip to step 4.
 
 ## 1. Install Helix from source
 
@@ -41,6 +41,7 @@ probe's `helix.install_kind` says which install is present:
 | `source` and `agent_hardener_plugin: true` | ready | step 2 |
 | `pypi` | the plugin is missing (`No such command 'agent-hardener'`) | [needs OK] remove it, then install from source |
 | null | not installed | install from source |
+| `other` | a `nemo` outside a venv (a system or pipx install) | `command -v nemo` and `nemo agent-hardener --help`: with the plugin, use it as is; without, treat it like `pypi` |
 
 Remove a PyPI install, in this order, each step checked [needs OK]:
 
@@ -78,7 +79,7 @@ flox -q activate -- bash -c 'which nemo && nemo agent-hardener --help'
 `flox -q activate` opens an interactive shell. From your tool, wrap every `nemo` command as
 `flox -q activate -- bash -c 'export NHX_BASE_URL=http://localhost:8080; <command>'`, run from the `nemo-helix`
 directory. Leave out the export only when `nemo config` shows a saved context the user means to use. The user's
-own terminals need `cd nemo-helix && flox -q activate` once each.
+own terminals need `cd ~/nemo-helix && flox -q activate` once each.
 
 ## 2. Start the services
 
@@ -86,7 +87,7 @@ They must keep running for the whole session, so start them where they survive: 
 tmux), or in the background with a log:
 
 ```bash
-cd nemo-helix && nohup flox -q activate -- bash -c \
+cd ~/nemo-helix && nohup flox -q activate -- bash -c \
   'NHX_STUDIO_PLATFORM_BASE_URL=http://localhost:8080 nemo services run --service-group all --controllers models,jobs --host 0.0.0.0 --port 8080' \
   > ~/nemo-helix-services.log 2>&1 &
 ```
@@ -96,7 +97,7 @@ Every flag matters, and leaving one out fails silently later:
 | Flag | Without it |
 |---|---|
 | `--controllers models,jobs` | `jobs` missing: every war-game stays in `created` forever, with no error. `models` missing: provider models are never discovered |
-| `--host 0.0.0.0` | the sandboxed agent cannot reach Helix |
+| `--host 0.0.0.0` | the sandboxed agent cannot reach Helix (on a shared or cloud VM, keep 8080 firewalled from outside and reach Studio through the SSH tunnel: this API has no login) |
 | `NHX_STUDIO_PLATFORM_BASE_URL` | Studio shows 404 or a blank page, with `Invalid URL: STUDIO_UI_VITE_PLATFORM_BASE_URL/…` in the browser console |
 | `--port 8080` | only change it if 8080 is taken (ports.md), and then set `NHX_BASE_URL` and the Studio URL to match |
 
@@ -108,7 +109,7 @@ flox -q activate -- bash -c 'nemo services status'                              
 ```
 
 Not 200 after 3 minutes: read the last 50 lines of `~/nemo-helix-services.log`, and match them in
-troubleshooting.md under "Helix". On a fresh install, if the log points at the model provider, do step 3 now and
+troubleshooting.md, "3. NeMo Helix". On a fresh install, if the log points at the model provider, do step 3 now and
 check again.
 
 ### Adding Helix to a machine that already runs Agent Hardener standalone
@@ -174,8 +175,9 @@ flox -q activate -- bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
 flox -q activate -- bash -c 'nemo inference providers list'    # status READY
 ```
 
-For NVIDIA Inference the same command takes the other endpoint:
-`NEMO_DEFAULT_INFERENCE_KEY="$INFERENCE_API_KEY" nemo setup --auto --no-start-services --inference-base-url https://inference-api.nvidia.com/v1`.
+For NVIDIA Inference, the same wrapped command as above with `--inference-base-url https://inference-api.nvidia.com/v1`
+added (the key still comes from sourcing `~/.agent-hardener/.env` inside the Flox shell: a bare `$INFERENCE_API_KEY`
+in your own shell is empty).
 
 `nemo setup --auto` skips any model that fails right now (HTTP 503) and prints the default it picked. When you
 call through Helix, keep the `default/` prefix on that model id.
@@ -228,4 +230,4 @@ shell that doesn't export it.
 flox -q activate -- bash -c 'nemo agent-hardener doctor'     # each check ✓, then "All checks passed."
 ```
 
-Every ✗ line names what failed. troubleshooting.md has each one under "Helix". Don't continue past a red doctor.
+Every ✗ line names what failed. troubleshooting.md has each one under "3. NeMo Helix". Don't continue past a red doctor.

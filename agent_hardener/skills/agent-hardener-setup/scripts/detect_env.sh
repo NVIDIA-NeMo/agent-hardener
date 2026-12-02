@@ -64,7 +64,7 @@ if have docker; then
         D_REACHABLE=1
         D_SERVER="$(printf '%s' "$info" | cut -d'|' -f1)"
         memb="$(printf '%s' "$info" | cut -d'|' -f2)"
-        case "$memb" in ''|*[!0-9]*) ;; *) D_MEM_GB=$((memb / 1073741824)) ;; esac
+        case "$memb" in ''|*[!0-9]*) ;; *) D_MEM_GB=$(((memb + 536870912) / 1073741824)) ;; esac
         osline="$(printf '%s' "$info" | cut -d'|' -f3)"
         printf '%s' "$info" | cut -d'|' -f4 | grep -q rootless && D_ROOTLESS=1
     else
@@ -116,8 +116,8 @@ fi
 GW_TOML="$HOME/.config/openshell/gateway.toml"
 if [ -f "$GW_TOML" ]; then
     OS_GW_CONFIG=1
-    OS_GW_SOCKET="$(grep -E '^\s*socket_path' "$GW_TOML" | head -n1 | sed -E 's/.*=\s*"?([^"]*)"?.*/\1/')"
-    OS_GW_GRPC="$(grep -E '^\s*grpc_endpoint' "$GW_TOML" | head -n1 | sed -E 's/.*=\s*"?([^"]*)"?.*/\1/')"
+    OS_GW_SOCKET="$(grep -E '^[[:space:]]*socket_path' "$GW_TOML" | head -n1 | sed -E 's/.*=[[:space:]]*"?([^"]*)"?.*/\1/')"
+    OS_GW_GRPC="$(grep -E '^[[:space:]]*grpc_endpoint' "$GW_TOML" | head -n1 | sed -E 's/.*=[[:space:]]*"?([^"]*)"?.*/\1/')"
 fi
 if [ "$OS" = "Darwin" ]; then
     have brew && OS_SERVICE="$(run_t 15 brew services list | awk '/openshell/ {print $2}' | head -n1)"
@@ -174,9 +174,9 @@ GARAK_VENV=0; [ -x "$HOME/.agent-hardener/garak-venv/bin/python" ] && GARAK_VENV
 STATE_ROOT=0
 if [ "$(id -u)" != "0" ] && [ -e "$HOME/.agent-hardener" ] && [ "$(stat -c %u "$HOME/.agent-hardener" 2>/dev/null || stat -f %u "$HOME/.agent-hardener" 2>/dev/null)" = "0" ]; then STATE_ROOT=1; fi
 ENV_KEYS=""
-[ -f "$ENV_FILE" ] && ENV_KEYS="$(grep -E '^\s*(export\s+)?[A-Za-z_][A-Za-z0-9_]*=' "$ENV_FILE" | sed -E 's/^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/\2/' | tr '\n' ' ' | sed 's/ *$//')"
+[ -f "$ENV_FILE" ] && ENV_KEYS="$(grep -E '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=' "$ENV_FILE" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/\2/' | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' | tr '\n' ' ' | sed 's/ *$//')"
 ENV_EMPTY_KEYS=""
-[ -f "$ENV_FILE" ] && ENV_EMPTY_KEYS="$(grep -E '^\s*(export\s+)?[A-Za-z_][A-Za-z0-9_]*=\s*("")?\s*$' "$ENV_FILE" | sed -E 's/^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/' | tr '\n' ' ' | sed 's/ *$//')"
+[ -f "$ENV_FILE" ] && ENV_EMPTY_KEYS="$(grep -E '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=[[:space:]]*("")?[[:space:]]*$' "$ENV_FILE" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/' | tr '\n' ' ' | sed 's/ *$//')"
 SHELL_MODEL_VARS="$(env | grep -Eo '^(AGENT_HARDENER_[A-Z_]+|GARAK_[A-Z_]+|INFERENCE_API_KEY|NIM_API_KEY|NHX_BASE_URL)=' | tr -d '=' | tr '\n' ' ' | sed 's/ *$//')"
 
 # ── ports ────────────────────────────────────────────────────────────────────────────────────────────

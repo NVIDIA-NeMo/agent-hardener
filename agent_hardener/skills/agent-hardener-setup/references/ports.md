@@ -13,7 +13,7 @@
 Check them all:
 
 ```bash
-sh <skill-dir>/scripts/check_ports.sh 8000 8080 17670
+bash <skill-dir>/scripts/check_ports.sh 8000 8080 17670
 ```
 
 On Linux, a busy port whose owner shows as unknown belongs to another user. `sudo ss -ltnp 'sport = :8000'`
@@ -29,7 +29,7 @@ Act on who holds it. `check_ports.sh` labels the common cases:
 | `openshell … forward`, labelled "war-game in progress" | another run that is still going: the forward is its child | never stop it. [you] wait for it, or run this one on another port (below). Two war-games at once also share the model key's rate limit and the Docker memory, so say so. Nothing else clashes: two different agents get their own sandboxes and project folders on the one `auto-defender` gateway. Two runs of the *same* agent from one folder do clash: wait for the first. For the example agent, the port is set in its manifest after the clone: example-run.md, "Port other than 8000". On one rate-limited key, ask about the limit (example-run.md) before starting a second run |
 | `docker-proxy` / Docker Desktop / Colima | a container publishing the port | [needs OK] `docker ps --filter publish=8000`, then stop that container |
 | NeMo Helix on 8080, healthy | Helix is already running | nothing to do: use it, with `NHX_BASE_URL` pointed at it |
-| NeMo Helix on 8080, `/health/ready` not 200 | a hung or old Helix | [needs OK] `nemo services stop` (`--force` for one running in a terminal's foreground), then start it again |
+| NeMo Helix on 8080, `/health/ready` not 200 | a hung or old Helix | [needs OK] stop and start it as helix.md, "Restart services that are already running" says |
 | anything else, owned by this user | the user's own process | [needs OK] stop it, or move Agent Hardener to another port |
 | anything else, owned by another user (`check_ports.sh` shows no owner; `ps -eo user,pid,args` names them) | someone else's process | never stop it, even if asked: it isn't this user's to stop. Move to another port. A moved Helix port goes in `--port`, the Studio URL and `NHX_BASE_URL`; tell the user to export `NHX_BASE_URL` in their profile so later terminals use it too |
 
