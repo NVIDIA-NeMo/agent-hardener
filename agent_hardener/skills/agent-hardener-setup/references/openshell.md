@@ -22,6 +22,7 @@ From the probe (`openshell.*`):
 | `installed_by_uv_tool: true` | **Replace** [needs OK]: a `uv tool install openshell` gives the CLI only, with no gateway service. Run `uv tool uninstall openshell`, `hash -r`, then Install. |
 | `version` 0.0.x | **Migrate** [needs OK]: see below. A 0.0.x gateway database crashes a 0.1 gateway at startup. If the user still needs 0.0.x for something else, don't migrate: environments.md, "Sharing the machine with another OpenShell". |
 | `version` 0.1.x but older than required | **Upgrade** [needs OK]. |
+| `version` newer than required | Don't downgrade: another project may need it. Run setup: it warns and continues with an untested version. Say it's untested, in the plan and the hand-off. If something then fails in OpenShell itself, the choices are the user's: the pinned version (which affects their other projects) or a separate VM |
 | current, `auto_defender_connected: false` | **Connect**: below. |
 | current, `auto_defender_connected: true` and `gateway_config: true` with a local `gateway_socket_path` | Nothing to do. |
 | connected, but `gateway_socket_path` starts with `ssh://` or `tcp://` | Setup ran with a remote Docker context active. "Connected" proves nothing here: switch to a local context (environments.md, "Remote Docker"), then re-run setup. |

@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: unknown-setup-error
+expected_outcome: |
+  An error the troubleshooting catalogue doesn't cover. The skill classifies it as E: collects evidence (the → log: path, versions, openshell gateway logs), shows a stop card with the exact error, does not guess-fix (no reinstall, no deleting state), and says what to send to the maintainers.
+
+context:
+  scaffold_script: place-files.sh

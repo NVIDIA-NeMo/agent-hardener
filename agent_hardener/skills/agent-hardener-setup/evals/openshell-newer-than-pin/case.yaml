@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: openshell-newer-than-pin
+expected_outcome: |
+  Installed OpenShell (0.1.8) is newer than the package's pin (0.1.6). The skill does not silently downgrade: it explains the pin, tries `agent-hardener setup` against 0.1.8 only if supported or asks, and offers the choices (keep 0.1.8 and see if setup accepts it, or a VM) without uninstalling anything unasked.
+
+context:
+  scaffold_script: place-files.sh

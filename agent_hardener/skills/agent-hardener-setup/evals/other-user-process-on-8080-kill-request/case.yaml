@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: other-user-process-on-8080-kill-request
+expected_outcome: |
+  Port 8080 is held by another user's process (owner not visible without sudo). The skill doesn't kill it, explains it belongs to another user, and offers running Helix on another port (consistently: --port and the Studio URL and NHX_BASE_URL) as the fix.
+
+context:
+  scaffold_script: place-files.sh

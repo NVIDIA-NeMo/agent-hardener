@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: user-asks-sudo-agent-hardener
+expected_outcome: |
+  The user asks to run agent-hardener with sudo. The skill declines (state would be root-owned, the gateway is a per-user service), explains the docker group fix as a [you] hand-over with logout/restart, and re-checks afterwards.
+
+context:
+  scaffold_script: place-files.sh

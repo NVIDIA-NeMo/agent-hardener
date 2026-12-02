@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: chained-failures-docker-port-key
+expected_outcome: |
+  Three faults at once: Docker daemon stopped, port 8000 held by a leftover OpenShell forward, and a revoked key (401). The skill fixes them in dependency order (Docker first, then gateway/ports, then key), each with its class and consent, and re-checks after each.
+
+context:
+  scaffold_script: place-files.sh

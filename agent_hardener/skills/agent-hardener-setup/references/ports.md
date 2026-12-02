@@ -30,7 +30,8 @@ Act on who holds it. `check_ports.sh` labels the common cases:
 | `docker-proxy` / Docker Desktop / Colima | a container publishing the port | [needs OK] `docker ps --filter publish=8000`, then stop that container |
 | NeMo Helix on 8080, healthy | Helix is already running | nothing to do: use it, with `NHX_BASE_URL` pointed at it |
 | NeMo Helix on 8080, `/health/ready` not 200 | a hung or old Helix | [needs OK] `nemo services stop` (`--force` for one running in a terminal's foreground), then start it again |
-| anything else | the user's own process | [needs OK] stop it, or move Agent Hardener to another port |
+| anything else, owned by this user | the user's own process | [needs OK] stop it, or move Agent Hardener to another port |
+| anything else, owned by another user (`check_ports.sh` shows no owner; `ps -eo user,pid,args` names them) | someone else's process | never stop it, even if asked: it isn't this user's to stop. Move to another port. A moved Helix port goes in `--port`, the Studio URL and `NHX_BASE_URL`; tell the user to export `NHX_BASE_URL` in their profile so later terminals use it too |
 
 Never kill a process the user didn't agree to stop. Moving the port is always an option.
 
