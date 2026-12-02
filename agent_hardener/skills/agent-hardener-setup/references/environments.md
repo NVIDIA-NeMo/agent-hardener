@@ -160,7 +160,7 @@ When this machine can't be changed (an old OpenShell in use, an unsupported OS, 
 Docker works:
 - Multipass (Linux, macOS), UTM/Parallels (macOS), or Hyper-V/WSL2 (Windows), with Ubuntu 24.04. Multipass:
   [you] install it (`sudo snap install multipass` on Linux, `brew install --cask multipass` on macOS), then
-  `multipass launch 24.04 --name ah --cpus 4 --memory 16G --disk 60G` and `multipass shell ah`;
+  `multipass launch 24.04 --name ah --cpus 4 --memory 16G --disk 60G` (`--memory 12G` on a 16 GB host) and `multipass shell ah`;
 - Claude runs *inside* the VM and sets it up from there, not from the host. A container or a second user
   account on the same machine doesn't separate OpenShell versions (one gateway port, one system package);
 - give it 4 CPUs, 16 GB of memory (12 GB is enough for the example alone) and 60 GB of disk. The host needs that
@@ -214,7 +214,7 @@ install): only Docker and OpenShell wait. The supported fix is Docker Engine, in
 "Installing Docker Engine on Linux" above, including `usermod`. Podman itself can stay.
 
 `DOCKER_HOST` is often set to podman's socket (`unix:///run/user/<uid>/podman/podman.sock`), in the shell profile or
-by the shim. Check with `env | cut -d= -f1 | grep -x DOCKER_HOST` (the name only); if it is set, find where:
+by the shim. Check with `awk 'BEGIN{for (k in ENVIRON) print k}' | grep -x DOCKER_HOST` (the name only); if it is set, find where:
 `grep -n DOCKER_HOST ~/.bashrc ~/.bash_profile ~/.profile ~/.zshrc /etc/profile.d/* /etc/environment 2>/dev/null`,
 and the user removes that line (a file under `/etc` needs `sudo`, so it joins the hand-over). Open shells keep it until they restart, Claude's included: say so in the card. After
 the restart, `docker --version` must say Docker and `docker context inspect --format '{{.Endpoints.docker.Host}}'`
@@ -227,16 +227,7 @@ companies:
 - **Colima** (free, CLI): [needs OK] `brew install colima docker docker-compose`, then
   `colima start --memory 8 --cpu 4 --disk 60`. Homebrew's compose plugin needs registering in
   `~/.docker/config.json`, which may already exist (Colima writes `currentContext` there). Merge, don't overwrite:
-  ```bash
-  python3 - <<'PY'
-  import json, pathlib
-  p = pathlib.Path.home() / ".docker/config.json"; p.parent.mkdir(exist_ok=True)
-  c = json.loads(p.read_text()) if p.exists() else {}
-  d = c.setdefault("cliPluginsExtraDirs", [])
-  if "/opt/homebrew/lib/docker/cli-plugins" not in d: d.append("/opt/homebrew/lib/docker/cli-plugins")
-  p.write_text(json.dumps(c, indent=2) + "\n")
-  PY
-  ```
+  `python3 -c 'import json,pathlib; p=pathlib.Path.home()/".docker/config.json"; p.parent.mkdir(exist_ok=True); c=json.loads(p.read_text()) if p.exists() else {}; d=c.setdefault("cliPluginsExtraDirs",[]); x="/opt/homebrew/lib/docker/cli-plugins"; d.append(x) if x not in d else None; p.write_text(json.dumps(c,indent=2)+"\n")'`.
   Check `docker compose version`. Colima doesn't start again after a reboot by itself: `brew services start colima`
   makes it, or say so in the hand-off;
 - **Docker Desktop**: [you] install it from docker.com, start it, and set memory (row below);
@@ -250,7 +241,8 @@ equally good check.
 
 - Start Docker Desktop, then wait until `docker info` answers.
 - Memory: **[you]** Docker Desktop → Settings → Resources → Memory, at least 8 GB, then Apply & Restart.
-  Re-check: `docker info --format '{{.MemTotal}}'` prints at least `8000000000` (bytes).
+  Re-check: the probe's `docker.daemon_memory_gb` is 8 or more (it rounds; `docker info --format '{{.MemTotal}}'`
+  at 7500000000 bytes or more is the same thing).
 - The sandbox supervisor runs inside Docker Desktop's VM, where `127.0.0.1` is the VM, not the Mac. The gateway
   config therefore needs `grpc_endpoint = "https://host.docker.internal:17670"`. `agent-hardener setup` and
   `nemo agent-hardener setup` write it. Without it, every sandbox fails with `ControlSupervisorStartFailed`.
@@ -409,7 +401,8 @@ This comes before everything else, the CLI install included (it fails the same w
 - Linux Docker Engine reads the host store for pulls after `sudo systemctl restart docker`; Docker Desktop and
   Colima need the CA in their own settings or VM.
 
-Check: `curl -s -o /dev/null -w '%{http_code}\n' https://pypi.org/simple/` → `200`, and Agent Hardener's own Python:
+Check now: `curl -s -o /dev/null -w '%{http_code}\n' https://pypi.org/simple/` → `200`. After the CLI is installed,
+Agent Hardener's own Python:
 `"$(uv tool dir)/nvidia-agent-hardener/bin/python" -c "import urllib.request as u; u.urlopen('https://pypi.org/simple/')"`
 prints nothing. Containers don't inherit the host's trust: the agent's image build and its HTTPS calls from the
 sandbox need the CA added in the agent's Dockerfile, which is the user's change. Unverified end to end: say so.

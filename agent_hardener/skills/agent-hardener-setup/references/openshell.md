@@ -48,7 +48,7 @@ From the probe (`openshell.*`):
 ## Install or upgrade
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh | OPENSHELL_VERSION=v0.1.6 sh   # the package's pin
+curl -LsSf https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh | OPENSHELL_VERSION=v0.1.6 sh   # the package's pin: use the probe's agent_hardener.openshell_pin (it includes the v)
 ```
 
 Expected on Linux: it ends with `openshell status reports connected`. On macOS it ends with Homebrew starting the
@@ -63,7 +63,9 @@ openshell status             # Status: Connected
 
 Upgrading from an older 0.1.x: the same command. Delete stale Agent Hardener sandboxes first
 (`openshell sandbox list --gateway <name>` for each gateway in the probe's `openshell.gateways`, then, after the user's OK,
-`openshell sandbox delete <name> --gateway auto-defender`). They are disposable, and runs recreate them.
+`openshell sandbox delete <name> --gateway auto-defender`). They are disposable, and runs recreate them. Other
+gateways' sandboxes belong to something else, yet the shared service restarts under them too: if any exist, the
+user decides whether the upgrade can go ahead.
 
 After any upgrade, re-run Agent Hardener's setup (`agent-hardener setup`, or `nemo agent-hardener setup` on the
 Helix path), so `auto-defender` and the gateway config match the new release.
@@ -100,7 +102,7 @@ Linux:
 
 ```bash
 systemctl --user disable --now openshell-gateway
-dpkg -l | grep -i openshell          # then [you]: sudo apt remove <package>   (rpm: sudo dnf remove <package>)
+dpkg -l | grep -i openshell          # or rpm -qa | grep -i openshell; then [you]: sudo apt remove / sudo dnf remove <package>
 uv tool uninstall openshell 2>/dev/null; rm -f ~/.local/bin/openshell ~/.local/bin/openshell-gateway
 rm -rf ~/.local/state/openshell
 ```

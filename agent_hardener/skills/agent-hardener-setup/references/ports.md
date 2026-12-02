@@ -25,7 +25,7 @@ Act on who holds it. `check_ports.sh` labels the common cases:
 
 | Holder | What it is | Do |
 |---|---|---|
-| `openshell … forward`, labelled "leftover" (no Agent Hardener command running) | a port forward from an earlier run that didn't clean up | [auto] `openshell forward list`, then `openshell forward stop <port> <sandbox>`. Or, standalone, `agent-hardener down` in that run's directory [needs OK: it deletes that sandbox] |
+| `openshell … forward`, labelled "leftover" (no Agent Hardener command running) | a port forward from an earlier run that didn't clean up. On the Helix path a run is a job inside the services, so no command shows: first `nemo agent-hardener status --limit 5`; a run `running` or `created` means it is in progress (next row) | [auto], once the Helix check is clear, `openshell forward list`, then `openshell forward stop <port> <sandbox>`. Or, standalone, `agent-hardener down` in that run's directory [needs OK: it deletes that sandbox] |
 | `openshell … forward`, labelled "war-game in progress" | another run that is still going: the forward is its child | never stop it. [you] wait for it, or run this one on another port (below). Two war-games at once also share the model key's rate limit and the Docker memory, so say so. Nothing else clashes: two different agents get their own sandboxes and project folders on the one `auto-defender` gateway. Two runs of the *same* agent from one folder do clash: wait for the first. For the example agent, the port is set in its manifest after the clone: example-run.md, "Port other than 8000". On one rate-limited key, ask about the limit (example-run.md) before starting a second run |
 | `docker-proxy` / Docker Desktop / Colima | a container publishing the port | [needs OK] `docker ps --filter publish=8000`, then stop that container |
 | NeMo Helix on 8080, healthy | Helix is already running | nothing to do: use it, with `NHX_BASE_URL` pointed at it |
@@ -42,6 +42,9 @@ Standalone, at init (stored in the manifest as `agent.port`):
 ```bash
 agent-hardener init … --port 8001
 ```
+
+Then add `PORT: "8001"` under `agent.env` in the manifest `init` wrote, if the agent reads its port from `PORT`
+(standalone `init` has no `--env` flag).
 
 For a manifest that already exists, edit `agent.port` in `agent-hardener.yaml`. If the agent reads its port
 from `PORT` (the bundled example does), also set it in `agent.env`:

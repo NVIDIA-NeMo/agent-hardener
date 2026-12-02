@@ -115,7 +115,14 @@ keep the war-game to one round until it has worked once.
 Keys go in `~/.agent-hardener/.env` (the user writes them; SKILL.md step 4e). Model settings can go in the same
 file. They are not secrets, so you may write those lines yourself: after their model's check returned 200, and
 by replacing an existing line of the same name rather than appending a second one. Remove lines left over from a
-provider the user switched away from.
+provider the user switched away from. **Never open the file with Read or Edit** (it holds the key, and reading
+puts it in the transcript). Replace a line with a command that never prints it:
+
+```bash
+f=~/.agent-hardener/.env; sed -i.bak -E '/^[[:space:]]*(export[[:space:]]+)?AGENT_HARDENER_MODEL=/d' "$f" && rm -f "$f.bak" && printf 'AGENT_HARDENER_MODEL=%s\n' '<model id>' >> "$f"
+```
+
+To see which lines exist, list names only: `cut -d= -f1 ~/.agent-hardener/.env`.
 
 Two different readers use this file, and that's easy to get wrong:
 - **Agent Hardener's own models** read the process environment, filled from `--env-file`.

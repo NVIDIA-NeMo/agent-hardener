@@ -21,6 +21,8 @@ Cheap checks, each of which has cost a failed run when skipped:
 | `df -h ~` and `df -h "$(docker info -f '{{.DockerRootDir}}')"` (Docker's images can live on another disk; on macOS the Docker VM's disk is set in its app) | at least 10 GB free on both: the image build and run outputs take several GB | [you] free space (`docker builder prune` after an OK frees build cache). Never `docker system prune` |
 | `check_model.sh` on the model the example agent will use: standalone default `nvidia/nemotron-3.5-lightning-30b-a3b`, the Helix command below `nvidia/nemotron-3-ultra-550b-a55b` (both on `https://integrate.api.nvidia.com/v1`), or the victim model you set for another provider | `HTTP 200` | pick another victim model for `agent.env` (providers.md), for example `nvidia/nemotron-3.5-super-vl-120b-a12b` on Build when the default is down |
 | free memory: `free -g` (Linux) or the Docker VM's setting (macOS) | the agent, the attacker and (Helix) the services need several GB beyond what other apps use: on a 16 GB host, close large apps first | [you] close apps, or run standalone instead of Helix |
+| `openshell status --gateway auto-defender`, and the probe's `openshell.gateway_socket_path` | `Connected`, and a local socket path | troubleshooting.md, section 2 |
+| `check_ports.sh 8000` (or the example's port) | `free` | ports.md |
 | probe `openshell.supervisor_image` | `present` | [auto] `docker pull ghcr.io/nvidia/openshell/supervisor:<openshell version>` (it only restores what setup expects) |
 | Helix path: how the services run (helix.md, "Check how the services run") | `--controllers models,jobs`, `--host 0.0.0.0`, the Studio URL set | restart them with the full command, after an OK. Without `jobs` the run never leaves `created` |
 
@@ -67,14 +69,15 @@ if it already holds `agent-hardener.yaml` from an earlier try, skip the clone, a
 (`secrets_file`, `agent.env`, the port) are there once, not twice.
 
 ```bash
-git clone --depth 1 https://github.com/NVIDIA-NeMo/agent-hardener.git ~/agent-hardener-src
+git clone --depth 1 --branch v<installed version> https://github.com/NVIDIA-NeMo/agent-hardener.git ~/agent-hardener-src   # the probe's agent_hardener.version; drop --branch if that tag doesn't exist
 mkdir -p ~/agent-hardener-example && cp -R ~/agent-hardener-src/examples/. ~/agent-hardener-example/
 cd ~/agent-hardener-example && ls        # agent-hardener.yaml  langgraph-victim/
 ```
 
 `agent-hardener.yaml` is a ready manifest for it: agent `langgraph-victim`, port 8000, secret
 `INFERENCE_API_KEY`. The repository's `main` can be newer than the installed package. If a command below
-rejects a manifest field as unknown, run `uv tool upgrade nvidia-agent-hardener` and try again.
+rejects a manifest field as unknown, the clone is newer than the package: ask, then upgrade through standalone.md
+"Upgrading an existing install" (it may raise the OpenShell pin).
 
 **Point the agent's secrets at the key file.** The sandbox reads the agent's `INFERENCE_API_KEY` from the
 manifest's `secrets_file`, default `.env` *next to the manifest*, not from `--env-file`. Without this step
@@ -137,7 +140,7 @@ example's image itself.
 For NVIDIA Build:
 
 ```bash
-flox -q activate -- bash -c 'nemo agent-hardener init \
+flox -q activate -- bash -c 'set -a; . ~/.agent-hardener/.env; set +a; nemo agent-hardener init \
   --project-dir plugins/nemo-agent-hardener/examples/langgraph-victim \
   --name langgraph-victim --harness langgraph --relay-confirmed \
   --secrets INFERENCE_API_KEY \

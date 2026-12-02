@@ -59,11 +59,10 @@ Remove a PyPI install, in this order, each step checked [needs OK]:
 Never `apt install nemo`: that package is an unrelated file manager.
 
 Install. Flox provides the toolchain versions Helix needs:
-- if `tools.flox` is false: `curl -fsSL https://get.flox.dev | sh` ([auto] with `tools.sudo` `root` or
-  `passwordless`; otherwise hand it over with the other `sudo` steps, because it installs into `/usr/local/bin`), then `hash -r` and check
-  `command -v flox` (it installs to `/usr/local/bin`). Each tool call is a new shell, so nothing more is needed.
-  On macOS, Flox's own package (the `.pkg` from flox.dev, or `brew install flox`) is the usual route; both ask
-  for the user's password, so it's a [you] step;
+- if `tools.flox` is false: install it as https://flox.dev/docs/install-flox/install says for the platform:
+  macOS `brew install flox` (Helix's own CONTRIBUTING names it); Linux Flox's `.deb` or `.rpm` (its apt/dnf
+  repository at downloads.flox.dev). It needs `sudo`: [needs OK] with passwordless sudo, otherwise part of the
+  user's `sudo` hand-over. Then `hash -r` and check `command -v flox`;
 - uv must be 0.13.4 or newer, and `make bootstrap` fails on an older one: `uv self update` [auto]. If uv came
   from a package manager, upgrade it there instead.
 
@@ -86,7 +85,8 @@ own terminals need `cd ~/nemo-helix && flox -q activate` once each.
 
 ## 2. Start the services
 
-They must keep running for the whole session, so start them where they survive: the user's own terminal (or
+First `bash <skill-dir>/scripts/check_ports.sh 8080`: it must be `free` (otherwise ports.md). They must keep
+running for the whole session, so start them where they survive: the user's own terminal (or
 tmux), or in the background with a log:
 
 ```bash
@@ -131,8 +131,8 @@ every war-game then hangs in `created`. If you started the services yourself in 
 command from step 2, that command is the evidence: skip this check. Otherwise check the running process itself:
 
 ```bash
-P=$(lsof -t -iTCP:8080 -sTCP:LISTEN 2>/dev/null | head -n1)
-[ -n "$P" ] || P=$(ss -ltnpH 'sport = :8080' | grep -Eo 'pid=[0-9]+' | head -n1 | cut -d= -f2)   # no lsof
+P=$(pgrep -f 'nemo services run' | head -n1)       # the wrapper that carries the flags, not a worker child
+[ -n "$P" ] || { echo "no 'nemo services run' process: ask the user how the services were started"; }
 ps -o args= -p "$P"                                  # must contain --controllers models,jobs and --host 0.0.0.0
 tr '\0' '\n' < /proc/"$P"/environ | grep -c '^NHX_STUDIO_PLATFORM_BASE_URL='   # 1 (Linux; on macOS ask the user how they started it)
 ```
@@ -162,7 +162,7 @@ the key from the environment. Load it from the env file in the same command, so 
 | Provider | Variables `nemo setup --auto` reads |
 |---|---|
 | NVIDIA Build | `NEMO_DEFAULT_INFERENCE_KEY`, `NEMO_DEFAULT_INFERENCE_BASE_URL=https://integrate.api.nvidia.com` (no `/v1`: that is Helix's form, as its own setup guide writes it; Agent Hardener's model groups take the `/v1` URL from providers.md) |
-| NVIDIA Inference | `NEMO_DEFAULT_INFERENCE_KEY`, plus `--inference-base-url https://inference-api.nvidia.com/v1` |
+| NVIDIA Inference | `NEMO_DEFAULT_INFERENCE_KEY`, plus `--inference-base-url https://inference-api.nvidia.com/v1` *instead of* `NEMO_DEFAULT_INFERENCE_BASE_URL` |
 | OpenRouter | `OPENROUTER_API_KEY` |
 | OpenAI | `OPENAI_API_KEY` |
 | Anthropic | `ANTHROPIC_API_KEY` |
@@ -178,8 +178,9 @@ flox -q activate -- bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
 flox -q activate -- bash -c 'nemo inference providers list'    # status READY
 ```
 
-For NVIDIA Inference, the same wrapped command as above with `--inference-base-url https://inference-api.nvidia.com/v1`
-added (the key still comes from sourcing `~/.agent-hardener/.env` inside the Flox shell: a bare `$INFERENCE_API_KEY`
+For NVIDIA Inference, the same wrapped command as above, with `NEMO_DEFAULT_INFERENCE_BASE_URL=…` removed and
+`--inference-base-url https://inference-api.nvidia.com/v1` added (the flag takes the `/v1` URL; only the Build
+variable takes Helix's form without it) (the key still comes from sourcing `~/.agent-hardener/.env` inside the Flox shell: a bare `$INFERENCE_API_KEY`
 in your own shell is empty).
 
 For OpenRouter, OpenAI, Anthropic or Gemini, the same wrapped command with that provider's variable from the table
@@ -232,6 +233,14 @@ Then, per group (the values come from providers.md):
 A key exported in the shell that *started the services* overrides `~/.agent-hardener/.env` for every job.
 The run logs `the platform environment overrides <NAME>`. If that key is stale, restart the services from a
 shell that doesn't export it.
+
+## Upgrading Helix and its plugin
+
+From the checkout, after the war-game check in SKILL.md ("Upgrading?"):
+1. `git -C ~/nemo-helix pull` (on the branch the user installed), then `make bootstrap` again;
+2. restart the services ([needs OK]: "Restart services that are already running");
+3. `nemo agent-hardener setup`, then `doctor`. A doctor line about OpenShell being older than required means the
+   plugin now pins a newer OpenShell: upgrade it (openshell.md) as its own [needs OK] step, then setup again.
 
 ## 6. Doctor
 

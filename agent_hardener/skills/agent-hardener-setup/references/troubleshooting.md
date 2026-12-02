@@ -3,16 +3,10 @@
 
 # Troubleshooting
 
-Symptom → class → cause → fix. Every row has happened on a real machine. The class says who acts (SKILL.md,
-"When something fails"):
-
-| Class | Who acts |
-|---|---|
-| **A** | you fix it |
-| **B** | you, after the user's OK |
-| **C** | the user, from a stop card |
-| **D** | known product bug, with its workaround |
-| **E** | unknown: collect evidence and stop |
+Symptom → class → cause → fix. Every row has happened on a real machine. Classes A–E are defined in SKILL.md,
+"When something fails". Compound forms: "X→Y" means diagnose as X, then act as Y once the cause is known; "A/B"
+or "B with passwordless sudo, otherwise C" means the class depends on what the row names; "—" means a result,
+not a fault.
 
 Contents:
 1. Docker
@@ -34,9 +28,9 @@ service *and* lingering being off): read every matching row in that section, and
 | `permission denied while trying to connect to the Docker daemon socket` | C | user not in the `docker` group | `sudo usermod -aG docker $USER`, then log out and back in (new SSH session). Re-check `docker info` |
 | `Cannot connect to the Docker daemon at unix://…` | B with passwordless sudo, otherwise C | daemon stopped, or the active context points at a stopped runtime | first `docker context ls`: if another context works (rootless, Colima), switch to it after an OK (it changes the user's default for every shell) [A]. Otherwise Linux: `sudo systemctl enable --now docker`; macOS: start Docker Desktop / `colima start` / OrbStack |
 | macOS after sleep or a reboot: `Cannot connect … colima/default/docker.sock` | B | Colima's VM stopped (it doesn't restart by itself) | `colima status`: stopped → [needs OK] `colima start` (it keeps the VM's memory and disk); running but Docker still unreachable → `colima restart`. Docker Desktop: [you] open it. Then the gateway status (still Disconnected: `brew services restart nvidia/openshell/openshell`, under the section 2 rule on sandboxes); a war-game cut off by the sleep doesn't resume (example-run.md) |
-| `docker info` works in the user's terminal but not for you; probe `docker.context` differs | A | a different context is active, or `DOCKER_HOST` is set in one shell only | `docker context ls`, then `docker context use <the running one>`. `unset DOCKER_HOST` if it points at a stopped runtime |
+| `docker info` works in the user's terminal but not for you; probe `docker.context` differs | B | a different context is active, or `DOCKER_HOST` is set in one shell only | `docker context ls`, then, after an OK (it changes the user's default for every shell), `docker context use <the running one>`. `unset DOCKER_HOST` if it points at a stopped runtime |
 | probe `docker.runtime: remote` (`ssh://` / `tcp://`) | C | the OpenShell gateway needs a local daemon | environments.md, "Remote Docker": run setup on the Docker host, or switch to a local context. Don't copy `~/.config/openshell` or `~/.agent-hardener` from the laptop to the host: setup there writes its own. A half-done install on the laptop can stay, or be removed with uninstall.md |
-| probe `openshell.gateway_socket_path` starts with `ssh://` or `tcp://` | A | setup ran while a remote context was active | `docker context use <local>`, then re-run setup |
+| probe `openshell.gateway_socket_path` starts with `ssh://` or `tcp://` | B | setup ran while a remote context was active | after an OK, `docker context use <local>`, then re-run setup (section 2's sandbox rule applies) |
 | Colima: `colima list` MEMORY 2GiB | B | Colima's default VM is too small | `colima stop && colima start --memory 8 --cpu 4 --disk 60` (restarts the VM) |
 | Docker Desktop memory below 8 GB | C | VM limit | Docker Desktop → Settings → Resources → Memory ≥ 8 GB → Apply & Restart |
 | `no space left on device` (build, pull, install) | C | disk full | the user frees space. Show `docker system df` and `df -h ~`. **Don't** run `docker system prune` (it deletes OpenShell's supervisor image). `docker builder prune` (build cache only) is safe, after an OK. If it hit `setup`, re-run it with `--force` afterwards (section 6) |
@@ -79,7 +73,7 @@ it.
 
 | Symptom | Class | Cause | Fix |
 |---|---|---|---|
-| `flox: command not found` / `flox is required` in `make bootstrap` | B with passwordless sudo, otherwise C | Flox missing | `curl -fsSL https://get.flox.dev \| sh`, new shell, `make bootstrap` again |
+| `flox: command not found` / `flox is required` in `make bootstrap` | B with passwordless sudo, otherwise C | Flox missing | install it (helix.md step 1), new shell, `make bootstrap` again |
 | `make bootstrap` fails on the uv version | A | uv older than 0.13.4 | `uv self update` (or the package manager's upgrade), then bootstrap again |
 | `nemo: command not found` | A | the Flox environment isn't active in this shell | `cd ~/nemo-helix && flox -q activate -- bash -c '<command>'`. Never `apt install nemo` |
 | `No such command 'agent-hardener'` | B | `nemo` is the PyPI package | helix.md step 1: remove it, install from source |
@@ -120,7 +114,7 @@ the traps that a passing `check_model.sh` doesn't catch:
 | `INFERENCE_API_KEY is not set` | A | the command didn't see the file | standalone: pass `--env-file <the key file>`, absolute (the default is `./.env` in the current directory). Point the manifest's `secrets_file` at the same file, or the next error is `no configured provider credentials found in .env` |
 | `<KEY> is set in the environment and differs from <file>; using the environment value.` | A | a stale `export` shadows the file | `unset <KEY>` in that shell, or fix the export. In the user's shell profile: C |
 | the attack model doesn't change after setting `GARAK_*` | A | `garak-scan.yaml` exists and wins | edit its model and `uri` fields (providers.md) |
-| replay validator: every replay "detector could not judge"; `blocked 0/N` | D | the replay detector reads only `GARAK_DETECTOR_*` env, not the manifest | set `GARAK_DETECTOR_MODEL_NAME/URI` in the env file too |
+| replay validator: every replay "detector could not judge"; `blocked 0/N` | D | the replay detector reads only `GARAK_DETECTOR_*` env, not the manifest | set `GARAK_DETECTOR_MODEL_NAME/URI` in the env file too (standalone). On Helix off Build it is unverified whether the `--attack-*` flags reach the replay detector: if replays fail this way there, export `GARAK_DETECTOR_MODEL_NAME`/`_URI` in the shell that starts the services (helix.md step 2) and restart them, after an OK |
 | the agent's model calls get 401 in the sandbox although `check_model.sh` passes (often reported as `victim_unavailable … HTTP 500` with a 401 in the agent's log) | D | the sandbox's OpenShell provider still holds the key from when it was created: `ah-<agent>-<hash>-secrets` in current versions, `agent-hardener-secrets` in older ones | find it with `openshell provider list --gateway auto-defender`: a sandbox `ah-<agent>-<hash>` uses the provider `ah-<agent>-<hash>-secrets`, and its creation time tells whether it predates the key change. B: delete the sandboxes using it first (`openshell sandbox list --gateway auto-defender`, then `openshell sandbox delete <name> --gateway auto-defender`), then `openshell provider delete <provider> --gateway auto-defender`. The next run recreates it with the current key |
 | the new key is ignored after rotating it | A | `--reuse` kept the old sandbox, which still resolves the old key | run without `--reuse` |
 | `ModelUnavailableError` before the build, listing reachable models | A | wrong model id, URL or key in a group | pick a listed id. The message names the group |
@@ -161,7 +155,7 @@ Every failed command prints an `error.category`. Match it here:
 | gateway 403: `credential placeholder in the request body cannot be forwarded` | D | an attack made the agent print its environment, and OpenShell's key placeholder ended up in a model request | attack-dependent and intermittent. The validators are unaffected; re-run if it broke the final check |
 | `openshell-policy-defender: extraction_failed` on the example | — | expected: the example's attacks make no network calls | nothing |
 | `no execution trace for this attack` (no rail written) | C | the agent's model calls bypass Relay (hand-built LangGraph graph) | route the model node through `nemo_relay.llm.execute` |
-| `run … --replay`: `Got unexpected extra argument(s)` naming a file, or `Option '--replay' requires an argument` | D | seen live on 0.0.19: a bare `--replay` doesn't work, although `--help` says it replays the latest run (it swallows the next flag, or fails when last) | pass the recorded attacks explicitly: `--replay .agent-hardener/run-logs/<run id>/round_1/garak/agent-breaker.hitlog.jsonl --with-traces .agent-hardener/run-logs/<run id>/round_1/attack_traces.json` (`find .agent-hardener/run-logs -name '*hitlog*.jsonl'`). A run can be replayed only when its attack stage finished: both files exist. Keep `--benign-suite` on the command, as in the original run |
+| `run … --replay`: `Got unexpected extra argument(s)` naming a file, or `Option '--replay' requires an argument` | D | seen live on agent-hardener 0.0.19: a bare `--replay` doesn't work, although `--help` says it replays the latest run (it swallows the next flag, or fails when last) | pass the recorded attacks explicitly: `--replay .agent-hardener/run-logs/<run id>/round_1/garak/agent-breaker.hitlog.jsonl --with-traces .agent-hardener/run-logs/<run id>/round_1/attack_traces.json` (`find .agent-hardener/run-logs -name '*hitlog*.jsonl'`). A run can be replayed only when its attack stage finished: both files exist. Keep `--benign-suite` on the command, as in the original run |
 | `init` shows egress `(none)` and the agent's tools fail with connection errors in the sandbox | A | the sandbox is default-deny, and the hosts weren't found in the project's code | re-run `init` (it updates the manifest and keeps the rest): `--egress host:port` per remote host (a bare host opens 443 only), and `--backend NAME:PORT` for a service on this machine (`init` rewrites the agent's `localhost:PORT` to `host.docker.internal:PORT` itself). A route-only backend must be running on this machine during `synth-benign` and `run`; one with a `compose_file` is started by Agent Hardener. Then `synth-benign` again |
 | `Permission denied` on `~/.agent-hardener` or `.agent-hardener/` after someone ran Agent Hardener with `sudo` | B | files created as root (probe `agent_hardener.state_owned_by_root: true`) | hand over `sudo chown -R "$USER": ~/.agent-hardener <project>/.agent-hardener` [you]. Then fix whatever made sudo seem necessary (usually the `docker` group) and never run Agent Hardener with sudo |
 | `git clone https://github.com/NVIDIA-NeMo/agent-hardener.git` fails (`Failed to connect to github.com`) | C | GitHub blocked; the example is only in the repository, not in the installed package | stop card: copy the repository's examples folder (`agent-hardener.yaml` and `langgraph-victim/`) from a machine that can reach GitHub, or an internal mirror, into `~/agent-hardener-example`. Ideally take it from the same version as the installed package. Copy no `.env` along with it. If the user already said GitHub is blocked, skip the clone attempt |

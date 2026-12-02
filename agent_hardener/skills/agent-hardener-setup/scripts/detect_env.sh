@@ -36,7 +36,7 @@ if [ "$OS" = "Darwin" ]; then
     bytes="$(sysctl -n hw.memsize 2>/dev/null)"; [ -n "$bytes" ] && MEM_GB=$((bytes / 1073741824))
     OS_VERSION="$(sw_vers -productVersion 2>/dev/null)"
 else
-    kb="$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null)"; [ -n "$kb" ] && MEM_GB=$((kb / 1048576))
+    kb="$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null)"; [ -n "$kb" ] && MEM_GB=$(((kb + 524288) / 1048576))
     OS_VERSION="$( (. /etc/os-release 2>/dev/null && printf '%s %s' "$ID" "$VERSION_ID") )"
 fi
 DISK_GB="$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print int($4/1048576)}')"

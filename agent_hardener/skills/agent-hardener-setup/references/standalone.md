@@ -82,7 +82,7 @@ say so. Pick one, and keep to it:
   `git ls-files --error-unmatch <file>`: if that succeeds, the file is already committed, `.gitignore` won't help,
   and the key is in the history: the user rotates it (and removes the file from the index).
 
-A shell `export` beats the file. If `env | cut -d= -f1 | grep -E '^(INFERENCE_API_KEY|NIM_API_KEY|AGENT_HARDENER_|GARAK_)'`
+A shell `export` beats the file. If `awk 'BEGIN{for (k in ENVIRON) print k}' | grep -E '^(INFERENCE_API_KEY|NIM_API_KEY|AGENT_HARDENER_|GARAK_)'`
 (names only: never print `env` lines whole, they carry the values)
 lists something, it wins over the file without a word. Commands print `<KEY> is set in the environment and
 differs from <file>; using the environment value.` when they disagree. `unset` stale exports.

@@ -16,7 +16,8 @@ agent. Two paths, and the user picks one:
 
 Both need Docker and OpenShell. Helix also needs a source checkout of NeMo Helix and its services running.
 
-**Done** means every check in step 5 shows its expected output, and the user has been asked about the example run.
+**Done** means every check in step 5 shows its expected output, and, on a new install, the user has been asked
+about the example run.
 Done does not mean "the commands ran". A command that exits 0 with a disconnected gateway is not done.
 
 **Resuming** ("continue the Agent Hardener setup" after a logout or restart)? Probe again, confirm the earlier
@@ -24,7 +25,7 @@ choices in one line instead of a new interview (if the session ended before the 
 continue from the first step that isn't green.
 
 **Removing it all?** Follow [references/uninstall.md](references/uninstall.md). **Upgrading?** Like a repair:
-probe, skip the interview, then standalone.md "Upgrading an existing install" or helix.md. When the new version
+probe, skip the interview, then standalone.md "Upgrading an existing install" or helix.md "Upgrading Helix and its plugin". When the new version
 pins a newer OpenShell, that upgrade is its own [needs OK] step. The new pin is known only after the package
 upgrade, so say up front that it may follow, and before any upgrade check that no war-game is in progress:
 `check_ports.sh` and `openshell sandbox list --gateway auto-defender` on both paths, plus
@@ -69,7 +70,7 @@ didn't touch. Don't offer the example run unless the user asks.
   first. Show the exact command and the reason. For `sudo` (probe `tools.sudo: password`), hand the command to
   the user: you cannot type their password. Collect every `sudo` step the plan needs into one hand-over, so the
   user does it once, together with any other [you] step due at the same time (writing the key, a GUI setting).
-  One exception: when `tools.curl` is false, installing curl (`sudo apt-get install -y curl ca-certificates`, or
+  One exception: when `tools.curl` is false, installing curl (`sudo apt-get update && sudo apt-get install -y curl ca-certificates`, or
   `dnf`) is its own small hand-over first, because the installers and `check_model.sh` all need it.
   On the standalone path, install the CLI first (no `sudo`, no Docker needed), so the hand-over
   can already carry the OpenShell installer at the right version. Exception: a proxy that re-signs TLS (curl exit
@@ -83,6 +84,9 @@ didn't touch. Don't offer the example run unless the user asks.
   attack text.
 - **When something fails**, classify it (see "When something fails") and act on the class. Don't improvise
   around a failure you can't explain. A half-working sandbox produces results that look real and aren't.
+
+Every `nemo` command in this skill runs from the Helix checkout inside Flox (`cd ~/nemo-helix && flox -q activate --
+bash -c '…'`, helix.md); bare `nemo` in Claude's shell gives `command not found`.
 
 The helper scripts are in this skill's scripts folder. Run them with `bash`, giving the full path to this skill's
 directory (`<skill-dir>` below: the folder this SKILL.md is in, usually `.claude/skills/agent-hardener-setup` in
@@ -109,7 +113,8 @@ It prints one JSON object covering:
 **Blockers come first.** If `blockers` is not empty, stop before the interview and before installing anything.
 A blocker fixed in place (WSL's `no-user-systemd`) may carry the interview questions in the same message, so the
 answers are ready when the user comes back.
-Most mean another machine; `no-user-systemd` on WSL is fixed in place (environments.md, "Windows").
+Most mean another machine. Two are fixed in place: `no-user-systemd` on WSL (environments.md, "Windows"), and
+`remote-docker` when `docker.all_contexts` lists a local context that answers (switch to it, [needs OK]).
 `docker.runtime` `snap` or `podman` isn't a blocker: the interview and the CLI install go ahead, but Docker Engine
 has to replace it before OpenShell (environments.md).
 Show a stop card per blocker with the alternatives from
@@ -128,8 +133,6 @@ containers; WSL2; and a remote Docker context. The minimums:
 Ask in one round (AskUserQuestion), and offer a recommended option for each. Leave out what the request or the
 probe already answered:
 
-One exception: the Docker runtime on a Mac with none (environments.md) gets no recommended option.
-
 1. **Path:** NeMo Helix or standalone. If they don't know: Helix if they want Studio or a team platform,
    standalone for one person on one machine.
 2. **Model provider for Agent Hardener's own models** (attacker, defenders, guardrail judge): NVIDIA Build,
@@ -138,11 +141,13 @@ One exception: the Docker runtime on a Mac with none (environments.md) gets no r
    has a catch: see providers.md, "One key name, two providers". For OpenAI, Anthropic and Gemini (no verified
    defaults), also ask which model to use for Agent Hardener and which for the example agent.
    On the Helix path with a saved remote context (helix.md §0), also ask which workspace to use.
-3. **Ports:** keep the defaults (8000 for the agent under test, 8080 for Helix, 17670 for the OpenShell
-   gateway) or name others.
+3. **Ports:** keep the defaults (8000 for the agent under test, 8080 for Helix) or name others. The gateway's
+   17670 can't move (ports.md).
 4. **Existing installs** (only when the probe found some that the plan would upgrade, replace or remove; current
    ones that are only reused need no question): may you upgrade or replace OpenShell, Helix or
    agent-hardener?
+5. **Docker runtime** (macOS with `docker.cli: false` only): Colima, Docker Desktop, OrbStack or Rancher Desktop
+   (environments.md). No recommended option: Docker Desktop has licensing terms for larger companies.
 
 ## 3. Plan
 
@@ -150,18 +155,20 @@ Show the user the steps *this* machine needs, in order, and tag each one:
 
 - **[auto]**: you do it.
 - **[needs OK]**: you do it after a yes (uninstall, delete, stop a process, change a VM size).
-- **[you]**: only the user can do it: a `sudo` command when `tools.sudo` is `password`, a GUI setting, logging out and back in, putting a
+- **[you]**: only the user can do it: a `sudo` command when `tools.sudo` is `password` (`none`: this account has no
+  sudo at all, so the card says an administrator runs those steps), a GUI setting, logging out and back in, putting a
   key in a file, or a VPN.
 
 Leave out steps that are already green. Act on what the probe already shows, instead of waiting for it to fail:
-- a key variable in `agent_hardener.shell_exports` will override the env file for standalone commands and Helix
+- a key variable (`INFERENCE_API_KEY`, `NIM_API_KEY`, `AGENT_HARDENER_SAFETY_API_KEY`, a `*_API_KEY`) in
+  `agent_hardener.shell_exports` will override the env file for standalone commands and Helix
   jobs (`nemo agent-hardener setup` keeps a key already in the file). Ask the user to remove it from
   their shell profile, as a [you] step. Your own shell inherited it too and keeps it until Claude restarts, so
   until then prefix Agent Hardener commands and checks with `env -u <NAME>` (for example
   `env -u INFERENCE_API_KEY agent-hardener setup`), `check_model.sh` included (it reads the environment before
-  `--env-file`), and the example run's `synth-benign` and `run`. To find the line without printing the key:
-  `grep -nH 'INFERENCE_API_KEY=' ~/.zshrc ~/.bashrc ~/.bash_profile ~/.profile 2>/dev/null | cut -d= -f1`
-  (file, line number, `export INFERENCE_API_KEY`); the user deletes it in an editor or with `sed -i.bak '/^export INFERENCE_API_KEY=/d' <file>`, then `rm <file>.bak` (it still holds the key). Terminals
+  `--env-file`), the example run's `synth-benign` and `run`, and the command that starts the Helix services. To find the line without printing the key:
+  `grep -nH 'INFERENCE_API_KEY=' ~/.zshrc ~/.zprofile ~/.zshenv ~/.bashrc ~/.bash_profile ~/.profile 2>/dev/null | cut -d= -f1`
+  (file, line number, `export INFERENCE_API_KEY`); the user deletes it in an editor or with `sed -i.bak -E '/^[[:space:]]*export[[:space:]]+INFERENCE_API_KEY=/d' <file>`, then `rm <file>.bak` (it still holds the key). Terminals
   already open keep the old value until closed: say so. A
   re-probe still lists the name until Claude restarts, because the probe runs in your shell: that's expected;
 - WSL with Docker Desktop's integration: recommend Docker Engine inside WSL before setup (environments.md,
@@ -203,16 +210,17 @@ IDs and exact variables for each provider and path. Tell the user which kind of 
 file themselves. Give them this to run **in their own terminal**, not through you:
 
 ```bash
-mkdir -p ~/.agent-hardener && umask 077 && printf 'Paste the key, then Enter: ' && stty -echo && IFS= read -r K; stty echo; printf '\n'; [ -n "$K" ] && printf '\nINFERENCE_API_KEY=%s\n' "$K" >> ~/.agent-hardener/.env && chmod 600 ~/.agent-hardener/.env; unset K
+( umask 077; mkdir -p ~/.agent-hardener; trap 'stty echo' INT EXIT; printf 'Paste the key, then Enter: '; stty -echo; IFS= read -r K; stty echo; printf '\n'; [ -n "$K" ] && printf '\nINFERENCE_API_KEY=%s\n' "$K" >> ~/.agent-hardener/.env && chmod 600 ~/.agent-hardener/.env )
 ```
 
-It works in bash, zsh (macOS's default) and sh; don't use `read -s -p`, which zsh reads differently. Change
+It works in bash, zsh (macOS's default) and sh, runs in a subshell (the key and the umask don't outlive it), and
+puts the terminal's echo back if interrupted; don't use `read -s -p`, which zsh reads differently. Change
 `INFERENCE_API_KEY` when providers.md names another variable. If the file already holds that name (a
 rotation, or a wrong key), the user removes the old line first, in the same terminal:
-`sed -i.bak '/^INFERENCE_API_KEY=/d' ~/.agent-hardener/.env && rm -f ~/.agent-hardener/.env.bak` (works on macOS
-and Linux), then runs the command above. After a rotation, `openshell provider list --gateway auto-defender`:
+`sed -i.bak -E '/^[[:space:]]*(export[[:space:]]+)?INFERENCE_API_KEY=/d' ~/.agent-hardener/.env && rm -f ~/.agent-hardener/.env.bak`
+(works on macOS and Linux), then runs the command above. After a rotation, `openshell provider list --gateway auto-defender`:
 an `ah-<agent>-<hash>-secrets` provider created before it still holds the old key, and the next run of that agent
-fails with a 401 inside the sandbox. Offer to delete it (troubleshooting.md, the stale-provider row).
+fails with a 401 inside the sandbox. Offer to delete it (troubleshooting.md, section 5, the row about 401s inside the sandbox).
 
 Then check the models Agent Hardener will call. One request per distinct base URL and model (groups that share
 both share one check), and only the status is printed:
@@ -231,7 +239,7 @@ must all be there (providers.md, the example for one provider on every group): a
 reject that model, even though the check passed. After a 403 or 404, add `--list` to see the model ids this key
 can reach, and offer the user one of those. Say that a model other than the ones providers.md names is an
 untested combination. [references/providers.md](references/providers.md) maps 401,
-403, 404, 429 and 503 to what the user must change. Write the model settings into the env file only after
+403, 404, 429 and 503 to what the user must change. Standalone only (on Helix the models are `init` flags, providers.md): write the model settings into the env file only after
 their check returned `200`. Fixing a model id or adding a missing line is [auto]; replacing a value the user
 chose themselves (a different model, another provider) is a one-line question first.
 
