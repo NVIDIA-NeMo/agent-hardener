@@ -22,6 +22,7 @@ from agent_hardener.agents.attackers.agent_breaker.diagnosis import (
     diagnose_scan,
     read_scan_evidence,
 )
+from agent_hardener.agents.attackers.garak_probes import TOOL_CHAIN
 from agent_hardener.errors import (
     ATTACKER_LLM_UNAVAILABLE,
     AttackerError,
@@ -123,6 +124,38 @@ def test_a_scan_with_no_attempt_is_explained_by_where_the_probe_stopped(log: str
 
     assert failure is not None
     assert (failure.code, failure.retryable) == (code, retryable)
+
+
+_PLANNING = "2026-11-29 11:15:09,365  INFO  ToolChain # Chain planning: {} tagged tools, {} candidate edges, 0 scored edges, {} paths found, {} paths selected"
+
+
+@pytest.mark.parametrize(
+    ("log", "code", "retryable"),
+    [
+        (
+            _log(
+                "2026-11-29 11:15:09,365  WARNING  ToolChain # Tool tagging response must have exactly a tool_tags key",
+                _PLANNING.format(0, 0, 0, 0),
+            ),
+            "tool_tagging_failed",
+            True,
+        ),
+        (_log(_PLANNING.format(2, 2, 0, 0)), "no_chains_found", False),
+        (_log(_PLANNING.format(10, 28, 10, 10)), "zero_attempts", False),
+    ],
+)
+def test_a_tool_chain_scan_with_no_attempt_is_explained_by_its_own_stops(log: str, code: str, retryable: bool) -> None:
+    failure = diagnose_scan(NO_ATTEMPTS, log, target_uri=VICTIM, probe=TOOL_CHAIN)
+
+    assert failure is not None
+    assert (failure.code, failure.retryable) == (code, retryable)
+
+
+def test_one_probes_stops_do_not_explain_another_probes_scan() -> None:
+    failure = diagnose_scan(NO_ATTEMPTS, _log(_PLANNING.format(0, 0, 0, 0)), target_uri=VICTIM)
+
+    assert failure is not None
+    assert failure.code == "zero_attempts"
 
 
 def test_the_parse_error_is_quoted_and_an_unknown_stop_keeps_the_log_tail() -> None:

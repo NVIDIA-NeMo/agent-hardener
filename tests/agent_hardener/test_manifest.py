@@ -492,3 +492,57 @@ def test_toolchain_with_a_static_profile_expands() -> None:
     assert config.attackers[0].config["probe"] == "tool_chain"
     assert config.garak is not None
     assert config.garak.recon.source == "static"
+
+
+_TWO_TOOLS = {"source": "static", "profile": {"agent_purpose": "help", "tools": [{"name": "a"}, {"name": "b"}]}}
+
+
+def test_garak_probes_runs_one_attacker_per_probe_with_the_knobs_each_takes() -> None:
+    garak = {"probes": ["agent_breaker", "tool_chain"], "generations": 5, "max_attempts_per_tool": 10}
+    config = expand(
+        AgentManifest.model_validate({**AGENT, "garak": {**garak, "recon": _TWO_TOOLS}}), base_dir=REPO_ROOT
+    )
+    breaker, chain = config.attackers
+    assert (breaker.name, chain.name) == ("garak-agent-breaker", "garak-tool-chain")
+    assert "probe" not in breaker.config
+    assert (breaker.config["generations"], breaker.config["max_attempts_per_tool"]) == (5, 10)
+    assert chain.config["probe"] == "tool_chain"
+    assert "generations" not in chain.config
+    assert "max_attempts_per_tool" not in chain.config
+
+
+def test_a_custom_report_prefix_names_agent_breakers_files_only() -> None:
+    garak = {"probes": ["agent_breaker", "tool_chain"], "report_prefix": "mine", "recon": _TWO_TOOLS}
+    breaker, chain = expand(AgentManifest.model_validate({**AGENT, "garak": garak}), base_dir=REPO_ROOT).attackers
+    assert breaker.config["report_prefix"] == "mine"
+    assert "report_prefix" not in chain.config
+
+
+def test_garak_probes_that_overrides_attackers_does_not_run_are_refused() -> None:
+    garak = {"probes": ["agent_breaker"], "recon": _TWO_TOOLS}
+    manifest = {**AGENT, "garak": garak, "overrides": {"attackers": [_toolchain_attacker()]}}
+    with pytest.raises(ValidationError, match=r"garak.probes lists \['agent_breaker'\], but the garak attackers run"):
+        expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+
+
+def test_a_non_garak_attacker_runs_beside_the_garak_one_and_its_probe_key_is_its_own() -> None:
+    custom = {"name": "my-scanner", "implementation": "my_pkg.scanner:run", "config": {"probe": "sqli"}}
+    garak = {"name": "garak-agent-breaker", "implementation": "agent_hardener.agents.attackers.agent_breaker:run"}
+    config = expand(
+        AgentManifest.model_validate({**AGENT, "overrides": {"attackers": [garak, custom]}}), base_dir=REPO_ROOT
+    )
+    assert [attacker.name for attacker in config.attackers] == ["garak-agent-breaker", "my-scanner"]
+
+
+def test_garak_probes_with_tool_chain_still_needs_a_profile() -> None:
+    with pytest.raises(ValidationError, match="does not discover tools"):
+        expand(AgentManifest.model_validate({**AGENT, "garak": {"probes": ["tool_chain"]}}), base_dir=REPO_ROOT)
+
+
+@pytest.mark.parametrize(
+    ("probes", "message"),
+    [([], "lists no probe"), (["nope"], "unknown garak probe 'nope'"), (["tool_chain", "tool_chain"], "twice")],
+)
+def test_garak_probes_rejects_an_empty_unknown_or_repeated_list(probes: list[str], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        AgentManifest.model_validate({**AGENT, "garak": {"probes": probes}})
