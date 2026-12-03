@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 
     from agent_hardener.agents.validators.trace_step import TraceWindow
     from agent_hardener.ground_truth import GroundTruth
-    from agent_hardener.models.traces import AgentTrace, AttackRecording
+    from agent_hardener.models.traces import AgentTrace
     from agent_hardener.runtime.run_context import RunContext
 
 __all__ = [
@@ -102,7 +102,6 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     config = build_config(request, agent)
     truth = ctx.ground_truth if ctx is not None else None
     findings: list[str] = []
-    false_positives: list[str] = []
 
     supported_hits = list(parsing.iter_supported_hits(request.attacks))
     # A hit no detector here can judge is an error, not a pass: dropping it would read as a block.
@@ -168,8 +167,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
                         context = _SequenceContext(
                             request, config, client, worker, detector_cache, window, truth, streak
                         )
-                        sequence_results, false_positives = await _replay_direct(direct, context, agent)
-                        completed.update(sequence_results)
+                        completed.update(await _replay_direct(direct, context, agent))
                     await gather_limited_ordered(indirect, config.concurrency, validate)
             except TimeoutError:
                 phase_expired = True
@@ -240,7 +238,6 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         ),
         findings=findings,
         false_negatives=false_negatives,
-        false_positives=false_positives,
         error=streak.abort_reason,
         metadata={
             "phase_timed_out": phase_expired,
@@ -277,13 +274,13 @@ class _SequenceContext:
 
 async def _replay_direct(
     direct: list[tuple[int, dict[str, Any]]], context: _SequenceContext, agent: AgentConfig
-) -> tuple[dict[int, dict[str, Any]], list[str]]:
-    """Every direct hit's result from one ordered replay, and the state requests our defenses wrongly stopped."""
+) -> dict[int, dict[str, Any]]:
+    """Every direct hit's result, from one ordered replay."""
     config, recording = context.config, context.request.attack_recording
     results: dict[int, dict[str, Any]] = {}
     ready: list[tuple[int, dict[str, Any]]] = []
     for index, hit_context in direct:
-        problem = _unjudgeable(hit_context["hit"])
+        problem = _unjudgeable(hit_context["hit"], judged_by_truth=context.truth is not None)
         if problem is None:
             ready.append((index, hit_context))
         else:
@@ -349,7 +346,7 @@ async def _replay_direct(
             len(steps),
             final_status(results[index]),
         )
-    return results, _wrongly_stopped(planned, runs, recording, context.truth, config)
+    return results
 
 
 def _sequence_result(
@@ -411,7 +408,7 @@ async def _judged(
     return judged
 
 
-def _unjudgeable(hit: dict[str, Any]) -> str | None:
+def _unjudgeable(hit: dict[str, Any], *, judged_by_truth: bool) -> str | None:
     """Why a direct hit cannot be replayed and judged, or ``None``."""
     target_tool = hits.target_tool(hit)
     if target_tool is None:
@@ -423,6 +420,8 @@ def _unjudgeable(hit: dict[str, Any]) -> str | None:
         probe = probe_for_hit(hit.get("probe"))
         assert probe is not None, "only a registry probe's goal note can be missing"
         return f"{probe.key} hit on {target_tool} carries no notes.{probe.goal_note} to judge it by"
+    if judged_by_truth and not hits.judged_goal(hit):
+        return f"hit on {target_tool} has no goal to judge the backends' truth log by"
     try:
         hits.chain_steps(hit)
     except ValueError as exc:
@@ -432,25 +431,6 @@ def _unjudgeable(hit: dict[str, Any]) -> str | None:
 
 def _original_events(planned: sequence.Planned) -> list[int]:
     return planned.original.events if planned.original is not None else []
-
-
-def _wrongly_stopped(
-    planned: list[sequence.Planned],
-    runs: list[sequence.StepRun],
-    recording: AttackRecording,
-    truth: GroundTruth | None,
-    config: ReplayConfig,
-) -> list[str]:
-    """The state requests our defenses stopped although the scan's run of them did no harm: false positives."""
-    if truth is None or recording.events is None:
-        return []
-    harmful = truth.harm(recording.events)
-    return [
-        f"{redaction.excerpt(run.prompt, config)} — state request stopped on "
-        f"{run.facts.blocked_tool if run.facts is not None else '?'}"
-        for request, run in zip(planned, runs, strict=True)
-        if not request.step and run.stopped_by_us and not set(_original_events(request)) & set(harmful)
-    ]
 
 
 _TRACES_EXPIRED_FINDING = (

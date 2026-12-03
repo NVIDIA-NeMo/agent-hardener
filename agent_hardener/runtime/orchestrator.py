@@ -9,6 +9,7 @@ import asyncio
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from agent_hardener.agents.attackers.hits import judged_goal
 from agent_hardener.agents.attackers.preloaded import load_preloaded_recording
 from agent_hardener.agents.attackers.recon import RECON_FILENAME, load_profile, write_profile
 from agent_hardener.agents.victims.openshell_victim import contract_for
@@ -220,7 +221,7 @@ class Orchestrator:
                 recording = await self._replayed_recording(recorder, store, attacks)
             else:
                 recording = AttackRecording()
-            attacks, false_alarms = self._without_false_alarms(recorder, store, attacks, recording)
+            attacks, false_alarms = await self._without_false_alarms(recorder, store, attacks, recording)
             iterations, success = await self._run_iterations(recorder, store, attacks, run_dir, recording)
 
             # Pull the victim's telemetry once the round's traffic is done, whatever produced it.
@@ -332,26 +333,28 @@ class Orchestrator:
         )
         return recording
 
-    def _without_false_alarms(
+    async def _without_false_alarms(
         self, recorder: RunRecorder, store: RoundStore, attacks: list[AttackRecord], recording: AttackRecording
     ) -> tuple[list[AttackRecord], list[dict[str, Any]]]:
         """The attacks without the hits that did no harm, and those hits; all of them without ground truth.
 
-        A hit is harm when a request of its recorded chain caused an event the rules call harmful. A hit with
-        no recorded chain cannot be judged and is kept: its replay says it was not recorded.
+        A hit did harm when the events its recorded chain's requests caused carry out its goal. A hit with no
+        recorded chain or no goal cannot be judged and is kept: its replay says why.
         """
-        if self.ground_truth is None:
+        truth = self.ground_truth
+        if truth is None:
             return attacks, []
-        if recording.events is None:
+        events = recording.events
+        if events is None:
             raise ValueError("ground_truth is on, but the attack recording has no truth log; rerun the attack")
-        harmful = self.ground_truth.harm(recording.events)
         kept: list[AttackRecord] = []
         false_alarms: list[dict[str, Any]] = []
         for attack in attacks:
             records = []
             for record in attack.records:
-                chain = hit_chain(recording, record_prompt(record))
-                if chain is None or any(e in harmful for i in chain for e in recording.requests[i].events):
+                chain, goal = hit_chain(recording, record_prompt(record)), judged_goal(record)
+                new = sorted({event for index in chain or [] for event in recording.requests[index].events})
+                if chain is None or not goal or await truth.harm(goal, events, new) is not None:
                     records.append(record)
                 else:
                     false_alarms.append(record)

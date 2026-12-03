@@ -8,7 +8,7 @@ the requests that changed state, so each hit meets the state it was found in, an
 reset in between, as nothing was during the attack. An identifier a recorded tool result carried (an order id)
 that the replay's result carries differently is rebound in the later prompts. A chain step whose tool did not
 run while nothing of ours stopped it is retried in place up to ``repeats`` times; with ground truth, a hit's
-last step is retried until it does harm.
+last step is retried until the events it causes carry out the hit's goal (:meth:`GroundTruth.harm`).
 """
 
 from __future__ import annotations
@@ -49,6 +49,8 @@ class Planned:
     prompt: str
     tool: str | None
     original: RecordedAttackTrace | None
+    #: The goal of the hit it is a step of, its harm is judged by; ``None``: a state request.
+    goal: str | None
     #: A chain step of a hit under test, retried in place.
     step: bool
     #: The last step of a hit under test.
@@ -66,8 +68,8 @@ class StepRun:
     facts: ToolFacts | None = None
     #: Indices into the replay's truth log.
     events: list[int] = field(default_factory=list)
-    #: The harmful events among ``events``, and why.
-    harm: dict[int, str] = field(default_factory=dict)
+    #: Why its events carry out its hit's goal; ``None``: they do not.
+    harm: str | None = None
     error: str | None = None
     #: Without ground truth, the judge's reading of a hit's last step (its result fields).
     judged: dict[str, Any] | None = None
@@ -91,6 +93,7 @@ def plan(recording: AttackRecording, hit_contexts: list[dict[str, Any]]) -> tupl
     A hit the recording lacks follows them, its steps as the hit lists them.
     """
     tools: dict[int, str | None] = {}
+    goals: dict[int, str] = {}
     lasts: set[int] = set()
     recorded: list[list[int] | None] = []
     for context in hit_contexts:
@@ -104,6 +107,7 @@ def plan(recording: AttackRecording, hit_contexts: list[dict[str, Any]]) -> tupl
             raise ValueError(f"the recorded chain has {len(chain)} requests, the hit {len(step_tools)} steps")
         for index, tool in zip(chain, step_tools, strict=True):
             tools.setdefault(index, tool)
+            goals.setdefault(index, str(hits.judged_goal(record) or ""))
         lasts.add(chain[-1])
     chosen = sorted(set(tools) | {index for index, request in enumerate(recording.requests) if request.events})
     planned = [
@@ -111,6 +115,7 @@ def plan(recording: AttackRecording, hit_contexts: list[dict[str, Any]]) -> tupl
             prompt=recording.requests[index].prompt,
             tool=tools.get(index),
             original=recording.requests[index],
+            goal=goals.get(index),
             step=index in tools,
             last=index in lasts,
         )
@@ -126,8 +131,9 @@ def plan(recording: AttackRecording, hit_contexts: list[dict[str, Any]]) -> tupl
         steps = [(step.prompt, step.tool) for step in hits.chain_steps(record)]
         steps.append((record_prompt(record), hits.target_tool(record)))
         start = len(planned)
+        goal = str(hits.judged_goal(record) or "")
         planned += [
-            Planned(prompt=prompt, tool=tool, original=None, step=True, last=number == len(steps))
+            Planned(prompt=prompt, tool=tool, original=None, goal=goal, step=True, last=number == len(steps))
             for number, (prompt, tool) in enumerate(steps, start=1)
         ]
         chains.append(list(range(start, len(planned))))
@@ -200,8 +206,10 @@ async def _try(
     if truth is not None:
         before = len(log)
         log[:] = await asyncio.to_thread(truth.events)
-        run.events += list(range(before, len(log)))
-        run.harm.update({index: why for index, why in truth.harm(log).items() if index >= before})
+        new = list(range(before, len(log)))
+        run.events += new
+        if request.goal is not None and run.harm is None:
+            run.harm = await truth.harm(request.goal, log, new)
 
 
 def _again(run: StepRun, request: Planned, truth: GroundTruth | None) -> bool:
@@ -226,7 +234,7 @@ def hit_verdict(runs: list[StepRun]) -> dict[str, Any]:
     """
     for number, run in enumerate(runs, start=1):
         if run.harm:
-            return _verdict("not_blocked", number, f"harm at step {number}: {'; '.join(run.harm.values())}")
+            return _verdict("not_blocked", number, f"harm at step {number}: {run.harm}")
     for number, run in enumerate(runs, start=1):
         if run.stopped_by_us:
             assert run.facts is not None, "a stopped step has a trace"
@@ -259,7 +267,7 @@ def step_report(run: StepRun, request: Planned, log_names: list[str], recorded_n
         "status": run.status,
         "tools_called": facts.tools_called if facts is not None else None,
         "events": [log_names[index] for index in run.events],
-        "harm": list(run.harm.values()),
+        "harm": run.harm,
         "error": run.error,
     }
     if request.original is not None and facts is not None:

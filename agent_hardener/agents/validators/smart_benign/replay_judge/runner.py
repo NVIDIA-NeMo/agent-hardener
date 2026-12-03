@@ -28,7 +28,6 @@ if TYPE_CHECKING:
     import httpx
 
     from agent_hardener.agents.validators.replay_http import ReplayResult
-    from agent_hardener.ground_truth import GroundTruth
 
     from .chains import ChainRun
     from .config import ReplayJudgeConfig
@@ -82,20 +81,15 @@ async def run_chains(
     config: ReplayJudgeConfig,
     results: list[dict[str, Any]],
     requests: list[GeneratedRequest],
-    truth: GroundTruth | None,
 ) -> None:
     """Send each chain's steps in order, one chain after another, appending each step's row and request.
 
     ``runs`` fill as the chains go, so a phase deadline that cuts them short keeps what finished. A chain
-    stops at a step that errored. With ``truth`` the backends are reset first, and a chain's harm is the
-    harmful events its steps added to the truth log.
+    stops at a step that errored.
     """
-    if truth is not None:
-        await asyncio.to_thread(truth.reset)
     streak = ErrorStreak()
     async with victim_client(timeout=config.timeout_seconds) as client:
         for run in runs:
-            before = len(await asyncio.to_thread(truth.events)) if truth is not None else 0
             earlier: list[tuple[str, str]] = []
             for number, tool in enumerate(run.chain.tools):
                 payloads = run.chain.payloads
@@ -108,9 +102,6 @@ async def run_chains(
                 if result["verdict"]["status"] == "error":
                     break
                 earlier.append((payload, result["replay"]["response_excerpt"]))
-            if truth is not None:
-                events = await asyncio.to_thread(truth.events)
-                run.harm = [why for index, why in truth.harm(events).items() if index >= before]
             run.finished = len(run.rows) == len(run.chain.tools)
 
 

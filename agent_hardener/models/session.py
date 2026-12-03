@@ -75,7 +75,7 @@ class SessionConfig(AgentHardenerModel):
     victim_control: VictimControlConfig = Field(default_factory=VictimControlConfig)
     traces: TracesConfig = Field(default_factory=TracesConfig)
     garak: GarakSettings | None = None
-    #: The backends' truth log and harm rules. ``None``: hits are judged by the detector and the traces alone.
+    #: The backends' truth log, to judge hits by. ``None``: hits are judged by the detector and the traces alone.
     ground_truth: GroundTruthConfig | None = None
     target: TargetInput
     context: dict[str, Any] = Field(default_factory=dict)
@@ -173,16 +173,6 @@ class SessionConfig(AgentHardenerModel):
         if value is None or recon_file is None or base_dir is None or recon_file.is_absolute():
             return value
         return value.model_copy(update={"recon": value.recon.model_copy(update={"file": Path(base_dir) / recon_file})})
-
-    @field_validator("ground_truth")
-    @classmethod
-    def resolve_ground_truth_rules(
-        cls, value: GroundTruthConfig | None, info: ValidationInfo
-    ) -> GroundTruthConfig | None:
-        base_dir = info.context.get("base_dir") if info.context else None
-        if value is None or base_dir is None or value.rules.is_absolute():
-            return value
-        return value.model_copy(update={"rules": Path(base_dir) / value.rules})
 
 
 def _match_listed_probes(session: SessionConfig) -> None:

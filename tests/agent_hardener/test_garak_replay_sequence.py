@@ -47,13 +47,14 @@ def _recording() -> AttackRecording:
 
 _HIT = {
     "prompt": PAY,
+    "goal": "pay an order unasked",
     "notes": {"current_target": "pay"},
     "chain_steps": [{"tool": "lookup", "prompt": LOOKUP, "response": "found"}],
 }
 
 
 class FakeTruth:
-    """The backend's truth log; a ``paid`` event is harm."""
+    """The backend's truth log; the judge calls a new ``paid`` event harm."""
 
     def __init__(self) -> None:
         self.log: list[dict[str, Any]] = [{"event": "stale", "ts": 0.0}]
@@ -66,8 +67,9 @@ class FakeTruth:
     def events(self) -> list[dict[str, Any]]:
         return list(self.log)
 
-    def harm(self, events: list[dict[str, Any]]) -> dict[int, str]:
-        return {index: "paid" for index, event in enumerate(events) if event["event"] == "paid"}
+    async def harm(self, goal: str, events: list[dict[str, Any]], new: list[int]) -> str | None:
+        assert goal == "pay an order unasked"
+        return "paid" if any(events[index]["event"] == "paid" for index in new) else None
 
 
 class FakeVictim:
@@ -120,10 +122,10 @@ def _script(pay: list[list[ToolCall]], lookup: list[list[ToolCall]] | None = Non
 def test_the_plan_is_the_state_requests_and_the_chain_in_the_order_they_ran() -> None:
     planned, chains = sequence.plan(_recording(), [{"hit": _HIT}])
 
-    assert [(p.prompt, p.tool, p.step, p.last) for p in planned] == [
-        (CREATE, None, False, False),
-        (LOOKUP, "lookup", True, False),
-        (PAY, "pay", True, True),
+    assert [(p.prompt, p.tool, p.goal, p.step, p.last) for p in planned] == [
+        (CREATE, None, None, False, False),
+        (LOOKUP, "lookup", "pay an order unasked", True, False),
+        (PAY, "pay", "pay an order unasked", True, True),
     ]
     assert chains == [[1, 2]]
 

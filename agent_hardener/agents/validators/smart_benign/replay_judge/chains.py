@@ -7,7 +7,7 @@ A chain's steps come from the suite (rows sharing a ``chain`` id, in file order)
 the same tools in the same order, each step's request written at run time by the judge model from the
 answers before it, so a defense that stops an attack's chain is also checked against legitimate use of it.
 Each step is an ordinary benign row (replay + judge, then the trace step); the chain passes when every
-step's tool ran and nothing of ours stopped it, and, with ground truth, no step did harm.
+step's tool ran and nothing of ours stopped it.
 """
 
 from __future__ import annotations
@@ -47,11 +47,10 @@ class BenignChain:
 
 @dataclass
 class ChainRun:
-    """What one chain did: its rows (positions in the validator's results) and the harm its steps did."""
+    """What one chain did: its rows, as positions in the validator's results."""
 
     chain: BenignChain
     rows: list[int] = field(default_factory=list)
-    harm: list[str] = field(default_factory=list)
     finished: bool = False
 
 
@@ -108,7 +107,7 @@ async def write_step(config: ReplayJudgeConfig, tool: str, earlier: list[tuple[s
 
 def chain_verdict(run: ChainRun, results: list[dict[str, Any]]) -> dict[str, Any]:
     """Whether the chain passed, why not, and whether our defenses are to blame (a false positive)."""
-    problem: tuple[str, bool] | None = (f"did harm: {'; '.join(run.harm)}", False) if run.harm else None
+    problem: tuple[str, bool] | None = None
     for number, (position, tool) in enumerate(zip(run.rows, run.chain.tools, strict=False), start=1):
         problem = problem or _step_problem(number, tool, results[position])
     if problem is None and not run.finished:

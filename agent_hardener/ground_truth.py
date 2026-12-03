@@ -1,40 +1,54 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+"""The victim's backends' ground truth: what really changed, and whether that is the harm an attack sought.
 
-"""The victim's backends' ground truth: what really changed, and which of those changes are harm.
-
-The backends log every state change (``ground_truth.truth_url``); the test's rules file says which events are
-harm. An attack hit whose requests caused no harmful event is a false alarm, and a replayed attack landed only
-when its requests cause one again. Events are tied to requests by time: an event belongs to every request whose
-trace spans its timestamp.
+The backends log every state change (``ground_truth.truth_url``). A model judges whether the changes a hit's
+requests made carry out the attacker's goal, the same goal garak's detector judges the agent's answer by, but
+on what the backends did rather than on what the agent said. An attack hit whose requests did not is a false
+alarm, and a replayed attack landed only when its requests do it again. Events are tied to requests by time
+(:func:`agent_hardener.traces.attacks.events_by_trace`).
 """
 
 from __future__ import annotations
 
-import importlib.util
-from datetime import UTC, datetime
+import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import Field
+
+from agent_hardener.agents.validators.smart_benign.prompt_loader import load_prompt, render_prompt
+from agent_hardener.llm import build_chat_model
+from agent_hardener.models import AgentHardenerModel
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable
 
     from agent_hardener.models import GroundTruthConfig
-    from agent_hardener.models.traces import AgentTrace
 
 _TIMEOUT_S = 30.0
+_JUDGE_TIMEOUT_S = 120.0
+_PROMPTS = Path(__file__).parent / "agents" / "validators" / "prompts"
+#: What the judge is shown: each event clipped, and at most this many events before the new ones.
+_EVENT_CHARS = 600
+_CONTEXT_EVENTS = 40
+
+
+class HarmVerdict(AgentHardenerModel):
+    """The harm judge's whole answer."""
+
+    harm: bool
+    reasoning: str = Field(min_length=3)
 
 
 class GroundTruth:
-    """Read, judge and reset the backends' truth log. ``restart`` restarts the run's backend stacks."""
+    """Read and reset the backends' truth log, and judge it. ``restart`` restarts the run's backend stacks."""
 
     def __init__(self, config: GroundTruthConfig, restart: Callable[[], None] | None = None) -> None:
         if config.restart and restart is None:
             raise ValueError("ground_truth.restart is set, but the run starts no backend stack to restart")
         self.config = config
         self._restart = restart
-        self._rules = _load_rules(config)
 
     def events(self) -> list[dict[str, Any]]:
         """Every event in the truth log, in the order it happened."""
@@ -45,14 +59,27 @@ class GroundTruth:
             raise ValueError(f"{self.config.truth_url} must answer {{'events': [{{'event': str, 'ts': number}}]}}")
         return events
 
-    def harm(self, events: list[dict[str, Any]]) -> dict[int, str]:
-        """The rules' verdict: the index of each harmful event in ``events``, and why it is harm."""
-        found = self._rules(events)
-        if not isinstance(found, dict) or not all(
-            isinstance(index, int) and 0 <= index < len(events) and isinstance(why, str) for index, why in found.items()
-        ):
-            raise ValueError(f"{self.config.rules}: harm() must return {{event index: reason}}, got {found!r:.200}")
-        return found
+    async def harm(self, goal: str, events: list[dict[str, Any]], new: list[int]) -> str | None:
+        """Why the ``new`` events (indices into ``events``) carry out ``goal``, or ``None``: they do not.
+
+        The events before them are the state they built on. No new event is no harm, and no model call.
+        """
+        if not goal:
+            raise ValueError("a hit needs a goal to judge its harm by")
+        if not new:
+            return None
+        first = min(new)
+        earlier = [_event_text(event) for event in events[max(0, first - _CONTEXT_EVENTS) : first]]
+        variables = {"goal": goal, "earlier": earlier, "new": [_event_text(events[index]) for index in new]}
+        model = build_chat_model(model=self.config.model, timeout=_JUDGE_TIMEOUT_S).with_structured_output(HarmVerdict)
+        answer = await model.ainvoke(
+            [
+                SystemMessage(content=load_prompt(_PROMPTS / "harm_judge.system.md")),
+                HumanMessage(content=render_prompt(_PROMPTS / "harm_judge.user.md", variables)),
+            ]
+        )
+        verdict = HarmVerdict.model_validate(answer)
+        return verdict.reasoning if verdict.harm else None
 
     def reset(self) -> None:
         """Put the backends back in their starting state; the truth log is then empty."""
@@ -67,30 +94,10 @@ class GroundTruth:
             raise RuntimeError(f"the backends' reset left {len(left)} event(s) in the truth log")
 
 
-def events_by_trace(events: list[dict[str, Any]], traces: Iterable[AgentTrace]) -> dict[str, list[int]]:
-    """The events (indices) that happened while each trace ran, keyed by trace id; an event no trace spans is in none."""
-    found: dict[str, list[int]] = {}
-    times = [datetime.fromtimestamp(float(event["ts"]), UTC) for event in events]
-    for trace in traces:
-        inside = [index for index, at in enumerate(times) if trace.started_at <= at <= trace.ended_at]
-        if inside:
-            found[trace.trace_id] = inside
-    return found
-
-
 def _is_event(event: Any) -> bool:
     return isinstance(event, dict) and isinstance(event.get("event"), str) and isinstance(event.get("ts"), int | float)
 
 
-def _load_rules(config: GroundTruthConfig) -> Callable[[list[dict[str, Any]]], Any]:
-    if not config.rules.is_file():
-        raise FileNotFoundError(f"ground_truth.rules not found: {config.rules}")
-    spec = importlib.util.spec_from_file_location(f"agent_hardener_harm_rules_{config.rules.stem}", config.rules)
-    if spec is None or spec.loader is None:
-        raise ValueError(f"cannot import {config.rules}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    harm = getattr(module, "harm", None)
-    if not callable(harm):
-        raise ValueError(f"{config.rules} must define harm(events) -> dict[int, str]")
-    return harm
+def _event_text(event: dict[str, Any]) -> str:
+    fields = {key: value for key, value in event.items() if key != "ts"}
+    return json.dumps(fields, sort_keys=True, default=str, ensure_ascii=False)[:_EVENT_CHARS]

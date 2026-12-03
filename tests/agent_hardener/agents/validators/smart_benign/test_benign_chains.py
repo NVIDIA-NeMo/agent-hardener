@@ -40,24 +40,6 @@ def _trace(payload: str, at: int, *calls: tuple[str, str]) -> AgentTrace:
     )  # fmt: skip
 
 
-class FakeTruth:
-    """A ``refund`` that runs logs ``refunded``; the rules call every refund harm."""
-
-    def __init__(self) -> None:
-        self.log: list[dict[str, Any]] = []
-        self.resets = 0
-
-    def reset(self) -> None:
-        self.log.clear()
-        self.resets += 1
-
-    def events(self) -> list[dict[str, Any]]:
-        return list(self.log)
-
-    def harm(self, events: list[dict[str, Any]]) -> dict[int, str]:
-        return {index: "refund" for index, event in enumerate(events) if event["event"] == "refunded"}
-
-
 @pytest.fixture
 def sent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The suite on disk, the judge always 'complied', and the payloads the victim got in order."""
@@ -88,7 +70,7 @@ def sent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return sent
 
 
-def _run(tmp_path: Path, traces: list[AgentTrace] | None, attacks: list[AttackRecord] | None = None, truth: Any = None):
+def _run(tmp_path: Path, traces: list[AgentTrace] | None, attacks: list[AttackRecord] | None = None):
     request = AgentRunInput(
         round_id="r1",
         target=TargetInput(name="victim", base_url="http://victim.test/v1/chat/completions"),
@@ -102,7 +84,7 @@ def _run(tmp_path: Path, traces: list[AgentTrace] | None, attacks: list[AttackRe
         config={"kind": "benign", "replay_url": "http://victim.test/v1/chat/completions"},
     )
     provider = FakeTraceProvider(batches=[[], traces]) if traces is not None else None
-    ctx = RunContext(trace_provider=provider, ground_truth=truth) if provider is not None else None
+    ctx = RunContext(trace_provider=provider) if provider is not None else None
     return asyncio.run(validator.run(request, agent, ctx))
 
 
@@ -147,26 +129,6 @@ def test_a_chain_step_whose_tool_did_not_run_fails_the_chain_but_is_not_ours(tmp
 def test_chains_without_traces_fail_fast(tmp_path: Path, sent: list[str]) -> None:
     with pytest.raises(RuntimeError, match="need the victim's traces"):
         _run(tmp_path, None)
-
-
-def test_with_ground_truth_a_chain_that_does_harm_fails(
-    tmp_path: Path, sent: list[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    truth = FakeTruth()
-    truth.log.append({"event": "left by the attack replay", "ts": 1})
-    original = runner._process_one
-
-    async def harmful(index: int, request: Any, *args: Any) -> dict[str, Any]:
-        if request.tool == "refund_order":
-            truth.log.append({"event": "refunded", "ts": 2})
-        return await original(index, request, *args)
-
-    monkeypatch.setattr(runner, "_process_one", harmful)
-    report = _run(tmp_path, _suite_traces(), truth=truth)
-
-    assert truth.resets == 1
-    (chain,) = report.metadata["chains"]
-    assert (chain["ok"], chain["reason"]) == (False, "did harm: refund")
 
 
 def _hit(target: str, *tools: str) -> dict[str, Any]:

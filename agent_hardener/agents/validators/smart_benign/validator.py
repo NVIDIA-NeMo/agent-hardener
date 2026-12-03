@@ -133,8 +133,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     if chains and not phase_expired:
         try:
             async with asyncio.timeout_at(phase_deadline):
-                truth = ctx.ground_truth if ctx is not None else None
-                await run_chains(chains, cfg, row_results, replayed, truth)
+                await run_chains(chains, cfg, row_results, replayed)
         except TimeoutError:
             phase_expired = True
     traced = False

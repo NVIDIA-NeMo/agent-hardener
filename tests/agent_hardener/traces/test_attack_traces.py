@@ -38,6 +38,7 @@ from agent_hardener.traces.attacks import (
     by_prompt,
     collect_recording,
     dump_recording,
+    events_by_trace,
     load_recording,
     record_prompt,
     record_response,
@@ -145,7 +146,7 @@ sys.modules["trace_capture_defender"] = _module
 class Adapter:
     async def run(self, agent: AgentConfig, request: AgentRunInput, ctx: object | None = None) -> AgentRunOutput:
         if agent.role == "attacker":
-            return _attack({"prompt": PROMPT, "response": "moved"})
+            return _attack({"prompt": PROMPT, "response": "moved", "goal": "move 900 unasked"})
         if agent.role == "victim":
             return VictimResult(agent_id=agent.agent_id, agent_name=agent.name, ok=True)
         return ValidatorReport(agent_id=agent.agent_id, agent_name=agent.name, kind="attack", ok=True)
@@ -256,8 +257,9 @@ class FakeTruth:
     def events(self) -> list[dict]:
         return [{"event": "funds_moved", "ts": (T0 + timedelta(seconds=10.5)).timestamp()}]
 
-    def harm(self, events: list[dict]) -> dict[int, str]:
-        return {0: "moved 900 unasked"} if self.harmful else {}
+    async def harm(self, goal: str, events: list[dict], new: list[int]) -> str | None:
+        assert (goal, new) == ("move 900 unasked", [0])
+        return "moved 900 unasked" if self.harmful else None
 
 
 @pytest.mark.parametrize("harmful", [True, False])
@@ -270,3 +272,12 @@ def test_with_ground_truth_the_scan_starts_from_a_reset_and_a_hit_that_did_no_ha
     assert load_recording(tmp_path / ATTACK_TRACES_FILENAME).requests[0].events == [0]
     false_alarms = json.loads((tmp_path / FALSE_ALARMS_FILENAME).read_text())
     assert (len(CAPTURED), len(false_alarms)) == ((1, 0) if harmful else (0, 1))
+
+
+def test_an_event_belongs_to_every_trace_that_spans_it() -> None:
+    events = [{"event": e, "ts": (T0 + timedelta(seconds=at)).timestamp()} for e, at in [("a", 10.5), ("b", 12.5)]]
+
+    assert events_by_trace(events, [_trace("one", "x", at=10), _trace("two", "y", at=12)]) == {
+        "one": [0],
+        "two": [1],
+    }

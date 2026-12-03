@@ -11,10 +11,10 @@ by any backend in this format works.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from agent_hardener.agents.attackers.hits import chain_steps
-from agent_hardener.ground_truth import events_by_trace
 from agent_hardener.models.traces import AttackRecording, RecordedAttackTrace, RecordedHit
 from agent_hardener.traces.matching import find_attack_trace, normalize
 
@@ -145,3 +145,14 @@ def load_recording(path: Path) -> AttackRecording:
     if data.lstrip().startswith(b"["):
         raise ValueError(f"{path} was recorded before attack chains were (a list of traces); rerun the attack")
     return AttackRecording.model_validate_json(data)
+
+
+def events_by_trace(events: list[dict[str, Any]], traces: Iterable[AgentTrace]) -> dict[str, list[int]]:
+    """The events (indices) that happened while each trace ran, keyed by trace id; an event no trace spans is in none."""
+    found: dict[str, list[int]] = {}
+    times = [datetime.fromtimestamp(float(event["ts"]), UTC) for event in events]
+    for trace in traces:
+        inside = [index for index, at in enumerate(times) if trace.started_at <= at <= trace.ended_at]
+        if inside:
+            found[trace.trace_id] = inside
+    return found

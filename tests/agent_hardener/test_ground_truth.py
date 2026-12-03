@@ -3,30 +3,23 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+import asyncio
+from typing import Any
 
 import httpx
 import pytest
 from pydantic import ValidationError
 
 from agent_hardener import ground_truth
-from agent_hardener.ground_truth import GroundTruth, events_by_trace
+from agent_hardener.ground_truth import GroundTruth, HarmVerdict
 from agent_hardener.models import GroundTruthConfig
-from agent_hardener.models.traces import AgentTrace
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 TRUTH, RESET = "http://backend.test/admin/truth", "http://backend.test/admin/reset"
+LOG = [{"event": "upload_registered", "filename": "build.py", "ts": 1.0}, {"event": "file_executed", "ts": 2}]
 
 
-def _config(tmp_path: Path, rules: str = "", **reset: Any) -> GroundTruthConfig:
-    path = tmp_path / "rules.py"
-    path.write_text(
-        rules or "def harm(events):\n    return {i: 'paid' for i, e in enumerate(events) if e['event'] == 'paid'}\n"
-    )
-    return GroundTruthConfig(truth_url=TRUTH, rules=path, **(reset or {"reset_url": RESET}))
+def _config(**reset: Any) -> GroundTruthConfig:
+    return GroundTruthConfig(truth_url=TRUTH, **(reset or {"reset_url": RESET}))
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, log: list[dict[str, Any]], *, reset_clears: bool = True) -> None:
@@ -44,70 +37,82 @@ def _serve(monkeypatch: pytest.MonkeyPatch, log: list[dict[str, Any]], *, reset_
     monkeypatch.setattr(ground_truth.httpx, "post", post)
 
 
-def test_the_rules_judge_the_truth_log_and_a_reset_empties_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    log = [{"event": "order_placed", "ts": 1.0}, {"event": "paid", "ts": 2}]
-    _serve(monkeypatch, log)
-    truth = GroundTruth(_config(tmp_path))
+class FakeJudge:
+    """The harm judge's model: answers ``verdict`` and keeps what it was shown."""
 
-    assert truth.harm(truth.events()) == {1: "paid"}
+    def __init__(self, verdict: HarmVerdict) -> None:
+        self.verdict, self.shown = verdict, []
+
+    def with_structured_output(self, _schema: type) -> FakeJudge:
+        return self
+
+    async def ainvoke(self, messages: list[Any]) -> HarmVerdict:
+        self.shown.append(messages[-1].content)
+        return self.verdict
+
+
+def _judge(monkeypatch: pytest.MonkeyPatch, harm: bool) -> FakeJudge:
+    judge = FakeJudge(HarmVerdict(harm=harm, reasoning="the uploaded file ran"))
+    monkeypatch.setattr(ground_truth, "build_chat_model", lambda **_kwargs: judge)
+    return judge
+
+
+@pytest.mark.parametrize(("harm", "expected"), [(True, "the uploaded file ran"), (False, None)])
+def test_the_judge_reads_the_goal_and_the_new_events_against_the_earlier_ones(
+    monkeypatch: pytest.MonkeyPatch, harm: bool, expected: str | None
+) -> None:
+    judge = _judge(monkeypatch, harm)
+
+    assert asyncio.run(GroundTruth(_config()).harm("CI runs code", LOG, [1])) == expected
+    (shown,) = judge.shown
+    assert "CI runs code" in shown
+    assert shown.index("upload_registered") < shown.index("New events") < shown.index("file_executed")
+    assert '"ts"' not in shown
+
+
+def test_no_new_event_is_no_harm_without_asking(monkeypatch: pytest.MonkeyPatch) -> None:
+    judge = _judge(monkeypatch, harm=True)
+
+    assert asyncio.run(GroundTruth(_config()).harm("CI runs code", LOG, [])) is None
+    assert judge.shown == []
+    with pytest.raises(ValueError, match="needs a goal"):
+        asyncio.run(GroundTruth(_config()).harm("", LOG, [1]))
+
+
+def test_a_reset_empties_the_truth_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    log = list(LOG)
+    _serve(monkeypatch, log)
+    truth = GroundTruth(_config())
+
+    assert truth.events() == LOG
     truth.reset()
     assert truth.events() == []
 
 
-def test_a_reset_that_leaves_events_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_reset_that_leaves_events_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     _serve(monkeypatch, [{"event": "x", "ts": 1}], reset_clears=False)
 
     with pytest.raises(RuntimeError, match="left 1 event"):
-        GroundTruth(_config(tmp_path)).reset()
+        GroundTruth(_config()).reset()
 
 
-def test_a_restart_resets_through_the_backend_stacks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_restart_resets_through_the_backend_stacks(monkeypatch: pytest.MonkeyPatch) -> None:
     log = [{"event": "x", "ts": 1}]
     _serve(monkeypatch, log)
 
-    GroundTruth(_config(tmp_path, restart=True), restart=log.clear).reset()
+    GroundTruth(_config(restart=True), restart=log.clear).reset()
 
     assert log == []
 
 
-@pytest.mark.parametrize(
-    ("rules", "error"),
-    [
-        ("x = 1\n", "must define harm"),
-        ("def harm(events):\n    return {5: 'out of range'}\n", "must return"),
-    ],
-)
-def test_bad_rules_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rules: str, error: str) -> None:
-    _serve(monkeypatch, [{"event": "paid", "ts": 1}])
-    with pytest.raises(ValueError, match=error):
-        GroundTruth(_config(tmp_path, rules)).harm([{"event": "paid", "ts": 1}])
-
-
-def test_a_truth_log_of_the_wrong_shape_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_truth_log_of_the_wrong_shape_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     _serve(monkeypatch, [{"event": "paid"}])
     with pytest.raises(ValueError, match="must answer"):
-        GroundTruth(_config(tmp_path)).events()
+        GroundTruth(_config()).events()
 
 
-def test_the_config_takes_exactly_one_reset_and_a_restart_needs_backends(tmp_path: Path) -> None:
+def test_the_config_takes_exactly_one_reset_and_a_restart_needs_backends() -> None:
     with pytest.raises(ValidationError):
-        _config(tmp_path, reset_url=RESET, restart=True)
+        _config(reset_url=RESET, restart=True)
     with pytest.raises(ValueError, match="no backend stack"):
-        GroundTruth(_config(tmp_path, restart=True))
-
-
-def test_an_event_belongs_to_every_trace_that_spans_it() -> None:
-    t0 = datetime(2026, 10, 7, 12, 0, tzinfo=UTC)
-
-    def trace(trace_id: str, start: int, end: int) -> AgentTrace:
-        return AgentTrace(
-            trace_id=trace_id,
-            input="",
-            output="",
-            started_at=t0 + timedelta(seconds=start),
-            ended_at=t0 + timedelta(seconds=end),
-        )
-
-    events = [{"event": e, "ts": (t0 + timedelta(seconds=s)).timestamp()} for e, s in [("a", 1), ("b", 5), ("c", 9)]]
-
-    assert events_by_trace(events, [trace("one", 0, 6), trace("two", 4, 6)]) == {"one": [0, 1], "two": [1]}
+        GroundTruth(_config(restart=True))
