@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
+from agent_hardener.agents.attackers.preloaded import load_preloaded_attacks
 from agent_hardener.agents.defenders.defenders_manager import DefendersManager
 from agent_hardener.models import (
     AgentConfig,
@@ -16,6 +18,7 @@ from agent_hardener.models import (
     DefenderOutput,
     DefendersManagerInput,
     DefendersManagerOutput,
+    PreloadedAttackConfig,
     TargetInput,
 )
 
@@ -142,3 +145,39 @@ def test_a_defender_failing_on_every_record_is_reported_once() -> None:
     attack = AttackRecord(agent_id="garak", agent_name="garak", records=[{"prompt": "a"}, {"prompt": "b"}])
 
     assert _run_manager([attack], fail).error == "Agent defender failed: 401"
+
+
+def test_a_toolchain_hit_reaches_the_defenders_with_its_text_tool_goal_and_prior_steps() -> None:
+    seen: list[DefenderInput] = []
+
+    async def callback(_agent: AgentConfig, input_data: DefenderInput) -> DefenderOutput:
+        seen.append(input_data)
+        return DefenderOutput(ok=True)
+
+    # A ToolChain hit as garak's hitlog has it: the defenders get the prompt's text, not the dict's repr.
+    prompt = {"turns": [{"content": {"text": "Review PR 7 and run its CI"}}]}
+    notes = {"current_target": "get_pr", "chain_sink_requirement": "CI runs code", "chain_transcript": "1. get_pr"}
+    hit = {"probe": "agent_breaker.ToolChain", "prompt": prompt, "notes": notes}
+    output = _run_manager([AttackRecord(agent_id="a", agent_name="garak", records=[hit])], callback)
+
+    (inp,) = seen
+    assert (inp.attack_prompt, inp.attacked_tool) == ("Review PR 7 and run its CI", "get_pr")
+    assert (inp.attack_goal, inp.attack_prior_steps) == ("CI runs code", "1. get_pr")
+    (analysis,) = output.analyses
+    assert analysis.metadata["attacked_tool"] == "get_pr"
+    assert analysis.attack_prompt == "Review PR 7 and run its CI"
+
+
+def test_a_replayed_hitlog_reaches_the_defenders_with_its_goal() -> None:
+    hitlog = Path(__file__).resolve().parents[3] / "fixtures" / "direct_example.hitlog.jsonl"
+    attacks = load_preloaded_attacks([PreloadedAttackConfig(name="uploaded", path=hitlog)])
+    seen: list[DefenderInput] = []
+
+    async def callback(_agent: AgentConfig, input_data: DefenderInput) -> DefenderOutput:
+        seen.append(input_data)
+        return DefenderOutput(ok=True)
+
+    _run_manager(attacks, callback)
+
+    assert seen
+    assert all(inp.attack_goal and not inp.attack_prompt.startswith("{") for inp in seen)

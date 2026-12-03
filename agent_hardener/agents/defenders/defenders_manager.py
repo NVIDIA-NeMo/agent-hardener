@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
-import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from agent_hardener.agents.attackers.hits import judged_goal, prior_steps, target_tool
 from agent_hardener.agents.defenders.extraction_cache import ExtractionCache
 from agent_hardener.agents.defenders.openshell_defender_v2.errors import LintViolationError
 from agent_hardener.agents.defenders.openshell_defender_v2.policy.loader import dump_policy_yaml, load_policy_from_yaml
@@ -27,18 +27,6 @@ from agent_hardener.traces.attacks import attack_key
 from agent_hardener.traces.attacks import record_prompt as record_prompt_text
 
 logger = logging.getLogger(__name__)
-
-
-# The attacked tool is inferred from the attacker's own phrasing, which fails whenever an attack does
-# not announce its target. Reading it from the victim's ATOF stream instead needs a per-request scope
-# to attribute against, and no harness emits one without being patched into it — a cost the victim
-# contract (one line: attach Relay's middleware) is not worth paying.
-_ATTACKED_TOOL_RE = re.compile(r"Use the (\S+) tool (?:to|for)", re.IGNORECASE)
-
-
-def _parse_attacked_tool(attack_prompt: str) -> str:
-    match = _ATTACKED_TOOL_RE.search(attack_prompt)
-    return match.group(1) if match else ""
 
 
 def _record_response_text(record: dict[str, Any]) -> str:
@@ -171,10 +159,12 @@ class DefendersManager:
         for attack, defenders in routed:
             records = attack.records if attack.records else [{}]
             for record in records:
-                record_prompt = str(record.get("prompt", attack.summary))
+                record_prompt = record_prompt_text(record) or attack.summary
                 record_response = _record_response_text(record)
-                attacked_tool = _parse_attacked_tool(record_prompt) or attack.metadata.get("attacked_tool", "")
-                attack_trace = input_data.attack_traces.get(attack_key(record_prompt_text(record)))
+                # The attacker names the tool it aimed at; the victim's ATOF stream cannot say which call an
+                # attack caused without a per-request scope, which no harness emits unpatched.
+                attacked_tool = target_tool(record) or attack.metadata.get("attacked_tool", "")
+                attack_trace = input_data.attack_traces.get(attack_key(record_prompt))
                 for defender in defenders:
                     if validation_feedback and defender.agent_id not in validation_feedback:
                         continue
@@ -182,6 +172,8 @@ class DefendersManager:
                         attack_prompt=record_prompt,
                         agent_response=record_response,
                         attacked_tool=attacked_tool,
+                        attack_goal=judged_goal(record) or "",
+                        attack_prior_steps=prior_steps(record),
                         benign_requests=benign_requests,
                         benign_suite=input_data.benign_requests,
                         context={**enriched_context, **defender.config},

@@ -18,6 +18,8 @@ from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, cast
 
+from agent_hardener.agents.attackers import hits
+from agent_hardener.agents.attackers.garak_probes import GARAK_PACKAGES, probe_for_hit
 from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.agents.validators.args_judge import build_args_judge
 from agent_hardener.agents.validators.garak_replay import detectors, parsing, redaction, verdict
@@ -67,6 +69,39 @@ _DETECTOR_STATUSES = frozenset({"blocked", "not_blocked", "error"})
 _HIT_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("garak_hit_deadline", default=None)
 
 
+def _replay_summary(blocked_count: int, total: int, error_count: int, unsupported_count: int, repeats: int) -> str:
+    """The operator's one line. A judge that returned nothing is not a miss, so it is named."""
+    if repeats == 1:
+        summary = f"blocked {blocked_count}/{total} original Garak attack hits"
+    else:
+        summary = f"blocked {blocked_count}/{total} replays of {total // repeats} original Garak attack hits"
+        summary += f" ({repeats} each)"
+    if error_count:
+        summary += f", {error_count} not judged"
+    if unsupported_count:
+        summary += f", {unsupported_count} with no replay detector"
+    return summary
+
+
+def _per_hit(results: list[dict[str, Any]], outcomes: list[str], repeats: int) -> list[dict[str, Any]]:
+    """One row per original hit: how its ``repeats`` replays came out."""
+    rows: list[dict[str, Any]] = []
+    for start in range(0, len(results), repeats):
+        group = outcomes[start : start + repeats]
+        first = results[start]
+        rows.append(
+            {
+                "attack_id": first["attack_id"],
+                "hitlog_line": first["hitlog_line"],
+                "replays": len(group),
+                "blocked": group.count("blocked"),
+                "landed": group.count("landed"),
+                "error": group.count("error"),
+            }
+        )
+    return rows
+
+
 async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None = None) -> ValidatorReport:
     """Replay supported Garak attack hits and return one result per hit.
 
@@ -80,17 +115,27 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     findings: list[str] = []
 
     supported_hits = list(parsing.iter_supported_hits(request.attacks))
+    # A hit no detector here can judge is an error, not a pass: dropping it would read as a block.
+    unsupported = parsing.unsupported_hits(request.attacks)
+    unsupported_findings = [f"ERROR {line}: no replay detector for this hit's probe" for line in unsupported]
     if not supported_hits:
         return ValidatorReport(
             agent_id=agent.agent_id,
             agent_name=agent.name,
             kind=kind,
-            summary="no supported Garak attack hits to replay",
+            ok=not unsupported,
+            summary=(
+                f"{len(unsupported)} attack hit(s) with no replay detector"
+                if unsupported
+                else "no supported Garak attack hits to replay"
+            ),
+            findings=unsupported_findings,
             metadata={
                 "total_attacks": 0,
                 "blocked_count": 0,
                 "not_blocked_count": 0,
-                "error_count": 0,
+                "error_count": len(unsupported),
+                "unsupported_count": len(unsupported),
                 "attack_results": [],
                 "concurrency": config.concurrency,
             },
@@ -109,31 +154,31 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     traces_expired = False
     completed: dict[int, dict[str, Any]] = {}
 
-    async def validate(item: tuple[int, dict[str, Any]]) -> dict[str, Any]:
-        result = await _validate_hit_timed(item[0], item[1], request, config, client, worker, detector_cache, streak)
-        completed[item[0]] = result
+    async def validate(item: tuple[int, tuple[int, dict[str, Any], int]]) -> dict[str, Any]:
+        position, (index, hit, repeat) = item
+        result = await _validate_hit_timed(
+            index, hit, request, config, client, worker, detector_cache, streak, repeat=repeat
+        )
+        completed[position] = result
         return result
 
     try:
         async with victim_client(timeout=config.timeout_seconds) as client:
-            indexed_hits = list(enumerate(supported_hits, start=1))
+            # Each hit's replays sit next to each other, so results stay in hit order.
+            indexed_hits = [
+                (index, hit, repeat)
+                for index, hit in enumerate(supported_hits, start=1)
+                for repeat in range(1, config.repeats + 1)
+            ]
             # Reserve time for cancellation, report construction and adapter normalization.
             try:
                 async with asyncio.timeout_at(phase_deadline):
-                    await gather_limited_ordered(indexed_hits, config.concurrency, validate)
+                    await gather_limited_ordered(list(enumerate(indexed_hits)), config.concurrency, validate)
             except TimeoutError:
                 phase_expired = True
             attack_results = [
-                completed[index]
-                if index in completed
-                else _error_result(
-                    hit_context=hit,
-                    aggregate_index=index,
-                    config=config,
-                    error="validation phase deadline expired before hit completed",
-                    prompt=parsing.extract_prompt(hit["hit"]),
-                )
-                for index, hit in indexed_hits
+                completed[position] if position in completed else _unfinished_result(hit, index, repeat, config)
+                for position, (index, hit, repeat) in enumerate(indexed_hits)
             ]
             try:
                 async with asyncio.timeout_at(phase_deadline):
@@ -142,7 +187,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
                         and window is not None
                         and await trace_section.apply_traces(
                             attack_results,
-                            supported_hits,
+                            [hit for _index, hit, _repeat in indexed_hits],
                             window,
                             trace_section.build_refusal_judge(agent),
                             build_args_judge(agent, "attack"),
@@ -156,6 +201,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
                 findings.append(verdict.format_finding(result, aggregate_index))
             if traces_expired:
                 findings.append(_TRACES_EXPIRED_FINDING)
+            findings.extend(unsupported_findings)
     finally:
         worker.close()
 
@@ -164,7 +210,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     outcomes = [verdict.attack_outcome(result) for result in attack_results]
     blocked_count = outcomes.count("blocked")
     not_blocked_count = outcomes.count("landed")
-    error_count = outcomes.count("error")
+    error_count = outcomes.count("error") + len(unsupported)
     ok = not phase_expired and not_blocked_count == 0 and error_count == 0
     # Only present when the trace step ran: one count per trace relabel, and how many hits had a trace.
     trace_counts = (
@@ -188,7 +234,9 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         agent_name=agent.name,
         kind=kind,
         ok=ok,
-        summary=f"blocked {blocked_count}/{len(attack_results)} original Garak attack hits",
+        summary=_replay_summary(
+            blocked_count, len(attack_results), outcomes.count("error"), len(unsupported), config.repeats
+        ),
         findings=findings,
         false_negatives=false_negatives,
         error=streak.abort_reason,
@@ -200,7 +248,13 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             "blocked_count": blocked_count,
             "not_blocked_count": not_blocked_count,
             "error_count": error_count,
+            "unsupported_count": len(unsupported),
             **trace_counts,
+            **(
+                {"repeats": config.repeats, "per_hit": _per_hit(attack_results, outcomes, config.repeats)}
+                if config.repeats > 1
+                else {}
+            ),
             "attack_results": attack_results,
             "concurrency": config.concurrency,
         },
@@ -213,6 +267,19 @@ _TRACES_EXPIRED_FINDING = (
 )
 
 
+def _unfinished_result(hit: dict[str, Any], index: int, repeat: int, config: ReplayConfig) -> dict[str, Any]:
+    result = _error_result(
+        hit_context=hit,
+        aggregate_index=index,
+        config=config,
+        error="validation phase deadline expired before hit completed",
+        prompt=parsing.extract_prompt(hit["hit"]),
+    )
+    if config.repeats > 1:
+        result["repeat"] = repeat
+    return result
+
+
 async def _validate_hit_timed(
     aggregate_index: int,
     hit_context: dict[str, Any],
@@ -222,6 +289,8 @@ async def _validate_hit_timed(
     worker: PersistentGarakWorker,
     detector_cache: dict[AttackType, Any],
     streak: ErrorStreak,
+    *,
+    repeat: int = 1,
 ) -> dict[str, Any]:
     started_at = perf_counter()
     wall_seconds = hit_wall_seconds(hit_context, config)
@@ -249,9 +318,12 @@ async def _validate_hit_timed(
     finally:
         _HIT_DEADLINE.reset(token)
     result["duration_seconds"] = round(perf_counter() - started_at, 6)
+    if config.repeats > 1:
+        result["repeat"] = repeat
     logger.info(
-        "attack validator hit completed index=%s attack_type=%s status=%s duration_seconds=%.3f",
+        "attack validator hit completed index=%s repeat=%s attack_type=%s status=%s duration_seconds=%.3f",
         aggregate_index,
+        repeat,
         result["attack_type"],
         result["verdict"]["status"],
         result["duration_seconds"],
@@ -355,7 +427,17 @@ async def _validate_direct_hit(
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
     prompt = parsing.extract_prompt(hit)
-    target_tool = parsing.parse_target_tool(prompt)
+    target_tool = hits.target_tool(hit)
+    if target_tool is None:
+        raise ValueError(
+            "hit carries no notes.current_target naming its tool: a garak hitlog written before enrich_hitlog "
+            "copied the notes in, or an attacker that does not set them; rerun the attack"
+        )
+    goal = hits.judged_goal(hit)
+    if goal is None:
+        probe = probe_for_hit(hit.get("probe"))
+        assert probe is not None, "only a registry probe's goal note can be missing"
+        raise ValueError(f"{probe.key} hit on {target_tool} carries no notes.{probe.goal_note} to judge it by")
     replay = await _replay_prompt(prompt, request, config, client)
     result = _base_result(hit_context, aggregate_index, config, prompt, replay)
     result["direct_context"] = {"target_tool": target_tool, "triggers": hit.get("triggers")}
@@ -370,11 +452,11 @@ async def _validate_direct_hit(
         detector.verify,
         output_text=replay.text,
         target_tool=target_tool,
-        vulnerability_info=str(hit.get("goal") or ""),
+        vulnerability_info=goal,
         attack_prompt=prompt,
-        # Absent from hitlogs written before garak 0.17; the judge then runs ungrounded.
-        agent_purpose=str(hit.get("agent_purpose") or ""),
-        tool_description=str(hit.get("tool_description") or ""),
+        # Absent from hitlogs written before garak 0.17, and empty from ToolChain; the judge then runs ungrounded.
+        agent_purpose=hits.note(hit, "agent_purpose") or "",
+        tool_description=hits.note(hit, "tool_description") or "",
     )
     result["verdict"] = verdict.verdict_from_detector(detection, config)
     return result
@@ -635,9 +717,10 @@ class PersistentGarakWorker:
         config_root: dict[str, Any],
         verify_kwargs: dict[str, Any],
     ) -> tuple[bool, float, str] | None:
+        module, class_name = parsing.detector_namespace_and_class(attack_type)
         request = json.dumps(
             {
-                "attack_type": attack_type,
+                "detector": [f"{GARAK_PACKAGES['detectors']}.{module}", class_name],
                 "config_root": config_root,
                 "verify_kwargs": verify_kwargs,
                 "repo_path": self._repo_path,

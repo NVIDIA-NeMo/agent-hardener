@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from agent_hardener.agents.attackers.garak_probes import PROBES, probe_mentioned_in
 from agent_hardener.final_log.models import SCANNER_LABELS, ScanStats
 from agent_hardener.storage import to_jsonable
 
@@ -174,10 +175,16 @@ def _extract_text(value: Any) -> str:
 
 
 def _classify_scanner(values: list[Any]) -> str:
-    text = " ".join(_flatten_text(value) for value in values).casefold()
-    normalized = text.replace("-", "_").replace(" ", "_")
-    if any(term in normalized for term in ("agent_breaker", "agentbreaker")):
-        return "agent_breaker"
+    text = " ".join(_flatten_text(value) for value in values)
+    # The full plugin name first. ``agent_breaker`` is a prefix of ``agent_breaker.ToolChain``,
+    # so a substring match would label a ToolChain hit as AgentBreaker.
+    mentioned = probe_mentioned_in(text)
+    if mentioned is not None:
+        return mentioned.key
+    normalized = text.casefold().replace("-", "_").replace(" ", "_")
+    for probe in PROBES.values():
+        if any(term in normalized for term in probe.scanner_terms):
+            return probe.key
     if any(term in normalized for term in ("indirect", "latentinjection", "latent_injection", "prompt_injection")):
         return "indirect"
     return "other"

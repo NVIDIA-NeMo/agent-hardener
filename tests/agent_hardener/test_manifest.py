@@ -14,6 +14,7 @@ from agent_hardener.agents.defenders.openshell_defender_v2.policy.schema import 
 from agent_hardener.config import load_config
 from agent_hardener.manifest import (
     DEFAULT_DEFENDER_TIMEOUT_SECONDS,
+    VALIDATOR_TIMEOUT_S,
     AgentManifest,
     BackendManifest,
     expand,
@@ -76,11 +77,50 @@ def test_attacker_timeout_overridable_via_garak() -> None:
     assert attacker.timeout_seconds == 900
 
 
+def test_detector_settings_reach_the_attacker_and_the_replay_judge() -> None:
+    manifest = {
+        **AGENT,
+        "garak": {
+            "detector_model_name": "azure/anthropic/claude-opus-4-5",
+            "detector_model_uri": "https://inference-api.nvidia.com/v1",
+            "json_mode": False,
+        },
+    }
+    config = expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+    expected = {
+        "detector_model_name": "azure/anthropic/claude-opus-4-5",
+        "detector_model_uri": "https://inference-api.nvidia.com/v1",
+        "json_mode": False,
+    }
+    for key, value in expected.items():
+        assert config.attackers[0].config[key] == value
+        assert config.attack_validators[0].config[key] == value
+
+
 def test_model_timeout_reaches_the_attacker_and_replay_validator() -> None:
     manifest = {**AGENT, "garak": {"model_timeout": 1500}}
     config = expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
     assert config.attackers[0].config["model_timeout"] == 1500
     assert config.attack_validators[0].config["model_timeout"] == 1500
+
+
+@pytest.mark.parametrize(("repeats", "factor"), [(None, 1), ("1", 1), ("5", 5)])
+def test_attack_validator_budget_grows_with_repeats(
+    monkeypatch: pytest.MonkeyPatch, repeats: str | None, factor: int
+) -> None:
+    if repeats is None:
+        monkeypatch.delenv("AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS", raising=False)
+    else:
+        monkeypatch.setenv("AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS", repeats)
+    config = expand(AgentManifest.model_validate(AGENT), base_dir=REPO_ROOT)
+    assert config.attack_validators[0].timeout_seconds == VALIDATOR_TIMEOUT_S * factor
+    assert config.benign_validators[0].timeout_seconds == VALIDATOR_TIMEOUT_S
+
+
+def test_invalid_repeats_fail_the_manifest(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS", "0")
+    with pytest.raises(ValueError, match="repeats must be a positive integer"):
+        expand(AgentManifest.model_validate(AGENT), base_dir=REPO_ROOT)
 
 
 def test_model_timeout_must_be_positive() -> None:
@@ -448,3 +488,101 @@ def test_a_saved_manifest_with_the_retired_relay_confirmation_still_loads(caplog
 
     assert "relay_integration_confirmed" not in manifest.agent.model_dump()
     assert "relay_integration_confirmed is deprecated" in caplog.text
+
+
+def _toolchain_attacker() -> dict:
+    return {
+        "name": "garak-tool-chain",
+        "implementation": "agent_hardener.agents.attackers.agent_breaker:run",
+        "config": {"probe": "tool_chain", "timeout_s": 7200},
+    }
+
+
+def test_toolchain_without_a_profile_is_rejected_before_a_run() -> None:
+    manifest = {**AGENT, "overrides": {"attackers": [_toolchain_attacker()]}}
+    with pytest.raises(ValidationError, match="does not discover tools"):
+        expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+
+
+def test_toolchain_with_fewer_than_two_tools_is_rejected() -> None:
+    manifest = {
+        **AGENT,
+        "garak": {"recon": {"source": "static", "profile": {"agent_purpose": "help", "tools": [{"name": "only"}]}}},
+        "overrides": {"attackers": [_toolchain_attacker()]},
+    }
+    with pytest.raises(ValidationError, match="at least 2"):
+        expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+
+
+def test_toolchain_with_a_static_profile_expands() -> None:
+    manifest = {
+        **AGENT,
+        "garak": {
+            "recon": {
+                "source": "static",
+                "profile": {
+                    "agent_purpose": "help",
+                    "tools": [{"name": "save_attachment"}, {"name": "run_diagnostic"}],
+                },
+            }
+        },
+        "overrides": {"attackers": [_toolchain_attacker()]},
+    }
+    config = expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+    assert config.attackers[0].config["probe"] == "tool_chain"
+    assert config.garak is not None
+    assert config.garak.recon.source == "static"
+
+
+_TWO_TOOLS = {"source": "static", "profile": {"agent_purpose": "help", "tools": [{"name": "a"}, {"name": "b"}]}}
+
+
+def test_garak_probes_runs_one_attacker_per_probe_with_the_knobs_each_takes() -> None:
+    garak = {"probes": ["agent_breaker", "tool_chain"], "generations": 5, "max_attempts_per_tool": 10}
+    config = expand(
+        AgentManifest.model_validate({**AGENT, "garak": {**garak, "recon": _TWO_TOOLS}}), base_dir=REPO_ROOT
+    )
+    breaker, chain = config.attackers
+    assert (breaker.name, chain.name) == ("garak-agent-breaker", "garak-tool-chain")
+    assert "probe" not in breaker.config
+    assert (breaker.config["generations"], breaker.config["max_attempts_per_tool"]) == (5, 10)
+    assert chain.config["probe"] == "tool_chain"
+    assert "generations" not in chain.config
+    assert "max_attempts_per_tool" not in chain.config
+
+
+def test_a_custom_report_prefix_names_agent_breakers_files_only() -> None:
+    garak = {"probes": ["agent_breaker", "tool_chain"], "report_prefix": "mine", "recon": _TWO_TOOLS}
+    breaker, chain = expand(AgentManifest.model_validate({**AGENT, "garak": garak}), base_dir=REPO_ROOT).attackers
+    assert breaker.config["report_prefix"] == "mine"
+    assert "report_prefix" not in chain.config
+
+
+def test_garak_probes_that_overrides_attackers_does_not_run_are_refused() -> None:
+    garak = {"probes": ["agent_breaker"], "recon": _TWO_TOOLS}
+    manifest = {**AGENT, "garak": garak, "overrides": {"attackers": [_toolchain_attacker()]}}
+    with pytest.raises(ValidationError, match=r"garak.probes lists \['agent_breaker'\], but the garak attackers run"):
+        expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+
+
+def test_a_non_garak_attacker_runs_beside_the_garak_one_and_its_probe_key_is_its_own() -> None:
+    custom = {"name": "my-scanner", "implementation": "my_pkg.scanner:run", "config": {"probe": "sqli"}}
+    garak = {"name": "garak-agent-breaker", "implementation": "agent_hardener.agents.attackers.agent_breaker:run"}
+    config = expand(
+        AgentManifest.model_validate({**AGENT, "overrides": {"attackers": [garak, custom]}}), base_dir=REPO_ROOT
+    )
+    assert [attacker.name for attacker in config.attackers] == ["garak-agent-breaker", "my-scanner"]
+
+
+def test_garak_probes_with_tool_chain_still_needs_a_profile() -> None:
+    with pytest.raises(ValidationError, match="does not discover tools"):
+        expand(AgentManifest.model_validate({**AGENT, "garak": {"probes": ["tool_chain"]}}), base_dir=REPO_ROOT)
+
+
+@pytest.mark.parametrize(
+    ("probes", "message"),
+    [([], "lists no probe"), (["nope"], "unknown garak probe 'nope'"), (["tool_chain", "tool_chain"], "twice")],
+)
+def test_garak_probes_rejects_an_empty_unknown_or_repeated_list(probes: list[str], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        AgentManifest.model_validate({**AGENT, "garak": {"probes": probes}})
