@@ -6,7 +6,7 @@
 A war-game builds a Docker sandbox and runs for minutes; a mistyped model name or a wrong
 endpoint/key should fail in seconds, not surface later as an opaque attacker/validator error.
 
-Each model gets a one-token ``/chat/completions`` request (:func:`require_answers`): ``/models`` is often
+Each model gets a short ``/chat/completions`` request (:func:`require_answers`): ``/models`` is often
 public, so listing it cannot tell a good key from a bad one. Callers describe what they will call as
 :class:`ModelUse`; :mod:`agent_hardener.preflight.models` collects them for a whole run. Each failure raises
 :class:`~agent_hardener.errors.ModelUnavailableError`.
@@ -29,11 +29,13 @@ from agent_hardener.rate_limits import RetryPolicy, RetryTransport, is_rate_limi
 from agent_hardener.relay_plugin.config import no_reasoning_body
 
 _PROBE_TIMEOUT_S = 10.0
-#: Generous for one token, so a slow but working endpoint is not mistaken for a dead one.
+#: Generous for a few tokens, so a slow but working endpoint is not mistaken for a dead one.
 GENERATION_PROBE_TIMEOUT_S = 60.0
-#: garak retries a 429 or 5xx with no limit. The one-token probe retries them briefly, so a short overload
+#: garak retries a 429 or 5xx with no limit. The short probe retries them briefly, so a short overload
 #: doesn't abort a scan garak would have waited out, while a backend that stays down still fails in ~20s.
 PROBE_RETRY = RetryPolicy(rate_limit_budget_s=20.0, server_error_delays_s=(5.0, 15.0))
+#: A reasoning model (gpt-5.x) cannot finish an answer in one token and answers 400 to ``max_tokens: 1``.
+_PROBE_MAX_TOKENS = 16
 
 
 @dataclass(frozen=True)
@@ -71,13 +73,18 @@ def validate_choice(model: str | None, base_url: str, api_key: str | None) -> Va
 def probe_generation(
     model: str, base_url: str, api_key: str | None, *, timeout: float, extra_body: dict[str, Any] | None = None
 ) -> Validation:
-    """Ask *model* for one token at ``{base_url}/chat/completions`` (best-effort; never raises).
+    """Ask *model* for a few tokens at ``{base_url}/chat/completions`` (best-effort; never raises).
 
     Catches what ``/models`` can't: an endpoint that lists the model but never answers a request.
     """
     url = base_url.rstrip("/") + "/chat/completions"
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    payload = {"model": model, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1, **(extra_body or {})}
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "ping"}],
+        "max_tokens": _PROBE_MAX_TOKENS,
+        **(extra_body or {}),
+    }
     try:
         with _probe_client(timeout) as client:
             resp = client.post(url, headers=headers, json=payload)
@@ -150,7 +157,7 @@ def raise_if_unavailable(
         raise ModelUnavailableError(f"Could not reach the {label} model endpoint {base_url} ({verdict.detail}).")
     if verdict.reason in ("timeout", "error"):
         raise ModelUnavailableError(
-            f"The {label} model {model!r} at {base_url} failed a one-token test request ({verdict.detail}).",
+            f"The {label} model {model!r} at {base_url} failed a short test request ({verdict.detail}).",
             remediation=f"Check that {base_url} is serving {model!r}."
             + (
                 f" A slow reasoning model that needs longer to answer can be given more time with {timeout_setting}."
@@ -181,7 +188,7 @@ class ModelUse:
 
 
 def require_answers(uses: list[ModelUse]) -> None:
-    """Ask each distinct model, endpoint and key for one token; raise for every one that does not answer.
+    """Ask each distinct model, endpoint and key for a few tokens; raise for every one that does not answer.
 
     Uses that share all three are asked once, under their joined labels.
     """
@@ -217,7 +224,7 @@ def _probe(use: ModelUse) -> Validation:
 def require_inference_key() -> None:
     """Fail up front when the default (NVIDIA-hosted) endpoint has no key.
 
-    A custom ``AGENT_HARDENER_BASE_URL`` may point at a keyless local model, so it is exempt; the one-token
+    A custom ``AGENT_HARDENER_BASE_URL`` may point at a keyless local model, so it is exempt; the short
     request still proves whether that endpoint wants a key.
     """
     if not inference_api_key() and not os.environ.get("AGENT_HARDENER_BASE_URL"):
