@@ -8,7 +8,8 @@
         --model INFERENCE_API_KEY=aws/anthropic/bedrock-claude-opus-4-6 \
         [--helix http://localhost:8080]
 
-A ``--model`` asks that model for one token with its key, which proves the key, the model name and the
+A ``--model`` asks that model for a few tokens with its key (one is too few for a reasoning
+model such as gpt-5.2, which then answers HTTP 400), which proves the key, the model name and the
 key's access to that model together. A ``--key`` with no ``--model`` only asks ``/models``, which some
 endpoints answer without checking the key. Standard library only: it runs before anything is set up.
 
@@ -67,7 +68,7 @@ def _key(spec: str, model: str | None = None) -> str | None:
     if model is None:
         request = urllib.request.Request(base_url.rstrip("/") + "/models", headers=headers)  # noqa: S310 - a URL the caller passed
     else:
-        body = {"model": model, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}
+        body = {"model": model, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 16}
         request = urllib.request.Request(  # noqa: S310 - a URL the caller passed
             base_url.rstrip("/") + "/chat/completions",
             data=json.dumps(body).encode(),

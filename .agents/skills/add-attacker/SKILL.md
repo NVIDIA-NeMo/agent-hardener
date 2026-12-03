@@ -286,7 +286,7 @@ python .agents/skills/add-attacker/preflight.py \
 ```
 
 Pass one `--model` for each model of 8.1 (victim, attacker, judge, analysis) with the key it runs on: it
-asks that model for one token, which is the only check that proves the key may call it. A `--key` alone
+asks that model for a few tokens, which is the only check that proves the key may call it. A `--key` alone
 asks `/models`, which `integrate.api.nvidia.com` answers 200 even for a bad key.
 It runs every check and prints, for each failure, what failed and how to fix it. **When it exits 1, stop:**
 show the user its output as it is, and do not clone, start, or work around anything. Rerun it once the user
