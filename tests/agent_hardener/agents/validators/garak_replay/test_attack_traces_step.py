@@ -149,8 +149,10 @@ def test_without_traces_the_report_is_the_detector_only_report() -> None:
         "not_blocked_count",
         "error_count",
         "unsupported_count",
+        "unverified_count",
         "attack_results",
         "concurrency",
+        "ground_truth",
     }
     assert report.metadata["not_blocked_count"] == 7
     assert report.ok is False

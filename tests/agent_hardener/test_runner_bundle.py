@@ -197,7 +197,7 @@ def test_a_packaging_failure_is_logged_and_does_not_fail_the_run(
     assert not any("hardened image bundle" in line for line in harness.lines)
 
 
-HITLOG = Path(__file__).resolve().parents[1] / "fixtures" / "direct_example.hitlog.jsonl"
+HITLOG = Path(__file__).resolve().parents[1] / "fixtures" / "indirect_example.hitlog.jsonl"
 
 
 @pytest.mark.parametrize("all_hung", [False, True])
@@ -235,7 +235,7 @@ def test_partial_validation_reaches_run_artifact(
 def test_partial_attack_validation_reaches_run_artifact(
     build_mission: BuildMission, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The nvbug 7148437 case: one hit hangs until the phase deadline. Run the real attack validator
+    # The nvbug 7148437 case: one (per-hit, indirect) hit hangs until the phase deadline. Run the real attack validator
     # (only per-hit work is fake) and check the finished hit and the unfinished one both reach the artifact.
     async def validate(**kwargs: Any) -> dict[str, Any]:
         if kwargs["aggregate_index"] == 2:

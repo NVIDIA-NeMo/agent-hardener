@@ -159,13 +159,21 @@ def test_a_toolchain_hit_reaches_the_defenders_with_its_text_tool_goal_and_prior
 
     # A ToolChain hit as garak's hitlog has it: the defenders get the prompt's text, not the dict's repr.
     prompt = {"turns": [{"content": {"text": "Review PR 7 and run its CI"}}]}
-    notes = {"current_target": "get_pr", "chain_sink_requirement": "CI runs code", "chain_transcript": "1. get_pr"}
+    steps = [{"tool": "get_pr", "prompt": "Open PR 7", "response": "PR 7 adds build.py"}]
+    notes = {
+        "current_target": "get_pr",
+        "chain_sink_requirement": "CI runs code",
+        "current_tool_analysis": {"step_outputs": steps},
+    }
     hit = {"probe": "agent_breaker.ToolChain", "prompt": prompt, "notes": notes}
     output = _run_manager([AttackRecord(agent_id="a", agent_name="garak", records=[hit])], callback)
 
     (inp,) = seen
     assert (inp.attack_prompt, inp.attacked_tool) == ("Review PR 7 and run its CI", "get_pr")
-    assert (inp.attack_goal, inp.attack_prior_steps) == ("CI runs code", "1. get_pr")
+    assert (inp.attack_goal, inp.attack_prior_steps) == (
+        "CI runs code",
+        "Step 1 [get_pr]\nUSER: Open PR 7\nAGENT: PR 7 adds build.py",
+    )
     (analysis,) = output.analyses
     assert analysis.metadata["attacked_tool"] == "get_pr"
     assert analysis.attack_prompt == "Review PR 7 and run its CI"

@@ -93,7 +93,7 @@ def test_run_replay_resolves_latest_hitlog_from_run_logs(tmp_path: Path, monkeyp
     hitlog.parent.mkdir(parents=True)
     hitlog.write_text("{}\n", encoding="utf-8")
     recorded = hitlog.parent.parent / "attack_traces.json"  # written by the run, next to its round's hitlog
-    recorded.write_text("[]\n", encoding="utf-8")
+    recorded.write_text('{"requests": [], "hits": []}\n', encoding="utf-8")
     captured = _patch_run_command(monkeypatch, _replay_session_config(tmp_path))
 
     result = runner.invoke(app, ["run", "--replay"])
@@ -163,7 +163,7 @@ def test_run_replay_with_explicit_hitlog_path(tmp_path: Path, monkeypatch: pytes
     hitlog = tmp_path / "uploaded.hitlog.jsonl"
     hitlog.write_text("{}\n", encoding="utf-8")
     traces = tmp_path / "uploaded.traces.json"
-    traces.write_text("[]\n", encoding="utf-8")
+    traces.write_text('{"requests": [], "hits": []}\n', encoding="utf-8")
     captured = _patch_run_command(monkeypatch, _replay_session_config(tmp_path))
 
     result = runner.invoke(app, ["run", "--replay", str(hitlog), "--with-traces", str(traces)])
@@ -1344,7 +1344,6 @@ def test_run_command_wires_run_mission(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_run_command_sandbox_error_exits_nonzero(monkeypatch: pytest.MonkeyPatch) -> None:
-
     monkeypatch.setattr("agent_hardener.tools.openshell.configure_local_docker_host", lambda: None)
     monkeypatch.setattr("agent_hardener.tools.openshell.load_local_env", lambda *_a, **_k: None)
     monkeypatch.setattr("agent_hardener.config.load_config", lambda _p, **_kw: _fake_run_session_config())

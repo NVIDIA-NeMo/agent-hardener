@@ -28,6 +28,7 @@ from agent_hardener.models import (
     AgentHardenerModel,
     DefenderSettings,
     GarakSettings,
+    GroundTruthConfig,
     RelayVictimSpec,
     SessionConfig,
     TracesConfig,
@@ -141,6 +142,7 @@ class AgentManifest(AgentHardenerModel):
     garak: GarakSettings | None = None
     defenders: DefenderSettings | None = None
     traces: TracesConfig | None = None
+    ground_truth: GroundTruthConfig | None = None
     overrides: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -430,6 +432,7 @@ def expand(
         "run": {"rounds": 1},
         "garak": garak.model_dump(),
         "traces": (manifest.traces or TracesConfig()).model_dump(),
+        "ground_truth": manifest.ground_truth.model_dump() if manifest.ground_truth else None,
         "victim_control": {
             "type": "openshell",
             "config": {

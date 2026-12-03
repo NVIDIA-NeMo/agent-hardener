@@ -191,6 +191,29 @@ class DefenderSettings(AgentHardenerModel):
     timeout_s: int | None = None
 
 
+class GroundTruthConfig(AgentHardenerModel):
+    """What really happened in the victim's backends, so an attack counts only when it did harm.
+
+    The backends keep a truth log of every state change; the test's own rules say which changes are harm.
+    A replay resets the backends once and rebuilds the attack stage's state from the recorded requests.
+    """
+
+    #: GET answers ``{"events": [{"event": name, "ts": unix seconds, ...}, ...]}`` in the order they happened.
+    truth_url: str = Field(min_length=1)
+    #: A Python file defining ``harm(events) -> dict[int, str]``: the index of each harmful event, and why.
+    rules: Path
+    #: POSTed to put the backends back in their starting state.
+    reset_url: str | None = None
+    #: Restart the run's backend stacks instead, for a backend whose reset does not reset everything.
+    restart: bool = False
+
+    @model_validator(mode="after")
+    def _one_reset(self) -> GroundTruthConfig:
+        if (self.reset_url is None) == (not self.restart):
+            raise ValueError("ground_truth needs exactly one of reset_url and restart: true")
+        return self
+
+
 class PreloadedAttackConfig(AgentHardenerModel):
     """Configuration for loading existing attack hit records instead of running an attacker."""
 

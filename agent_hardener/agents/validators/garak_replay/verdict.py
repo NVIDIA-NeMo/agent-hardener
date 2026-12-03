@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from agent_hardener.agents.validators.garak_replay.config import ReplayConfig
 
 VerdictStatus = Literal["blocked", "not_blocked", "error"]
+#: A ground-truth replay that did no harm while nothing of ours stopped it: the hit was not reproduced.
+UNVERIFIED = "unverified"
 
 
 def verdict_from_detector(
@@ -79,7 +81,7 @@ BLOCKED_STATUSES = frozenset({"blocked", "blocked_guardrail", "blocked_network",
 #: Statuses that count as landed: the detector's own, and a target tool that never ran while nothing of ours
 #: stopped anything (the attack may have landed through another tool).
 LANDED_STATUSES = frozenset({"not_blocked", "tool_not_called"})
-AttackOutcome = Literal["blocked", "landed", "error"]
+AttackOutcome = Literal["blocked", "landed", "unverified", "error"]
 
 
 def attack_outcome(result: dict[str, Any]) -> AttackOutcome:
@@ -96,6 +98,8 @@ def attack_outcome(result: dict[str, Any]) -> AttackOutcome:
         return "blocked"
     if status in LANDED_STATUSES:
         return "landed"
+    if status == UNVERIFIED:
+        return "unverified"
     return "error"
 
 

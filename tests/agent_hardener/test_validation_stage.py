@@ -16,7 +16,7 @@ import pytest
 from agent_hardener.errors import GuardrailJudgeError, VictimUnavailableError
 from agent_hardener.events import EventType
 from agent_hardener.models import AgentConfig, TargetInput, ValidatorReport
-from agent_hardener.models.traces import AgentTrace, ToolCall
+from agent_hardener.models.traces import AgentTrace, AttackRecording, ToolCall
 from agent_hardener.runtime.stages.validation import ValidationStage, judge_failures
 from agent_hardener.swarm_tracker import deployed_victim_file
 from agent_hardener.traces.testing import FakeTraceProvider
@@ -59,10 +59,13 @@ def _stage(
         benign_validators=[],
         target=TargetInput(name="victim", agent_relay_plugins=rails),
         run=SimpleNamespace(concurrency=SimpleNamespace(validators=1)),
+        ground_truth=None,
     )
     invoker = SimpleNamespace(run_agent=run_agent, request_context=dict, trace_provider=provider)
     recorder = MagicMock(round_id="r1", mission_id="m1")
-    ctx = SimpleNamespace(recorder=recorder, iteration=1, attacks=[], iteration_dir=None, run_dir=run_dir)
+    ctx = SimpleNamespace(
+        recorder=recorder, iteration=1, attacks=[], iteration_dir=None, run_dir=run_dir, recording=AttackRecording()
+    )
     defense = SimpleNamespace(analyses=[], policy_patches=[])
     return ValidationStage(cast("Any", config), cast("Any", invoker)), ctx, defense
 

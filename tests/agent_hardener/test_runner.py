@@ -58,6 +58,7 @@ def _session(
         benign_validators=[],
         storage=SimpleNamespace(root_dir=root_dir or Path(tempfile.mkdtemp()), run_id="test-run"),
         traces=TracesConfig(),
+        ground_truth=None,
     )
 
 
@@ -761,7 +762,7 @@ def test_a_stopped_run_still_reports_the_rounds_it_finished(monkeypatch: pytest.
     mission.ctx = SimpleNamespace(session_config=None, rounds=3, mission_id="m")
     mission._run_id = "r"
     mission._openshell_uploader = mission._relay_uploader = mission._verify_tool_path = mission._sync_atof = None
-    mission._build_trace_provider = lambda: None
+    mission._build_trace_provider = mission._build_ground_truth = lambda: None
     written: list[object] = []
     mission._write_report = written.append
 

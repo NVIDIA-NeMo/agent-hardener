@@ -37,6 +37,7 @@ from agent_hardener.errors import AgentHardenerError, AtofSyncError, BenignSuite
 from agent_hardener.events import EventType
 from agent_hardener.final_log.mitigations import build_mitigations
 from agent_hardener.final_log.validation_summary import build_validation
+from agent_hardener.ground_truth import GroundTruth
 from agent_hardener.ids import generate_round_id
 from agent_hardener.loggers import FILE_ONLY, EventBus, capture_run_log, emit_event, using_event_sink
 from agent_hardener.models import AgentRunInput, RelayVictimSpec
@@ -584,6 +585,7 @@ class Mission:
             verify_tool_path=self._verify_tool_path,
             sync_atof=self._sync_atof,
             trace_provider=self._build_trace_provider(),
+            ground_truth=self._build_ground_truth(),
         )
         try:
             reports = asyncio.run(
@@ -625,6 +627,25 @@ class Mission:
         # scorecard. Written for every run that ran validators, including frozen validate-only runs.
         self._write_run_artifact("validation.json", lambda _run_dir: build_validation(reports))
         self._write_hardened_bundle()
+
+    def _build_ground_truth(self) -> GroundTruth | None:
+        """The backends' truth log when the config sets ``ground_truth``; its restart restarts the backend stacks."""
+        config = self.ctx.session_config.ground_truth
+        if config is None:
+            return None
+        manager = self._backend_manager
+        if manager is None:
+            return GroundTruth(config)
+
+        def restart() -> None:
+            for result in (
+                manager.down(self._backend_specs, self._backend_cwd),
+                manager.up(self._backend_specs, self._backend_cwd),
+            ):
+                if not result.ok:
+                    raise RuntimeError(f"could not restart the backends for a replay: {result.output[-500:]}")
+
+        return GroundTruth(config, restart)
 
     def _build_trace_provider(self) -> TraceProvider | None:
         """The configured trace provider, saving raw data under ``<run_dir>/traces/``.

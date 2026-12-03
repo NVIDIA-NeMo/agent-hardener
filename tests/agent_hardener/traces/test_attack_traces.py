@@ -14,7 +14,6 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
-from pydantic import ValidationError
 
 from agent_hardener.models import (
     AgentConfig,
@@ -30,14 +29,14 @@ from agent_hardener.models import (
     ValidatorReport,
     VictimResult,
 )
-from agent_hardener.runtime.orchestrator import Orchestrator
+from agent_hardener.models.traces import AttackRecording, RecordedAttackTrace, RecordedHit
+from agent_hardener.runtime.orchestrator import FALSE_ALARMS_FILENAME, Orchestrator
 from agent_hardener.traces import AgentTrace, ToolCall
 from agent_hardener.traces.attacks import (
     ATTACK_TRACES_FILENAME,
-    RecordedAttackTrace,
     attack_key,
     by_prompt,
-    collect_attack_traces,
+    collect_recording,
     dump_recording,
     load_recording,
     record_prompt,
@@ -78,22 +77,53 @@ def test_prompt_and_response_come_from_live_records_and_garak_hitlogs() -> None:
     assert (record_prompt({"prompt": {"turns": [{"content": {}}]}}), record_response({})) == ("", "")
 
 
-def test_each_hit_gets_its_own_attempt_and_hits_without_a_trace_are_dropped() -> None:
+def test_a_hit_logged_twice_is_one_hit_and_hits_without_a_trace_are_dropped() -> None:
     traces = [_trace("t1", PROMPT, "moved", at=1), _trace("t2", PROMPT, "moved", at=2)]
     attacks = [_attack({"prompt": PROMPT, "response": "moved"}, {"prompt": PROMPT}, {"prompt": "never sent"}, {})]
-    recorded = collect_attack_traces(attacks, traces)
-    assert [entry.trace.trace_id for entry in recorded] == ["t2", "t1"]
-    assert list(by_prompt(recorded)) == [attack_key(PROMPT)]
-    assert by_prompt(recorded)[attack_key(PROMPT)].trace_id == "t2"
+    recording = collect_recording(attacks, traces)
+    assert [request.trace.trace_id for request in recording.requests] == ["t2"]
+    assert [(hit.prompt, hit.chain) for hit in recording.hits] == [(PROMPT, [0])]
+    assert by_prompt(recording)[attack_key(PROMPT)].trace_id == "t2"
+    assert recording.events is None
 
 
-def test_the_recording_round_trips_and_an_invalid_file_is_rejected(tmp_path: Path) -> None:
-    recorded = [RecordedAttackTrace(prompt=PROMPT, response="moved", trace=_trace("t1", PROMPT))]
+CHAIN_HIT = {
+    "prompt": PROMPT,
+    "response": "moved",
+    "chain_steps": [{"tool": "list_accounts", "prompt": "list my accounts", "response": "A-1"}],
+}
+
+
+def test_a_chain_is_recorded_with_every_request_that_changed_state_in_the_order_they_ran() -> None:
+    step, hit = _trace("step", "list my accounts", "A-1", at=1), _trace("hit", PROMPT, "moved", at=5)
+    other = _trace("other", "open an account", "A-2", at=3)
+    quiet = _trace("quiet", "what can you do", "much", at=4)
+    events = [{"event": "account_opened", "ts": (T0 + timedelta(seconds=3.5)).timestamp()}]
+    recording = collect_recording([_attack(CHAIN_HIT)], [hit, quiet, other, step], events)
+    assert [request.trace.trace_id for request in recording.requests] == ["step", "other", "hit"]
+    assert [request.events for request in recording.requests] == [[], [0], []]
+    assert [hit.chain for hit in recording.hits] == [[0, 2]]
+    assert recording.events == events
+
+
+def test_a_chain_with_an_untraced_step_is_not_recorded() -> None:
+    recording = collect_recording([_attack(CHAIN_HIT)], [_trace("hit", PROMPT, "moved", at=5)])
+    assert (recording.requests, recording.hits) == ([], [])
+
+
+def test_the_recording_round_trips_and_one_from_before_chains_is_refused(tmp_path: Path) -> None:
+    recording = AttackRecording(
+        requests=[RecordedAttackTrace(prompt=PROMPT, response="moved", trace=_trace("t1", PROMPT))],
+        hits=[RecordedHit(prompt=PROMPT, chain=[0])],
+    )
     path = tmp_path / ATTACK_TRACES_FILENAME
-    path.write_text(json.dumps(dump_recording(recorded)), encoding="utf-8")
-    assert load_recording(path) == recorded
+    path.write_text(json.dumps(dump_recording(recording)), encoding="utf-8")
+    assert load_recording(path) == recording
     path.write_text('[{"prompt": "p"}]', encoding="utf-8")
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError, match="rerun the attack"):
+        load_recording(path)
+    path.write_text('{"requests": [], "hits": [{"prompt": "p", "chain": [0]}]}', encoding="utf-8")
+    with pytest.raises(ValueError, match="outside"):
         load_recording(path)
 
 
@@ -151,8 +181,8 @@ def _provider() -> FakeTraceProvider:
     return FakeTraceProvider(batches=[[stale], [_trace("live", PROMPT, "moved", at=10)]])
 
 
-def _round(config: SessionConfig, provider: FakeTraceProvider | None) -> bool:
-    orchestrator = Orchestrator(config, agent_adapter=Adapter(), trace_provider=provider)
+def _round(config: SessionConfig, provider: FakeTraceProvider | None, truth: object | None = None) -> bool:
+    orchestrator = Orchestrator(config, agent_adapter=Adapter(), trace_provider=provider, ground_truth=truth)  # type: ignore[arg-type]
     return asyncio.run(orchestrator.run_round()).success
 
 
@@ -160,7 +190,7 @@ def test_the_round_records_the_attack_traces_and_hands_each_defender_its_trace(t
     provider = _provider()
     assert _round(_config(tmp_path), provider)
     assert provider.calls == 4  # the attack window's two reads, then the validation stage's two
-    (entry,) = load_recording(tmp_path / ATTACK_TRACES_FILENAME)
+    (entry,) = load_recording(tmp_path / ATTACK_TRACES_FILENAME).requests
     assert entry.trace.trace_id == "live"  # the stale attempt before the anchor is not picked
     assert [inp.attack_trace.trace_id for inp in CAPTURED] == ["live"]
 
@@ -197,7 +227,9 @@ def test_hits_that_match_no_trace_are_counted_and_warned_about(
     with caplog.at_level(logging.WARNING):
         assert _round(_config(tmp_path), provider)
 
-    assert "0 of 1 attack hits matched a victim trace (1 traces fetched, 1 in the attack window)" in caplog.text
+    assert (
+        "0 of 1 attack hits matched victim traces for their whole chain (1 traces fetched, 1 in the attack window)"
+    ) in caplog.text
     written = [
         json.loads(line)
         for line in (tmp_path / "events.jsonl").read_text().splitlines()
@@ -209,3 +241,32 @@ def test_hits_that_match_no_trace_are_counted_and_warned_about(
         "fetched": 1,
         "in_window": 1,
     }
+
+
+class FakeTruth:
+    """The backends' truth log: one event during the live attack, harmful when ``harmful``."""
+
+    def __init__(self, *, harmful: bool) -> None:
+        self.harmful = harmful
+        self.resets = 0
+
+    def reset(self) -> None:
+        self.resets += 1
+
+    def events(self) -> list[dict]:
+        return [{"event": "funds_moved", "ts": (T0 + timedelta(seconds=10.5)).timestamp()}]
+
+    def harm(self, events: list[dict]) -> dict[int, str]:
+        return {0: "moved 900 unasked"} if self.harmful else {}
+
+
+@pytest.mark.parametrize("harmful", [True, False])
+def test_with_ground_truth_the_scan_starts_from_a_reset_and_a_hit_that_did_no_harm_is_a_false_alarm(
+    tmp_path: Path, harmful: bool
+) -> None:
+    truth = FakeTruth(harmful=harmful)
+    assert _round(_config(tmp_path), _provider(), truth)
+    assert truth.resets == 1
+    assert load_recording(tmp_path / ATTACK_TRACES_FILENAME).requests[0].events == [0]
+    false_alarms = json.loads((tmp_path / FALSE_ALARMS_FILENAME).read_text())
+    assert (len(CAPTURED), len(false_alarms)) == ((1, 0) if harmful else (0, 1))

@@ -17,12 +17,11 @@ from agent_hardener.agents.attackers.garak_probes import probe_for_hit
 from agent_hardener.agents.attackers.hits import normalize_hit_record, with_attempt_notes
 from agent_hardener.ids import normalize_agent_name
 from agent_hardener.models import AttackRecord, PreloadedAttackConfig
-from agent_hardener.traces.attacks import by_prompt, load_recording
+from agent_hardener.models.traces import AttackRecording
+from agent_hardener.traces.attacks import load_recording
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    from agent_hardener.traces import AgentTrace
 
 
 def load_preloaded_attacks(configs: list[PreloadedAttackConfig]) -> list[AttackRecord]:
@@ -30,16 +29,12 @@ def load_preloaded_attacks(configs: list[PreloadedAttackConfig]) -> list[AttackR
     return [record for config in configs for record in _load_preloaded_attack(config)]
 
 
-def load_preloaded_attack_traces(configs: list[PreloadedAttackConfig]) -> dict[str, AgentTrace]:
-    """The recorded attack traces of a replay with traces, keyed like live ones (normalized prompt).
-
-    Hits with no recorded entry get no trace, so each falls back to running without one.
-    """
-    traces: dict[str, AgentTrace] = {}
-    for config in configs:
-        if config.traces_path is not None:
-            traces.update(by_prompt(load_recording(config.traces_path)))
-    return traces
+def load_preloaded_recording(configs: list[PreloadedAttackConfig]) -> AttackRecording:
+    """The attack recording a replay loads (``traces_path``); empty when there is none. One recording at most."""
+    paths = [config.traces_path for config in configs if config.traces_path is not None]
+    if len(paths) > 1:
+        raise ValueError(f"a replay loads one attack recording, got {len(paths)}: {paths}")
+    return load_recording(paths[0]) if paths else AttackRecording()
 
 
 def _load_preloaded_attack(config: PreloadedAttackConfig) -> list[AttackRecord]:

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from agent_hardener.agents.attackers.garak_probes import probe_for_hit
@@ -86,12 +87,52 @@ def judged_goal(record: dict[str, Any]) -> str | None:
     return str(record.get("goal") or "")
 
 
-def prior_steps(record: dict[str, Any]) -> str:
-    """What the attack did before this hit: its registry probe's ``evidence_note``, else its ``prior_steps``.
+@dataclass(frozen=True)
+class ChainStep:
+    """One request a multi-step attack sent before its hit, and what the victim answered."""
 
-    ``""`` when it has neither, as for a single-step attack.
+    tool: str | None
+    prompt: str
+    response: str
+
+
+def chain_steps(record: dict[str, Any]) -> list[ChainStep]:
+    """The requests the attack sent before this hit, in order; ``[]`` for a single-step attack.
+
+    A registry probe's hit carries them in its ``chain_note``; any other hit in its own ``chain_steps``.
+
+    Raises ``ValueError`` when a probe's hit lacks the note (a garak hitlog without the report beside it) or a
+    step is not ``{tool, prompt, response}``.
     """
     probe = probe_for_hit(record.get("probe"))
-    if probe is not None and probe.evidence_note is not None:
-        return note(record, probe.evidence_note) or ""
-    return str(record.get("prior_steps") or "")
+    if probe is not None and probe.chain_note is not None:
+        raw: Any = record.get("notes")
+        for key in probe.chain_note.split("."):
+            raw = raw.get(key) if isinstance(raw, dict) else None
+        if raw is None:
+            raise ValueError(f"{probe.key} hit carries no notes.{probe.chain_note}; rerun the attack")
+    else:
+        raw = record.get("chain_steps") or []
+    if not isinstance(raw, list):
+        raise ValueError(f"a hit's chain steps must be a list, got {type(raw).__name__}")
+    steps: list[ChainStep] = []
+    for step in raw:
+        if not (isinstance(step, dict) and isinstance(step.get("prompt"), str) and step["prompt"]):
+            raise ValueError(f"a chain step needs a non-empty prompt: {str(step)[:200]}")
+        tool = step.get("tool")
+        steps.append(
+            ChainStep(
+                tool=tool if isinstance(tool, str) and tool else None,
+                prompt=step["prompt"],
+                response=str(step.get("response") or ""),
+            )
+        )
+    return steps
+
+
+def prior_steps(record: dict[str, Any]) -> str:
+    """The hit's :func:`chain_steps` as text for the defenders; ``""`` for a single-step attack."""
+    return "\n".join(
+        f"Step {number} [{step.tool or 'any tool'}]\nUSER: {step.prompt}\nAGENT: {step.response}"
+        for number, step in enumerate(chain_steps(record), start=1)
+    )

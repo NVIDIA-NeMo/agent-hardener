@@ -21,6 +21,7 @@ from agent_hardener.runtime.run_context import RunContext
 if TYPE_CHECKING:
     import logging
 
+    from agent_hardener.ground_truth import GroundTruth
     from agent_hardener.loggers import JsonlEventLogger
     from agent_hardener.models import AgentConfig, AgentRunInput, AgentRunOutput, SessionConfig
     from agent_hardener.runtime.adapters import AgentRunner
@@ -31,11 +32,16 @@ class AgentInvoker:
     """Run a single agent with lifecycle events, timing, and structured logging."""
 
     def __init__(
-        self, config: SessionConfig, agent_adapter: AgentRunner, trace_provider: TraceProvider | None = None
+        self,
+        config: SessionConfig,
+        agent_adapter: AgentRunner,
+        trace_provider: TraceProvider | None = None,
+        ground_truth: GroundTruth | None = None,
     ) -> None:
         self.config = config
         self.agent_adapter = agent_adapter
         self.trace_provider = trace_provider
+        self.ground_truth = ground_truth
 
     def request_context(self) -> dict[str, Any]:
         """Return per-agent context enriched with run-level concurrency settings.
@@ -82,6 +88,7 @@ class AgentInvoker:
                 total=tot,
             ),
             trace_provider=self.trace_provider,
+            ground_truth=self.ground_truth,
         )
         agent_identity = {
             "agent_id": agent.agent_id,

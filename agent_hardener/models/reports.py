@@ -42,5 +42,7 @@ class RoundReport(AgentHardenerModel):
     ended_at: datetime
     success: bool
     attacks: list[AttackRecord] = Field(default_factory=list)
+    #: Hit records the ground truth showed did no harm: kept from the defenders and the validators.
+    false_alarms: list[dict[str, Any]] = Field(default_factory=list)
     iterations: list[RoundIterationReport] = Field(default_factory=list)
     storage_dir: Path

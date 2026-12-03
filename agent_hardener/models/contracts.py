@@ -19,7 +19,7 @@ from pydantic import Field
 from agent_hardener.models.agent import AgentConfig, TargetInput
 from agent_hardener.models.base import AgentHardenerModel, ValidatorKind
 from agent_hardener.models.infra import RelayVictimSpec
-from agent_hardener.models.traces import AgentTrace
+from agent_hardener.models.traces import AgentTrace, AttackRecording
 
 
 class Artifact(AgentHardenerModel):
@@ -211,6 +211,8 @@ class AgentRunInput(AgentHardenerModel):
     policy_patches: list[dict[str, Any]] = Field(default_factory=list)
     victim_result: VictimResult | None = None
     validator_kind: ValidatorKind | None = None
+    #: The round's attack recording, which the attack validator replays in order and the benign one mirrors.
+    attack_recording: AttackRecording = Field(default_factory=AttackRecording)
 
 
 # Union of every normalized agent output; the concrete type is chosen by the agent's role.

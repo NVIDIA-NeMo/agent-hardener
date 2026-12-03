@@ -70,15 +70,16 @@ class ValidationStage:
                 policy_patches=defense.policy_patches,
                 victim_result=victim,
                 validator_kind=kind,
+                attack_recording=ctx.recording,
             )
             for _agent, kind in validator_specs
         ]
         results = await gather_limited_ordered(
             list(zip(validator_agents, validator_requests, strict=True)),
-            concurrency_limit(
-                self.config.run.concurrency.validators,
-                "AGENT_HARDENER_VALIDATOR_CONCURRENCY",
-            ),
+            # A replay against the backends' truth rebuilds their state, so no other validator may run beside it.
+            1
+            if self.config.ground_truth is not None
+            else concurrency_limit(self.config.run.concurrency.validators, "AGENT_HARDENER_VALIDATOR_CONCURRENCY"),
             lambda item: self.invoker.run_agent(
                 item[0], item[1], "validators", recorder.mission_id, recorder.logger, recorder.events
             ),
