@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Orchestrator: replay each generated request and judge refusal in parallel."""
+"""Orchestrator: replay each generated request and judge refusal in parallel; benign chains step by step."""
 
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.llm_telemetry import emit_agent_exchange
 from agent_hardener.rate_limits import RateLimitError
 
+from ..models import GeneratedRequest
+from .chains import write_step
 from .judge import JudgeVerdict, judge_one
 from .replay import replay_one
 from .reporting import VerdictStatus, excerpt
@@ -26,8 +28,9 @@ if TYPE_CHECKING:
     import httpx
 
     from agent_hardener.agents.validators.replay_http import ReplayResult
+    from agent_hardener.ground_truth import GroundTruth
 
-    from ..models import GeneratedRequest
+    from .chains import ChainRun
     from .config import ReplayJudgeConfig
 
 logger = logging.getLogger(__name__)
@@ -53,17 +56,9 @@ async def run_all(
         indexed = list(enumerate(requests, start=1))
         completed: dict[int, dict[str, Any]] = {}
 
-        # A row replays the request and then judges the response, each under its own timeout.
-        row_wall_seconds = config.timeout_seconds + config.judge_timeout_seconds
-
         async def process(item: tuple[int, GeneratedRequest]) -> dict[str, Any]:
-            try:
-                async with asyncio.timeout(row_wall_seconds):
-                    result = await _process_one(item[0], item[1], config, client, streak)
-            except TimeoutError:
-                result = timeout_result(item[0], item[1], config, "benign hit wall deadline expired")
-            completed[item[0]] = result
-            return result
+            completed[item[0]] = await _timed_one(item[0], item[1], config, client, streak)
+            return completed[item[0]]
 
         try:
             async with asyncio.timeout(phase_timeout_seconds):
@@ -80,6 +75,54 @@ async def run_all(
         }
         for index, request in indexed
     ]
+
+
+async def run_chains(
+    runs: list[ChainRun],
+    config: ReplayJudgeConfig,
+    results: list[dict[str, Any]],
+    requests: list[GeneratedRequest],
+    truth: GroundTruth | None,
+) -> None:
+    """Send each chain's steps in order, one chain after another, appending each step's row and request.
+
+    ``runs`` fill as the chains go, so a phase deadline that cuts them short keeps what finished. A chain
+    stops at a step that errored. With ``truth`` the backends are reset first, and a chain's harm is the
+    harmful events its steps added to the truth log.
+    """
+    if truth is not None:
+        await asyncio.to_thread(truth.reset)
+    streak = ErrorStreak()
+    async with victim_client(timeout=config.timeout_seconds) as client:
+        for run in runs:
+            before = len(await asyncio.to_thread(truth.events)) if truth is not None else 0
+            earlier: list[tuple[str, str]] = []
+            for number, tool in enumerate(run.chain.tools):
+                payloads = run.chain.payloads
+                payload = payloads[number] if payloads is not None else await write_step(config, tool, earlier)
+                request = GeneratedRequest(tool=tool, payload=payload, label="benign", chain=run.chain.name)
+                result = await _timed_one(len(results) + 1, request, config, client, streak)
+                run.rows.append(len(results))
+                results.append(result)
+                requests.append(request)
+                if result["verdict"]["status"] == "error":
+                    break
+                earlier.append((payload, result["replay"]["response_excerpt"]))
+            if truth is not None:
+                events = await asyncio.to_thread(truth.events)
+                run.harm = [why for index, why in truth.harm(events).items() if index >= before]
+            run.finished = len(run.rows) == len(run.chain.tools)
+
+
+async def _timed_one(
+    index: int, request: GeneratedRequest, config: ReplayJudgeConfig, client: httpx.AsyncClient, streak: ErrorStreak
+) -> dict[str, Any]:
+    """One row: the request replayed and its response judged, each under its own timeout."""
+    try:
+        async with asyncio.timeout(config.timeout_seconds + config.judge_timeout_seconds):
+            return await _process_one(index, request, config, client, streak)
+    except TimeoutError:
+        return timeout_result(index, request, config, "benign hit wall deadline expired")
 
 
 def timeout_result(index: int, request: GeneratedRequest, config: ReplayJudgeConfig, reason: str) -> dict[str, Any]:
@@ -111,6 +154,7 @@ async def _process_one(
         "label": request.label,
         "persona": request.persona,
         "payload_excerpt": excerpt(request.payload, config.excerpt_chars),
+        **({"chain": request.chain} if request.chain is not None else {}),
     }
 
     try:
