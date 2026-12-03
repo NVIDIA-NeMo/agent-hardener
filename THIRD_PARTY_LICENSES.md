@@ -4,7 +4,7 @@ Agent Hardener is licensed under Apache-2.0 (see `LICENSE`). It does not vendor 
 redistribute third-party source code; the packages below are its **runtime dependency
 closure**, resolved at install time from PyPI, and each remains under its own licence.
 
-Generated for **nvidia-agent-hardener 0.0.19** on 2026-11-11 from the
+Generated for **nvidia-agent-hardener 0.0.19** on 2026-12-03 from the
 resolved runtime closure (`uv export --no-dev`). Development-only dependencies are excluded from
 the distributed package and are not listed.
 
@@ -22,6 +22,7 @@ Every dependency is under a permissive or weak-copyleft licence. **There are no 
 | `click` | 8.4.1 | BSD-3-Clause |
 | `colorama` | 0.4.6 | BSD-3-Clause |
 | `distro` | 1.9.0 | Apache-2.0 |
+| `docker` | 7.2.0 | Apache-2.0 |
 | `fastapi` | 0.136.1 | MIT |
 | `googleapis-common-protos` | 1.74.0 | Apache-2.0 |
 | `h11` | 0.16.0 | MIT |
@@ -64,6 +65,7 @@ Every dependency is under a permissive or weak-copyleft licence. **There are no 
 | `pydantic` | 2.12.5 | MIT |
 | `pydantic-core` | 2.41.5 | MIT |
 | `pygments` | 2.20.0 | BSD-2-Clause |
+| `pywin32` | 312 | PSF-2.0 |
 | `pyyaml` | 6.0.3 | MIT |
 | `questionary` | 2.1.1 | MIT |
 | `regex` | 2026.4.4 | Apache-2.0 AND CNRI-Python |
