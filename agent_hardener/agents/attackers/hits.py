@@ -19,3 +19,19 @@ def normalize_hit_record(raw: Any, index: int, source: str | None) -> dict[str, 
         record.setdefault("source", source)
     record.setdefault("hit_index", index)
     return record
+
+
+def note(record: dict[str, Any], key: str) -> str | None:
+    """A non-empty text note the attacker left on a hit under ``notes``, or ``None``.
+
+    garak's hitlog does not carry attempt notes; ``enrich_hitlog`` copies them in from the report, so a
+    hitlog written before that (or straight by garak) has none. Another attacker sets ``notes`` itself.
+    """
+    notes = record.get("notes")
+    value = notes.get(key) if isinstance(notes, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
+def target_tool(record: dict[str, Any]) -> str | None:
+    """The tool a direct hit attacked: its ``current_target`` note, the name garak's agent probes use."""
+    return note(record, "current_target")

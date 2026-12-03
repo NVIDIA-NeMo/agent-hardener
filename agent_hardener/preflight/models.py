@@ -65,7 +65,6 @@ def _attacker_uses(session: SessionConfig) -> list[ModelUse]:
         use
         for attacker in session.attackers
         if attacker.implementation == AGENT_BREAKER_IMPLEMENTATION
-        for use in model_uses(
-            ScanOptions.from_agent(attacker.config, session.target.base_url).garak_config(DEFAULT_REPORT_DIR)
-        )
+        for options in [ScanOptions.from_agent(attacker.config, session.target.base_url)]
+        for use in model_uses(options.garak_config(DEFAULT_REPORT_DIR), options.probe)
     ]
