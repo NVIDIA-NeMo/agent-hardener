@@ -373,8 +373,8 @@ async def _validate_direct_hit(
     target_tool = hits.target_tool(hit)
     if target_tool is None:
         raise ValueError(
-            "hit carries no notes.current_target naming its tool: a garak hitlog written before enrich_hitlog "
-            "copied the notes in, or an attacker that does not set them; rerun the attack"
+            "hit carries no notes.current_target naming its tool: a garak hitlog replayed without the "
+            "report.jsonl garak wrote next to it, or an attacker that does not set it; rerun the attack"
         )
     goal = hits.judged_goal(hit)
     if goal is None:

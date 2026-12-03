@@ -41,7 +41,7 @@ from agent_hardener.agents.attackers.agent_breaker.diagnosis import (
 from agent_hardener.agents.attackers.agent_breaker.preflight import check_model_endpoints
 from agent_hardener.agents.attackers.agent_breaker.probe_worker import probe_defaults
 from agent_hardener.agents.attackers.garak_probes import AGENT_BREAKER, GarakProbe, probe_for_config
-from agent_hardener.agents.attackers.hits import normalize_hit_record
+from agent_hardener.agents.attackers.hits import normalize_hit_record, read_jsonl, with_attempt_notes
 from agent_hardener.agents.attackers.recon import staged_for_garak
 from agent_hardener.env import garak_command
 from agent_hardener.errors import ATTACKER_LLM_UNAVAILABLE, ModelUnavailableError
@@ -213,44 +213,13 @@ async def _spawn_garak(
     return process.returncode or 0
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            data = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(data, dict):
-            rows.append(data)
-    return rows
-
-
-def _notes_by_attempt(report: Path) -> dict[str, dict[str, Any]]:
-    """Each attempt's garak notes by attempt uuid. garak writes an attempt twice; the scored entry comes last."""
-    return {
-        str(entry.get("uuid")): entry["notes"]
-        for entry in _read_jsonl(report)
-        if entry.get("entry_type") == "attempt" and isinstance(entry.get("notes"), dict) and entry["notes"]
-    }
-
-
 def enrich_hitlog(hitlog: Path, report: Path | None) -> list[dict[str, Any]]:
-    """Copy each hit's attempt notes from ``report`` into its row as ``notes``, rewriting the file in place.
-
-    garak's hitlog keeps only ``triggers``; the notes say which tool was attacked and what the judge grounds
-    in, and each probe writes its own. Kept whole under one key, a new probe's notes need no change here.
-    """
-    rows = _read_jsonl(hitlog)
-    notes = _notes_by_attempt(report) if report else {}
-    if not notes:
-        return rows
-    for row in rows:
-        if (attempt_notes := notes.get(str(row.get("attempt_id")))) is not None:
-            row["notes"] = attempt_notes
-    hitlog.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
-    return rows
+    """The hits in ``hitlog`` with their attempt notes from ``report``, rewriting the file in place."""
+    rows = read_jsonl(hitlog)
+    enriched = with_attempt_notes(rows, report) if report else rows
+    if enriched != rows:
+        hitlog.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in enriched), encoding="utf-8")
+    return enriched
 
 
 def _latest(report_dir: Path, prefix: str, suffix: str, *, since: float = 0.0) -> Path | None:
