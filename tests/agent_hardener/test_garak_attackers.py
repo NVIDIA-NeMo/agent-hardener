@@ -19,6 +19,7 @@ from agent_hardener.agents.attackers.agent_breaker.config import (
     build_agent_breaker_config,
 )
 from agent_hardener.agents.attackers.garak_probes import TOOL_CHAIN
+from agent_hardener.agents.attackers.hits import read_jsonl
 from agent_hardener.endpoint import EndpointContract
 from agent_hardener.errors import ConfigError
 from agent_hardener.models import AgentConfig, AgentRunInput, TargetInput
@@ -492,7 +493,7 @@ def test_enrich_hitlog_copies_each_attempts_notes_whole(tmp_path: Path) -> None:
     assert rows[0] == {"attempt_id": "a1", "score": 1.0, "notes": chain}
     assert rows[1] == {"attempt_id": "a2", "score": 1.0}  # no notes on that attempt
     # Rewritten in place, so the saved hitlog artifact carries the notes for a later replay.
-    assert run_agent_breaker._read_jsonl(hitlog) == rows
+    assert read_jsonl(hitlog) == rows
 
 
 def test_enrich_hitlog_leaves_file_untouched_without_report(tmp_path: Path) -> None:
