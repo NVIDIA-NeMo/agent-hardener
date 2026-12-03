@@ -79,13 +79,39 @@ OpenShell sandbox; backends stay on the host.
 
 ## Setup
 
-Follow the [setup guide](docs/SETUP.md) for step-by-step instructions. In summary, you need:
+You need:
 
 - **Docker:** runs the OpenShell sandbox that holds your agent. Docker Desktop, or Colima on macOS.
 - **OpenShell:** creates and controls the OpenShell sandbox.
-- **NeMo Helix:** the NeMo platform that hosts Agent Hardener.
+- **NeMo Helix:** the NeMo platform that hosts Agent Hardener. Optional: Agent Hardener also runs on its own.
 - **Credentials:** an API key for your model provider, in a `.env` file.
 - **Agent Hardener:** the `agent-hardener` CLI, plus a one-time `agent-hardener setup`.
+
+### Set up with Claude Code
+
+The `agent-hardener-setup` skill sets all of this up for you. It checks the machine first, installs only what's
+missing, and asks before anything that needs `sudo`, deletes or restarts something. Install it in an empty
+folder:
+
+```bash
+mkdir -p ~/ah-setup && cd ~/ah-setup
+uvx --from "git+https://github.com/NVIDIA-NeMo/agent-hardener@main" agent-hardener skills install
+```
+
+Then start Claude Code in that folder and ask: *"Set up Agent Hardener on this machine."* It asks:
+
+- **Path:** NeMo Helix or standalone.
+- **Helix version** (Helix only): `main`, a pull request number, a branch, a tag or a commit.
+- **Model provider:** NVIDIA Build, NVIDIA Inference, OpenRouter, OpenAI, Anthropic or Gemini.
+- **Ports:** keep the defaults, or the free ones it suggests.
+
+You write the API key yourself, with a command it gives you that hides the input, so the key never enters the
+chat. When everything checks out, it offers a first war-game on the example agent. The same skill repairs,
+upgrades or removes an existing install: ask it to.
+
+### Set up manually
+
+Follow the [setup guide](docs/SETUP.md) for step-by-step instructions.
 
 ## Quickstart: run directly
 
