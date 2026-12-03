@@ -67,6 +67,9 @@ class DefenderInput(AgentHardenerModel):
     attack_prompt: str
     agent_response: str
     attacked_tool: str
+    #: Hints from the attacker, not facts: what the hit was judged against, and what the attack did before it.
+    attack_goal: str = ""
+    attack_prior_steps: str = ""
     benign_requests: list[str] = Field(default_factory=list)
     #: The same requests with the tool each exercises and its label, for defenders that work per tool.
     benign_suite: list[BenignRequest] = Field(default_factory=list)
@@ -188,6 +191,10 @@ ARTIFACT_DIR_KEY = "artifact_dir"
 # Well-known context key carrying the current victim policy YAML (text) the policy defender edits — seeded
 # from the run's initial (inferred) policy so the defender starts from it rather than an empty document.
 CURRENT_POLICY_KEY = "current_policy"
+
+# Well-known context key carrying the victim profile recon produced (an ``AgentProfile`` dumped to a dict),
+# set once per run before the attack stage. Absent: each garak probe finds the victim's tools itself.
+RECON_PROFILE_KEY = "recon_profile"
 
 
 class AgentRunInput(AgentHardenerModel):

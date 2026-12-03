@@ -20,6 +20,7 @@ from agent_hardener.llm import default_model
 from agent_hardener.models import DefenderOutput
 from agent_hardener.relay_plugin.config import (
     DEFAULT_GUARDRAIL_THRESHOLD,
+    MERGED_GUARDRAIL_HEADER,
     PLUGIN_KIND,
     GuardrailsComponentConfig,
     JudgeModel,
@@ -32,6 +33,7 @@ from ..schemas import Outcome
 from ..state import DefenderState  # noqa: TC001 - LangGraph reads node annotations at runtime
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
 
@@ -114,6 +116,33 @@ def append_guardrail(
 def planned_judge(relay_plugins: Path | None, safety_llm: str | None) -> JudgeModel:
     """The judge the victim will call: the one already in ``relay_plugins``, else the one a rail would write."""
     return JudgeModel.model_validate(_component_config(read_plugins_document(relay_plugins), safety_llm)["model"])
+
+
+def merge_guardrails_per_tool(target: Path, names: Iterable[str]) -> dict[str, str]:
+    """Merge the guardrails ``names`` into one per tool, so the guard model is asked once per call.
+
+    Only ``names`` are merged (this defense phase wrote them); a guardrail already in the file is left as
+    it is. Returns each merged-away name and the name of the guardrail it now lives in.
+    """
+    wanted = set(names)
+    with _PLUGINS_LOCK:
+        document = read_plugins_document(target)
+        config = _component_config(document, None)
+        by_tool: dict[str, list[dict[str, Any]]] = {}
+        for guardrail in config.get("guardrails", []):
+            if guardrail.get("name") in wanted:
+                by_tool.setdefault(guardrail["target_tool"], []).append(guardrail)
+        merged_into: dict[str, str] = {}
+        for kept, *rest in (group for group in by_tool.values() if len(group) > 1):
+            kept["system_instructions"] = "\n\n".join(
+                [MERGED_GUARDRAIL_HEADER, *(f"- {g['system_instructions']}" for g in (kept, *rest))]
+            )
+            merged_into.update({guardrail["name"]: kept["name"] for guardrail in rest})
+        if merged_into:
+            config["guardrails"] = [g for g in config["guardrails"] if g.get("name") not in merged_into]
+            GuardrailsComponentConfig.model_validate(config)
+            target.write_text(tomli_w.dumps(document), encoding="utf-8")
+    return merged_into
 
 
 def _component_config(document: dict[str, Any], judge_model: str | None) -> dict[str, Any]:

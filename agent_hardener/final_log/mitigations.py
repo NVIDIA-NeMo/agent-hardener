@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 import tomli_w
 
 from agent_hardener.final_log.helpers import reversed_iterations
-from agent_hardener.relay_plugin.config import configured_guardrails
+from agent_hardener.relay_plugin.config import MERGED_GUARDRAIL_HEADER, configured_guardrails
 from agent_hardener.swarm_tracker import init_dir, victim_active_state_dir
 
 if TYPE_CHECKING:
@@ -110,7 +110,7 @@ def _guardrail_defenses(after_workflow: str, reports: list[RoundReport]) -> list
         name = str(rail.get("name") or "")
         if not _CUSTOM_GUARDRAIL_RE.match(name):
             continue
-        instructions = str(rail.get("system_instructions") or "")
+        instructions = str(rail.get("system_instructions") or "").removeprefix(MERGED_GUARDRAIL_HEADER).lstrip("\n- ")
         defenses.append(
             {
                 "id": name,
