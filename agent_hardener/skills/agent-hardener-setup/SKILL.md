@@ -135,6 +135,9 @@ probe already answered:
 
 1. **Path:** NeMo Helix or standalone. If they don't know: Helix if they want Studio or a team platform,
    standalone for one person on one machine.
+   **Helix version** (Helix path only, asked right after the path): `main` (recommended), a pull request (its
+   number, e.g. 4388), a branch, a tag, or a commit. An existing checkout's current version is the default offered
+   when the probe found one. helix.md, "Which Helix version", sets it up.
 2. **Model provider for Agent Hardener's own models** (attacker, defenders, guardrail judge): NVIDIA Build,
    NVIDIA Inference (`inference-api.nvidia.com`), OpenRouter, OpenAI, Anthropic or Gemini. Also ask whether the
    example agent should use the same provider. The default is yes, and on the standalone path a different one

@@ -75,10 +75,38 @@ checkout's location.
 ```bash
 git clone https://github.com/NVIDIA-NeMo/nemo-helix.git ~/nemo-helix
 cd ~/nemo-helix
+git checkout <version>        # only when the user chose one other than main ("Which Helix version" below)
 make bootstrap                # several minutes; ends with "bootstrap complete…", exit code 0
 flox -q activate -- bash -c 'which nemo && nemo agent-hardener --help'
 # → …/nemo-helix/.venv/bin/nemo, and a help listing setup, doctor, init, synth-benign, run, status
 ```
+
+### Which Helix version
+
+The interview asks for it (SKILL.md, step 2). Turn the answer into something `git checkout` takes, in the checkout:
+
+| The user said | Command (from `~/nemo-helix`) |
+|---|---|
+| `main` (the default) | `git checkout main && git pull --ff-only` |
+| a pull request, e.g. 4388 | `git fetch origin pull/4388/head:pr-4388 && git checkout pr-4388`. With `gh`: `gh pr checkout 4388`, which tracks the PR's branch so `git pull` later picks up its new commits |
+| a branch | `git fetch origin <branch> && git checkout <branch>` (a branch on a fork: `gh pr checkout` on its PR, or add the fork as a remote) |
+| a tag or a commit | `git fetch origin && git checkout <tag or sha>` (a detached checkout: say so; `git pull` won't move it) |
+
+Then confirm and report it: `git -C ~/nemo-helix log --oneline -1` (and `git branch --show-current`). Put the
+version and commit in the hand-off, since a pull request moves on.
+
+**An existing checkout:**
+- if `git -C <checkout> status --short` lists changes, they are the user's work: never switch over them. Ask:
+  commit or stash them themselves, or use a second checkout (`git -C <checkout> worktree add ~/nemo-helix-<name>
+  <version>`), which keeps the first one as it is;
+- switching it is [needs OK]. If its services are running, stop them first (they run the old code;
+  "Restart services that are already running");
+- after any switch: `make bootstrap` again (the first `flox -q activate` also re-syncs a stale `.venv`), then
+  `nemo agent-hardener setup` and `doctor`.
+
+A pull request's plugin can need a newer Agent Hardener than PyPI has: `doctor` then reports a missing command
+(troubleshooting.md, the `preflight` row), which the user fixes by installing Agent Hardener from its repository's
+`main`, after an OK.
 
 `flox -q activate` opens an interactive shell. From your tool, wrap every `nemo` command as
 `flox -q activate -- bash -c 'export NHX_BASE_URL=http://localhost:8080; <command>'`, run from the `nemo-helix`
@@ -245,7 +273,8 @@ shell that doesn't export it.
 ## Upgrading Helix and its plugin
 
 From the checkout, after the war-game check in SKILL.md ("Upgrading?"):
-1. `git -C ~/nemo-helix pull` (on the branch the user installed), then `make bootstrap` again;
+1. bring the checkout to the version the user wants now ("Which Helix version": `git pull --ff-only` on a branch
+   or a PR checked out with `gh`; a new `checkout` for another version), then `make bootstrap` again;
 2. restart the services ([needs OK]: "Restart services that are already running");
 3. `nemo agent-hardener setup`, then `doctor`. A doctor line about OpenShell being older than required means the
    plugin now pins a newer OpenShell: upgrade it (openshell.md) as its own [needs OK] step, then setup again.
