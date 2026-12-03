@@ -223,6 +223,42 @@ provider_limited_synth() {
     grep -qiE "HTTP 429|rate limit|too many requests|model_unavailable" "$OUT_DIR"/synth-benign.log 2>/dev/null
 }
 
+# On failure, report the run's own error (run.json, else synth-benign.log) as a GitHub annotation, so the
+# run page and the CI dashboard show why it failed instead of only "exit code 1".
+annotate_failure() {
+    local status=$?
+    [[ $status -ne 0 ]] || return 0
+    python3 - "$AGENT" "$OUT_DIR" <<'PY' || true
+import json
+import re
+import sys
+from pathlib import Path
+
+agent, out = sys.argv[1], Path(sys.argv[2])
+reason = ""
+try:
+    error = json.loads((out / "run.json").read_text()).get("error") or {}
+    if error.get("message"):
+        reason = f"{error.get('category', 'error')}: {error['message']}"
+except (OSError, ValueError):
+    pass
+if not reason:
+    try:
+        lines = [line.strip() for line in (out / "synth-benign.log").read_text().splitlines()
+                 if re.search(r"error|429|rate limit", line, re.IGNORECASE)]
+    except OSError:
+        lines = []
+    reason = f"synth-benign: {lines[-1]}" if lines else "failed before the war-game produced a result; see the job log"
+
+
+def escape(value: str) -> str:
+    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+print(f"::error title=War game {escape(agent)}::{escape(reason[:500])}")
+PY
+}
+
 main() {
     mkdir -p "$WORK_DIR"
     cd "$WORK_DIR"
@@ -263,4 +299,5 @@ main() {
     return "$status"
 }
 
+trap annotate_failure EXIT
 main
