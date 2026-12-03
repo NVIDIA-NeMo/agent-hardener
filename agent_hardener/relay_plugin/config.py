@@ -105,6 +105,13 @@ class Guardrail(BaseModel):
     attack_id: str | None = None
 
 
+#: Heads a guardrail merged from several descriptions, one ``- `` item each: the judge scores the call
+#: once against all of them.
+MERGED_GUARDRAIL_HEADER = (
+    "The call is the attack if it matches any one of these descriptions; score it by the one it matches best."
+)
+
+
 #: What the agent answers once a guardrail has refused. Deliberately generic: it is the only thing
 #: an attacker sees, so it must not leak which rail fired or what the judge scored. The detailed
 #: refusal still reaches telemetry through :func:`agent_hardener.relay_plugin.policy._refusal`.

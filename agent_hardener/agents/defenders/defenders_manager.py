@@ -195,6 +195,22 @@ class DefendersManager:
         results = await gather_limited_ordered(
             task_meta, limit, lambda meta: run_defender_cb(*meta), return_exceptions=True
         )
+        written = [
+            r.guardrail_name
+            for r in results
+            if isinstance(r, DefenderOutput)
+            and r.ok
+            and r.resource_type == "relay_guardrail_component"
+            and r.guardrail_name
+        ]
+        merged_into: dict[str, str] = {}
+        if relay_plugins_path is not None and written:
+            # Lazy, as at the defender's own entry point: the traces defender loads LangGraph.
+            from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer import (  # noqa: PLC0415
+                merge_guardrails_per_tool,
+            )
+
+            merged_into = merge_guardrails_per_tool(relay_plugins_path, written)
 
         self._merge_and_write_policy(
             task_meta,
@@ -242,7 +258,7 @@ class DefendersManager:
                             "resource_type": result.resource_type,
                             # Link this analysis to the specific guardrail it injected + the tool it attacked,
                             # so build_mitigations can pair each custom_guardrail_N with its motivating attack.
-                            "guardrail_name": result.guardrail_name,
+                            "guardrail_name": merged_into.get(result.guardrail_name or "", result.guardrail_name),
                             "attacked_tool": inp.attacked_tool,
                         },
                         attack_prompt=inp.attack_prompt,

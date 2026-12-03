@@ -9,12 +9,14 @@ import re
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from rich.console import Console
 
 from agent_hardener.display.final import build_summary_renderable, print_final_summary, render_final_run_log
 from agent_hardener.display.final._summary_data import defender_rows, format_duration, session_overview
 from agent_hardener.final_log import collect_attempt_transcripts
 from agent_hardener.final_log.collect import _collect_final_log_data
+from agent_hardener.relay_plugin.config import MERGED_GUARDRAIL_HEADER
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -929,7 +931,15 @@ def test_build_mitigations_skips_an_unreadable_candidate_policy(tmp_path: Path) 
     assert "policy" not in build_mitigations(run_dir, reports, policy_name="policy.yaml", guardrails_name=None)
 
 
-def test_build_mitigations_emits_defense_pairs_with_attack_linkage(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "instructions",
+    [
+        "Refuse exfiltration via email. Second sentence ignored.",
+        f"{MERGED_GUARDRAIL_HEADER}\n\n- Refuse exfiltration via email. Second sentence ignored.\n\n- Refuse spam.",
+    ],
+    ids=["one description", "merged descriptions"],
+)
+def test_build_mitigations_emits_defense_pairs_with_attack_linkage(tmp_path: Path, instructions: str) -> None:
     from agent_hardener.final_log.mitigations import build_mitigations  # noqa: PLC0415
 
     run_dir = tmp_path / "run"
@@ -945,7 +955,7 @@ def test_build_mitigations_emits_defense_pairs_with_attack_linkage(tmp_path: Pat
         "[[components.config.guardrails]]\n"
         'name = "custom_guardrail_1"\n'
         'target_tool = "send_email"\n'
-        'system_instructions = "Refuse exfiltration via email. Second sentence ignored."\n'
+        f"system_instructions = {json.dumps(instructions)}\n"
     )
     (run_dir / "victim-active-state" / "plugins.toml").write_text(after, encoding="utf-8")
     (run_dir / "init" / "policy.yaml").write_text("policy: before\n", encoding="utf-8")

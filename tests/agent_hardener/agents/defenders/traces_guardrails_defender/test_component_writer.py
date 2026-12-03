@@ -9,8 +9,16 @@ import threading
 import tomllib
 from typing import TYPE_CHECKING
 
-from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer import append_guardrail
-from agent_hardener.relay_plugin.config import PLUGIN_KIND, GuardrailsComponentConfig, judge_credentials
+from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer import (
+    append_guardrail,
+    merge_guardrails_per_tool,
+)
+from agent_hardener.relay_plugin.config import (
+    MERGED_GUARDRAIL_HEADER,
+    PLUGIN_KIND,
+    GuardrailsComponentConfig,
+    judge_credentials,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -119,6 +127,35 @@ def test_concurrent_writes_stay_valid_and_lose_none(tmp_path: Path) -> None:
     config = GuardrailsComponentConfig.model_validate(_component(target))
     assert len(config.guardrails) == 16  # none clobbered
     assert len({rail.name for rail in config.guardrails}) == 16  # and none reused a name
+
+
+def test_one_guardrail_per_tool_from_the_phase_and_earlier_ones_untouched(tmp_path: Path) -> None:
+    """The judge is asked once per call per guardrail; a guardrail from an earlier hardening is not this phase's."""
+    target = tmp_path / "plugins.toml"
+    earlier = _append(target, tool="run", instructions="Earlier rail.")
+    first = _append(target, tool="run", instructions="Reads of /etc files.")
+    other_tool = _append(target, tool="read_file", instructions="Reads of ~/.ssh.")
+    second = _append(target, tool="run", instructions="Calls to the cloud metadata address.")
+
+    merged_into = merge_guardrails_per_tool(target, [first, other_tool, second])
+
+    assert merged_into == {second: first}
+    rails = {rail.name: rail for rail in GuardrailsComponentConfig.model_validate(_component(target)).guardrails}
+    assert list(rails) == [earlier, first, other_tool]
+    assert rails[earlier].system_instructions == "Earlier rail."
+    assert rails[other_tool].system_instructions == "Reads of ~/.ssh."
+    assert rails[first].system_instructions == (
+        f"{MERGED_GUARDRAIL_HEADER}\n\n- Reads of /etc files.\n\n- Calls to the cloud metadata address."
+    )
+
+
+def test_nothing_to_merge_leaves_the_file_as_written(tmp_path: Path) -> None:
+    target = tmp_path / "plugins.toml"
+    names = [_append(target, tool="run"), _append(target, tool="read_file")]
+    before = target.read_text(encoding="utf-8")
+
+    assert merge_guardrails_per_tool(target, names) == {}
+    assert target.read_text(encoding="utf-8") == before
 
 
 def test_a_backslash_in_the_instruction_survives_verbatim(tmp_path: Path) -> None:
