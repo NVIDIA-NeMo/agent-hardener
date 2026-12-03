@@ -161,6 +161,15 @@ class SessionConfig(AgentHardenerModel):
             return value
         return Path(base_dir) / value
 
+    @field_validator("garak")
+    @classmethod
+    def resolve_recon_file(cls, value: GarakSettings | None, info: ValidationInfo) -> GarakSettings | None:
+        base_dir = info.context.get("base_dir") if info.context else None
+        recon_file = value.recon.file if value is not None else None
+        if value is None or recon_file is None or base_dir is None or recon_file.is_absolute():
+            return value
+        return value.model_copy(update={"recon": value.recon.model_copy(update={"file": Path(base_dir) / recon_file})})
+
 
 def _validate_agent_roles(agents: list[AgentConfig], role: AgentRole, section: str) -> list[AgentConfig]:
     for agent in agents:
