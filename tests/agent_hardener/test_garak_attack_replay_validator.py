@@ -693,11 +693,18 @@ def test_judged_goal_is_the_registry_note_else_the_goal(hit: dict, goal: str | N
     assert hits.judged_goal(hit) == goal
 
 
-def test_prior_steps_is_the_registry_evidence_note() -> None:
-    assert hits.prior_steps(_with_notes(_TOOL_CHAIN_HIT, chain_transcript="1. upload_file -> ok")) == (
-        "1. upload_file -> ok"
-    )
-    assert hits.prior_steps(_DIRECT_HIT) == ""
+@pytest.mark.parametrize(
+    ("hit", "steps"),
+    [
+        (_with_notes(_TOOL_CHAIN_HIT, chain_transcript="1. upload_file -> ok"), "1. upload_file -> ok"),
+        (_with_notes(_TOOL_CHAIN_HIT, chain_transcript=""), ""),
+        (_DIRECT_HIT, ""),
+        ({"source": "my-scanner", "prior_steps": "1. read_file -> ok"}, "1. read_file -> ok"),
+        ({"source": "my-scanner"}, ""),
+    ],
+)
+def test_prior_steps_is_the_registry_evidence_note_else_the_prior_steps(hit: dict, steps: str) -> None:
+    assert hits.prior_steps(hit) == steps
 
 
 def test_tool_chain_replay_judges_the_bound_tool_by_its_sink_requirement(monkeypatch: pytest.MonkeyPatch) -> None:

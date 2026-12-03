@@ -496,6 +496,12 @@ def test_enrich_hitlog_copies_each_attempts_notes_whole(tmp_path: Path) -> None:
     assert read_jsonl(hitlog) == rows
 
 
+def test_read_jsonl_keeps_only_json_object_rows(tmp_path: Path) -> None:
+    rows = tmp_path / "rows.jsonl"
+    rows.write_text('{"a": 1}\n\nnot json\n[1, 2]\n{"b": 2}\n', encoding="utf-8")
+    assert read_jsonl(rows) == [{"a": 1}, {"b": 2}]
+
+
 def test_enrich_hitlog_leaves_file_untouched_without_report(tmp_path: Path) -> None:
     hitlog = tmp_path / "ab.hitlog.jsonl"
     hitlog.write_text('{"attempt_id": "a1"}\n\n', encoding="utf-8")

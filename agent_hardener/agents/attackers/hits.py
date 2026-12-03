@@ -87,7 +87,11 @@ def judged_goal(record: dict[str, Any]) -> str | None:
 
 
 def prior_steps(record: dict[str, Any]) -> str:
-    """What the attack did before this hit, from its registry probe's ``evidence_note``; ``""`` when it has none."""
+    """What the attack did before this hit: its registry probe's ``evidence_note``, else its ``prior_steps``.
+
+    ``""`` when it has neither, as for a single-step attack.
+    """
     probe = probe_for_hit(record.get("probe"))
-    noted = note(record, probe.evidence_note) if probe is not None and probe.evidence_note is not None else None
-    return noted or ""
+    if probe is not None and probe.evidence_note is not None:
+        return note(record, probe.evidence_note) or ""
+    return str(record.get("prior_steps") or "")
