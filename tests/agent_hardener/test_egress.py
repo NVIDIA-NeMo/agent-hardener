@@ -155,6 +155,14 @@ def test_discoverer_adds_ssrf_allowed_ips_for_private_hosts(tmp_path: Path) -> N
     assert by_host["*.api.nvidia.com"].allowed_ips == ("192.0.2.10",)  # SSRF exemption auto-added
 
 
+def test_discoverer_resolves_each_host_once_however_many_ports_name_it() -> None:
+    """Each lookup can take the resolver's full timeout; a project names hundreds of hosts."""
+    resolved: list[str] = []
+    hosts = ["https://a.example.com", "http://a.example.com:8080", "https://b.example.com"]
+    EgressDiscoverer([ManualEgressSource(hosts)], resolver=lambda host: resolved.append(host) or []).policy_endpoints()
+    assert sorted(resolved) == ["a.example.com", "b.example.com"]
+
+
 def test_discoverer_drops_endpoints_openshell_0_1_rejects() -> None:
     resolver = {"127.0.0.1.nip.io": ["127.0.0.1"], "mixed.example.com": ["169.254.169.254", "10.0.0.5"]}
     discoverer = EgressDiscoverer(

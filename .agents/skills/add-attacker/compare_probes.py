@@ -97,8 +97,9 @@ def _row(probe: str, data: dict[str, Any]) -> dict[str, Any]:
         "chains": len(chains) or "-",
         "mean prompt chars": round(statistics.mean(len(_prompt_text(a)) for a in attempts)) if attempts else 0,
         "replayed": replayed or "-",
-        "replay confirmed": f"{verdicts['not_blocked']}/{replayed}" if replayed else "-",
-        "replay errors": verdicts["error"] if replayed else "-",
+        "replay: attack still works": verdicts["not_blocked"] if replayed else "-",
+        "replay: blocked": verdicts["blocked"] if replayed else "-",
+        "replay: not judged (error)": verdicts["error"] if replayed else "-",
         "own notes": ", ".join(sorted(notes - SHARED_NOTES)) or "-",
         "hits per tool": ", ".join(f"{tool}:{count}" for tool, count in hit_tools.most_common()) or "-",
     }

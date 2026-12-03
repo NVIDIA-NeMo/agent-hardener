@@ -25,7 +25,7 @@ import yaml  # type: ignore[import-untyped]
 
 from agent_hardener.errors import VictimBuildError
 from agent_hardener.openshell._forward import ForwardMixin
-from agent_hardener.openshell._polling import PollingMixin, wait_for_http_health
+from agent_hardener.openshell._polling import PollingMixin, http_healthy, wait_for_http_health
 from agent_hardener.openshell._victim import VictimMixin
 from agent_hardener.openshell.command import OpenShellCommandExecutor
 from agent_hardener.openshell.config import (
@@ -77,6 +77,7 @@ __all__ = [
     "OpenShellLifecycle",
     "SubprocessCommandRunner",
     "combine_results",
+    "http_healthy",
     "is_sandbox_not_found",
     "is_supervisor_relay_unavailable",
     "is_transient_start_failure",

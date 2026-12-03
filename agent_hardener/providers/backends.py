@@ -21,6 +21,7 @@ from agent_hardener.openshell.lifecycle import (
     OpenShellCommandResult,
     SubprocessCommandRunner,
     combine_results,
+    http_healthy,
     wait_for_http_health,
 )
 
@@ -73,7 +74,11 @@ def compose_file_path(spec: BackendServiceSpec, cwd: Path) -> Path:
 
 
 class BackendManager:
-    """Bring NAT-victim backend docker-compose stacks up and down on the host."""
+    """Bring NAT-victim backend docker-compose stacks up and down on the host.
+
+    A stack whose health endpoint already answers belongs to someone else (another run, the user): it is
+    used as it is, neither rebuilt nor torn down, so this run never takes down infrastructure it did not start.
+    """
 
     def __init__(
         self,
@@ -82,6 +87,8 @@ class BackendManager:
     ) -> None:
         self.runner = runner or SubprocessCommandRunner()
         self._compose_command = compose_command
+        #: The stacks ``up`` started, by backend name: the only ones ``down`` removes.
+        self.started: set[str] = set()
 
     @property
     def compose_command(self) -> list[str]:
@@ -107,10 +114,18 @@ class BackendManager:
             if spec.compose_file is None:
                 continue
             base, project_dir = self._compose_args(spec, cwd)
+            if spec.health_url and http_healthy(spec.health_url):
+                results.append(
+                    OpenShellCommandResult(
+                        ok=True, command=base, output=f"backend '{spec.name}' is already running; using it as it is"
+                    )
+                )
+                continue
             result = self._run([*base, "up", "-d", "--build"], project_dir)
             results.append(result)
             if not result.ok:
                 return combine_results(results, ok=False)
+            self.started.add(spec.name)
             if spec.health_url:
                 try:
                     wait_for_http_health(spec.health_url, timeout_seconds=120.0)
@@ -120,10 +135,10 @@ class BackendManager:
         return combine_results(results) if results else OpenShellCommandResult(ok=True, command=[], output="")
 
     def down(self, specs: list[BackendServiceSpec], cwd: Path) -> OpenShellCommandResult:
-        """Tear down each backend stack (best effort across all specs)."""
+        """Tear down each backend stack this manager started (best effort across all specs)."""
         results: list[OpenShellCommandResult] = []
         for spec in specs:
-            if spec.compose_file is None:
+            if spec.compose_file is None or spec.name not in self.started:
                 continue
             base, project_dir = self._compose_args(spec, cwd)
             results.append(self._run([*base, "down", "-v"], project_dir))

@@ -106,20 +106,22 @@ class PollingMixin:
         return self._exec.run(self._sandbox_exec_args(diagnostics_script))
 
 
-def wait_for_http_health(url: str, timeout_seconds: float) -> None:
-    """Wait until an HTTP health endpoint returns a 2xx response."""
+def http_healthy(url: str) -> bool:
+    """Whether an HTTP health endpoint answers 2xx right now."""
     if urlsplit(url).scheme not in {"http", "https"}:
         raise ValueError(f"unsupported health URL scheme: {url}")
+    try:
+        with request.urlopen(url, timeout=5) as response:  # noqa: S310 - scheme is validated above.
+            return 200 <= response.status < 300
+    except (OSError, error.URLError):
+        return False
 
-    def _healthy() -> bool:
-        try:
-            with request.urlopen(url, timeout=5) as response:  # noqa: S310 - scheme is validated above.
-                return 200 <= response.status < 300
-        except (OSError, error.URLError):
-            return False
+
+def wait_for_http_health(url: str, timeout_seconds: float) -> None:
+    """Wait until an HTTP health endpoint returns a 2xx response."""
 
     def _tick(elapsed: int) -> None:
         logger.debug("sandbox setup: health check tick elapsed=%ss url=%s", elapsed, url)
 
-    if not _poll_until(_healthy, timeout=timeout_seconds, interval=2.0, on_tick=_tick):
+    if not _poll_until(lambda: http_healthy(url), timeout=timeout_seconds, interval=2.0, on_tick=_tick):
         raise TimeoutError(f"timed out waiting for victim health at {url}")
