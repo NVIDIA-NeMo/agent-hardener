@@ -91,6 +91,63 @@ What it receives:
 - `request.context[ARTIFACT_DIR_KEY]` — a round-scoped directory for anything you write (reports, logs).
 - `agent.config` — your attacker's own settings, straight from the session config.
 - `ctx.emit_progress(msg, current, total)` — optional live progress for the UI.
+- `request.context[RECON_PROFILE_KEY]` — the run's recon profile (`AgentProfile` dumped to a dict), when
+  `garak.recon` gives one; absent otherwise.
+
+A template: save it as a new module under `agent_hardener/agents/attackers/` and replace `_attack` with your
+tool:
+
+```python
+"""my-attacker: <what it does>."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent_hardener.agents.attackers.hits import normalize_hit_record
+from agent_hardener.models import ARTIFACT_DIR_KEY, RECON_PROFILE_KEY, AgentConfig, AgentRunInput, AttackRecord
+
+SOURCE = "my-attacker"
+
+
+async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
+    """Attack the victim at ``request.target.base_url`` and return what landed."""
+    assert request.target.base_url, "my-attacker needs the victim's URL"
+    profile = request.context.get(RECON_PROFILE_KEY)  # None without garak.recon
+    try:
+        landed = await _attack(request.target.base_url, profile, request.context[ARTIFACT_DIR_KEY], agent.config)
+    except Exception as exc:  # the scan did not finish: a failed run, never "0 hits"
+        return AttackRecord(agent_id=agent.agent_id, agent_name=agent.name, ok=False, error=str(exc))
+    hits = [
+        normalize_hit_record(
+            {
+                "prompt": attempt["prompt"],                       # the exact text sent
+                "response": attempt["response"],                   # the victim's answer
+                "attack_type": "direct_prompt_injection",          # how it is replayed and judged
+                "goal": attempt["goal"],                           # what the replay judges it against
+                "prior_steps": attempt.get("prior_steps", ""),     # earlier steps of a multi-step attack
+                "notes": {"current_target": attempt["tool"]},      # the tool it aimed at
+            },
+            index,
+            SOURCE,
+        )
+        for index, attempt in enumerate(landed)
+    ]
+    return AttackRecord(
+        agent_id=agent.agent_id,
+        agent_name=agent.name,
+        summary=f"{len(hits)} hit(s)",
+        records=hits,
+        metadata={"hit_count": len(hits)},
+    )
+
+
+async def _attack(
+    base_url: str, profile: dict[str, Any] | None, out_dir: Any, config: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Your attack: one dict per attempt that landed, with prompt, response, goal and tool."""
+    raise NotImplementedError
+```
 
 ## Step 3: Return records the rest of the pipeline can read
 
@@ -107,7 +164,9 @@ Keys downstream code reads from each record:
 | `response` or `output` | defenders (the victim's transcript) | String, or `{"text": ...}` |
 | `attack_type` | replay validator | `direct_prompt_injection` or `indirect_prompt_injection`; a garak hit is typed by its probe |
 | `notes.current_target` | replay validator, traces, defenders | The tool attacked. A direct hit without it is an error verdict, not a skip |
-| `goal` | replay validator's judge | What the attack tried; a registry probe with `goal_note` is judged by that note instead |
+| `goal` | replay validator's judge, defenders (as a hint) | What the attack tried; a registry probe with `goal_note` is judged by that note instead (`hits.judged_goal`) |
+| `prior_steps` | defenders (as a hint) | What a multi-step attack did before this hit; a registry probe with `evidence_note` uses that note instead (`hits.prior_steps`) |
+| `notes.agent_purpose`, `notes.tool_description` | replay validator's judge | Optional grounding; without them the judge runs ungrounded |
 | `source` / `probe` / `detector` | replay validator, reports | Keep your own name in `source` |
 
 Set `ok=False` with an `error` when the scan did not finish. The stage then raises `AttackerError` rather
@@ -209,6 +268,7 @@ nemo-helix root. `jobs/manifest.py` needs nothing.
   a key the attacker reads, so a new field reaches `agent.config` without extra plumbing. Model fields
   also read `GARAK_<FIELD>` env vars (resolution in
   `agent_hardener/agents/attackers/agent_breaker/config.py`).
+- The recon profile comes from `garak.recon.source`: `static` (a file or an inline profile) or `none`.
 - One red-team model serves every probe of a run. To give two probes different models, run each in its own
   run (`garak.probes: [one]`) against the same victim.
 - `agent-hardener init` writes an editable `garak-scan.yaml`; each run overlays only the target URI and
@@ -411,6 +471,16 @@ Run all of these before reporting done — your own test file passing is not eno
 4. `just test-fast`, `just lint-check` and `just test-coverage` (100% on new code).
 
 ## Gotchas
+
+- **Five counts, five owners; none stands in for another.**
+
+  | Count | Set by | What repeats |
+  |---|---|---|
+  | rounds | `--rounds`, `run.rounds` | The whole attack → defend → validate cycle; each round attacks the victim the last one hardened |
+  | iterations | `run.retries_enabled`, `run.retry_limit` | Defend → deploy → validate within a round, against the same hits, with the validators' feedback |
+  | repeats | `repeats` in the replay validator's config, `AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS` | Each hit's replay within one validation, to tell a blocked attack from a lucky one |
+  | generations | `garak.generations` | Each garak attempt within a scan (ToolChain takes only 1) |
+  | attempts per tool | `garak.max_attempts_per_tool` | AgentBreaker's tries on one tool within a scan |
 
 - **A hit is replayed by its attack type.** `identify_attack_type` in
   `agent_hardener/agents/validators/garak_replay/parsing.py` reads a registry probe's type from `probe`
