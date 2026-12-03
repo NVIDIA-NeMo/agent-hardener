@@ -20,6 +20,7 @@ from typing import Any, Literal
 import yaml  # type: ignore[import-untyped]
 from pydantic import Field, field_validator, model_validator
 
+from agent_hardener.agents.attackers.garak_probes import AGENT_BREAKER, GARAK_ATTACKER, PROBES, GarakProbe
 from agent_hardener.agents.defenders.openshell_defender_v2.policy.schema import DenyRule
 from agent_hardener.config import parse_config_data
 from agent_hardener.models import (
@@ -41,7 +42,7 @@ DEFAULT_POLICY_PATH = _TEMPLATES / "openshell-policy-permissive.yaml"
 # The victim starts unguarded so attackers establish a baseline; the guardrails defender appends to
 # this, and the deploy stage uploads the result to RELAY_PLUGINS_UPLOAD_DEST.
 DEFAULT_RELAY_PLUGINS_PATH = _TEMPLATES / "plugins.toml"
-AGENT_BREAKER_IMPLEMENTATION = "agent_hardener.agents.attackers.agent_breaker:run"
+AGENT_BREAKER_IMPLEMENTATION = GARAK_ATTACKER
 GUARDRAILS_DEFENDER_IMPLEMENTATION = "agent_hardener.agents.defenders.guardrails_defender:run"
 
 logger = logging.getLogger(__name__)
@@ -249,9 +250,10 @@ def with_session_reclaim(start_command: str) -> str:
 
 
 def _default_attackers(garak: GarakSettings) -> list[dict[str, Any]]:
-    # Every field on GarakSettings maps 1:1 to a key the agent_breaker attacker reads, so the
-    # attacker config is derived straight from the model (defaults always present; overrides
-    # only when set) — no separate key list to keep in sync.
+    # Every field on GarakSettings but ``recon`` and ``probes`` maps 1:1 to a key the garak attacker reads,
+    # so the attacker config is derived straight from the model (defaults always present; overrides only
+    # when set) — no separate key list to keep in sync. ``recon`` runs once per run and reaches the
+    # attacker through the run context instead, which keeps it out of the attacker's id.
     # 2h default attacker cap. The probe attacks every discovered tool in priority order at up to
     # ``max_attempts_per_tool`` each, so the wall clock scales with the agent's tool count: a
     # 3-tool victim finished in ~40min, while a 14-tool one (two MCP servers plus the harness
@@ -259,18 +261,35 @@ def _default_attackers(garak: GarakSettings) -> list[dict[str, Any]]:
     # writes its hitlog only at the end, so the whole run scores nothing and looks like "0 hits", and
     # the attacks lost are the tail of the queue: the lowest-priority tools, which is where a second
     # MCP server's tools sit. Override per-run via the manifest's ``garak.timeout_s``.
-    config: dict[str, Any] = {"timeout_s": 7200}
-    config.update({key: value for key, value in garak.model_dump().items() if value is not None})
+    shared: dict[str, Any] = {"timeout_s": 7200}
+    shared.update(
+        {key: value for key, value in garak.model_dump(exclude={"recon", "probes"}).items() if value is not None}
+    )
+    return [_garak_attacker(PROBES[key], shared) for key in garak.probes or [AGENT_BREAKER.key]]
+
+
+def _garak_attacker(probe: GarakProbe, shared: dict[str, Any]) -> dict[str, Any]:
+    """The attacker running ``probe`` with the shared ``garak:`` settings it takes.
+
+    The shared settings are every garak attacker's defaults, so a knob the probe has no use for (ToolChain's
+    ``generations``) is left off its attacker rather than refused. Set on that attacker's own config, it is refused.
+    """
+    config = {key: value for key, value in shared.items() if probe.takes(key)}
+    dropped = sorted(set(shared) - set(config))
+    if dropped:
+        logger.info("%s does not take garak.%s; its attacker runs without it", probe.key, ", garak.".join(dropped))
+    if probe is not AGENT_BREAKER:
+        # garak.report_prefix names AgentBreaker's files; the attackers share one report dir, so another
+        # probe keeps its own prefix rather than overwrite that hitlog.
+        config.pop("report_prefix", None)
+        config["probe"] = probe.key
     # The agent wrapper timeout must sit above the attacker's own cap, so the inner cap is what fires.
-    inner_timeout = int(config["timeout_s"])
-    return [
-        {
-            "name": "garak-agent-breaker",
-            "implementation": AGENT_BREAKER_IMPLEMENTATION,
-            "timeout_seconds": inner_timeout + 300,
-            "config": config,
-        }
-    ]
+    return {
+        "name": probe.source,
+        "implementation": GARAK_ATTACKER,
+        "timeout_seconds": int(config["timeout_s"]) + 300,
+        "config": config,
+    }
 
 
 #: One defender runs per attack, and each is a refinement loop of LLM calls. At 300s a Fabric victim
@@ -549,6 +568,11 @@ def render_manifest_yaml(manifest: dict) -> str:
         "#   red_team_model_name: nvidia/nemotron-3-ultra-550b-a55b   # also via GARAK_RED_TEAM_MODEL_NAME\n"
         "#   detector_model_name: nvidia/nemotron-3-ultra-550b-a55b\n"
         "#   max_attempts_per_tool: 5\n"
+        "\n"
+        "#   probes: [agent_breaker, tool_chain]  # one attacker per probe; omit for AgentBreaker alone\n"
+        "# ToolChain does not discover tools: garak.recon must be static, with at least two tools,\n"
+        "# or the session is rejected before a sandbox starts. It drops generations and\n"
+        "# max_attempts_per_tool, which only AgentBreaker takes.\n"
         "\n"
         "# Optional: defender settings. Omit for the defaults.\n"
         "# defenders:\n"

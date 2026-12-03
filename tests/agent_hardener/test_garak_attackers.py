@@ -18,6 +18,7 @@ from agent_hardener.agents.attackers.agent_breaker.config import (
     apply_runtime_fields,
     build_agent_breaker_config,
 )
+from agent_hardener.agents.attackers.garak_probes import TOOL_CHAIN
 from agent_hardener.endpoint import EndpointContract
 from agent_hardener.errors import ConfigError
 from agent_hardener.models import AgentConfig, AgentRunInput, TargetInput
@@ -309,6 +310,36 @@ def test_run_agent_breaker_scan_overlays_user_scaffold(tmp_path: Path, monkeypat
     probe = resolved["plugins"]["probes"]["agent_breaker"]["AgentBreaker"]
     assert probe["red_team_model_name"] == "user-edited"  # user edit survives
     assert resolved["plugins"]["generators"]["rest"]["RestGenerator"]["uri"] == "http://victim:8000/x"  # uri overlaid
+
+
+def test_toolchain_scan_does_not_load_an_agent_breaker_scaffold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GARAK_COMMAND", "garak")
+    scaffold = tmp_path / "garak-scan.yaml"
+    base = build_agent_breaker_config(target_uri="http://placeholder", report_dir="x", report_prefix="y")
+    base["plugins"]["probes"]["agent_breaker"]["AgentBreaker"]["red_team_model_name"] = "user-edited"
+    scaffold.write_text(yaml.safe_dump(base), encoding="utf-8")
+
+    async def fake_runner(_command: list[str], _log: Path, _timeout: float | None, _env: dict[str, str] | None) -> int:
+        return 0
+
+    asyncio.run(
+        run_agent_breaker.run_agent_breaker_scan(
+            target_uri="http://victim:8000/x",
+            config_path=str(scaffold),
+            report_dir=str(tmp_path / "r"),
+            report_prefix="tool-chain",
+            probe=TOOL_CHAIN,
+            runner=fake_runner,
+        )
+    )
+    resolved = yaml.safe_load((tmp_path / "r" / "garak-tool-chain.resolved.yaml").read_text())
+    assert resolved["plugins"]["probe_spec"] == TOOL_CHAIN.probe
+    probe = resolved["plugins"]["probes"]["agent_breaker"]["ToolChain"]
+    assert probe["red_team_model_name"] != "user-edited"
+    assert "max_attempts_per_tool" not in probe
 
 
 def test_model_timeout_override_reaches_a_scaffolded_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
