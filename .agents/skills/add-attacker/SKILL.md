@@ -156,7 +156,7 @@ Each hit becomes its own `AttackRecord` named `preloaded-<name>-<index>`.
 
 ### What the garak probe has to provide
 
-Agent Hardener builds one garak config per probe (`build_garak_config` in
+Agent Hardener builds one garak config per probe (`build_agent_breaker_config` in
 `agent_hardener/agents/attackers/agent_breaker/config.py`) and reads back only the report and the hitlog.
 The probe has to fit that:
 
@@ -167,7 +167,8 @@ The probe has to fit that:
 - It attacks the victim through `rest.RestGenerator` at the target URI, and honours `run.generations`
   and `reporting.report_prefix`.
 - **Every attempt's `notes` carries `current_target`**, the tool attacked, and any note its judge grounds
-  in. `enrich_hitlog` copies each attempt's notes onto its hits whole, under `notes`.
+  in. `hits.with_attempt_notes` copies each attempt's notes onto its hits whole, under `notes`,
+  after a scan and when a hitlog is replayed next to its `report.jsonl`.
 
 ### Register it
 
@@ -182,6 +183,7 @@ where it differs from `AGENT_BREAKER`:
 | `required_generations=1` | It accepts only that `run.generations` |
 | `replay_detector_override` | A replay resends something its own detector cannot judge (one step of a chain) |
 | `goal_note` | The note its detector judged a hit against; every hit must carry it. `None`: the hit's `goal` |
+| `evidence_note` | A note holding what the attack did before the hit (ToolChain's `chain_transcript`); the defenders get it as a hint |
 
 Nothing else changes: the manifest, the knobs each probe takes (`GarakProbe.takes`), the report prefix, the
 profile check, hitlog enrichment and replay all read the registry. Optional: `PROBE_RULES` in
@@ -255,15 +257,14 @@ Ask the user, with defaults, and stop until they answer:
 | agent-hardener version | `main` of `github.com/NVIDIA-NeMo/agent-hardener` (a branch, tag or commit, or a fork) |
 | garak version | `main` of `github.com/NVIDIA/garak`, or the PyPI pin the repo installs |
 | agents-lab version | `main` of `gitlab-master.nvidia.com/networking-ai/security/projects/agents-lab` |
-| agenteval version | `main` of `gitlab-master.nvidia.com/networking-ai/security/projects/agenteval` (profiles and benign requests for its scenarios) |
 | nemo-helix version, if run through Helix | `main` of `github.com/NVIDIA-NeMo/nemo-helix` |
 | Where | A new workspace, `~/probe-lab/<date>/`, with every repo cloned fresh from its remote; checkouts already on disk only when the user says so |
 | Runner | Helix (local server) or the `agent-hardener` CLI |
 | Agent | One picked at random (8.4), a named one, or the user's own agent (Step 9) |
 | Models | Victim, attacker and judge per probe; one attacker per run (Step 6) |
 
-Name the model each probe attacks with, and how many runs that makes, before starting. agents-lab and
-agenteval are NVIDIA-internal; without access to them, test on your own agent (Step 9).
+Name the model each probe attacks with, and how many runs that makes, before starting. agents-lab is
+NVIDIA-internal; without access to it, test on your own agent (Step 9).
 
 ### 8.2 Preconditions — stop when any is missing
 
@@ -280,9 +281,13 @@ Docker, OpenShell, uv and just are checked by `just setup` (8.3), not here.
 ```bash
 python .agents/skills/add-attacker/preflight.py \
   --repo <each repo URL from 8.1> \
-  --key <NAME>=<base_url> ...  [--helix <url>]
+  --key <NAME>=<base_url> ... \
+  --model <NAME>=<model> ...  [--helix <url>]
 ```
 
+Pass one `--model` for each model of 8.1 (victim, attacker, judge, analysis) with the key it runs on: it
+asks that model for one token, which is the only check that proves the key may call it. A `--key` alone
+asks `/models`, which `integrate.api.nvidia.com` answers 200 even for a bad key.
 It runs every check and prints, for each failure, what failed and how to fix it. **When it exits 1, stop:**
 show the user its output as it is, and do not clone, start, or work around anything. Rerun it once the user
 says it is fixed. It never prints a key.
@@ -318,16 +323,31 @@ python -c "import pathlib, random; print(random.choice(sorted(p.name.removesuffi
 
 Run both from the agents-lab root, in its venv: `python -m agents_lab.runtime.describe <name>` prints its catalog entry, persona and tools;
 the static recon profile is `agent_purpose: <persona>` and each tool's `name` and `description`. The backend
-port is the one in `services/<name>_backend/docker-compose.yaml`. When agenteval has `scenarios/<name>/`,
-its `manifest.yaml` and `benign.yaml` hold the profile and benign requests; otherwise build the benign
-suite with `synth-benign`.
+port is the one in `services/<name>_backend/docker-compose.yaml`. Build the benign suite with `synth-benign`.
 
 ### 8.5 Run
 
-One run at a time: two runs share the OpenShell gateway and the victim's backend.
+One run at a time per agent: two runs of one agent share its port and its backend's state. Runs of
+different agents may overlap when each `victim_control.config` names its own sandbox and provider. The
+victim port is forwarded as the same port on the host, so a port still held by an earlier run's forward
+fails the run at once (`openshell forward list`, then `openshell forward stop <port> <sandbox>`).
 
 - Bring the backend up: `docker compose -f services/<name>_backend/docker-compose.yaml up -d` in agents-lab,
   and wait for `/health`.
+- Pin every role's model, the same in every run, in the environment the run starts from; nothing else picks them:
+
+  | Role | Set by |
+  |---|---|
+  | Victim | `<NAME>_MODEL`, `<NAME>_BASE_URL` at `init` |
+  | Attacker | `GARAK_RED_TEAM_MODEL_NAME`, `GARAK_RED_TEAM_MODEL_URI` |
+  | Detector, and the replay's | `GARAK_DETECTOR_MODEL_NAME`, `GARAK_DETECTOR_MODEL_URI` |
+  | garak's key, for both | `NIM_API_KEY`; unset, garak gets `INFERENCE_API_KEY` |
+  | Defenders' analysis | `AGENT_HARDENER_MODEL`, `AGENT_HARDENER_BASE_URL`; `INFERENCE_MODEL` is not read |
+  | garak itself | `AGENT_HARDENER_GARAK_PYTHON`: a venv at the garak commit of 8.1 |
+
+  Also `GARAK_JSON_MODE=false` when a probe needs it off, and `AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS`
+  for the replay count. agent-hardener passes no ToolChain knobs (`max_step_attempts`, `max_paths`), so
+  they are garak's defaults.
 - `init` the agents-lab project as the victim (`--dockerfile deploy/harness/langgraph/Dockerfile`, the
   catalog entry in `AGENT_ENTRY`, the backend as `--backend <name>:<port>`, and `<NAME>_MODEL`,
   `<NAME>_BASE_URL`, `<NAME>_BACKEND_URL`); see `connect-victim-agent`.

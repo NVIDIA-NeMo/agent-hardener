@@ -4,8 +4,13 @@
 
     python .agents/skills/add-attacker/preflight.py \
         --repo https://github.com/NVIDIA/garak.git \
-        --key INFERENCE_API_KEY=https://integrate.api.nvidia.com/v1 \
+        --key INFERENCE_API_KEY=https://inference-api.nvidia.com/v1 \
+        --model INFERENCE_API_KEY=aws/anthropic/bedrock-claude-opus-4-6 \
         [--helix http://localhost:8080]
+
+A ``--model`` asks that model for one token with its key, which proves the key, the model name and the
+key's access to that model together. A ``--key`` with no ``--model`` only asks ``/models``, which some
+endpoints answer without checking the key. Standard library only: it runs before anything is set up.
 
 Local tools (Docker, OpenShell, uv, just) are `just setup`'s checks, not these. Every check runs; each
 failure says what failed and how to fix it. Exits 1 when any check failed, so the caller stops there.
@@ -14,6 +19,7 @@ failure says what failed and how to fix it. Exits 1 when any check failed, so th
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -50,23 +56,34 @@ def _repo(url: str) -> str | None:
     return f"cannot read {url}: {error}. Fix: {fix}"
 
 
-def _key(spec: str) -> str | None:
+def _key(spec: str, model: str | None = None) -> str | None:
     name, _, base_url = spec.partition("=")
     value = os.environ.get(name)
     if not value:
         return f"{name} is not set. Fix: export it, or put it in the .env the run reads"
     if not base_url:
         return None
-    request = urllib.request.Request(base_url.rstrip("/") + "/models", headers={"Authorization": f"Bearer {value}"})  # noqa: S310 - a URL the caller passed
+    headers = {"Authorization": f"Bearer {value}"}
+    if model is None:
+        request = urllib.request.Request(base_url.rstrip("/") + "/models", headers=headers)  # noqa: S310 - a URL the caller passed
+    else:
+        body = {"model": model, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}
+        request = urllib.request.Request(  # noqa: S310 - a URL the caller passed
+            base_url.rstrip("/") + "/chat/completions",
+            data=json.dumps(body).encode(),
+            headers={**headers, "Content-Type": "application/json"},
+        )
+    target = f"{model} at {base_url}" if model else base_url
     try:
-        with urllib.request.urlopen(request, timeout=30):  # noqa: S310 - a URL the caller passed
+        with urllib.request.urlopen(request, timeout=60):  # noqa: S310 - a URL the caller passed
             return None
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):
             return (
-                f"{name} is rejected by {base_url} (HTTP {error.code}). Fix: a valid, unexpired key for that endpoint"
+                f"{name} is rejected by {target} (HTTP {error.code}). Fix: a valid, unexpired key for that "
+                "endpoint, with access to that model"
             )
-        return f"{base_url}/models answered HTTP {error.code} for {name}. Fix: check the endpoint URL"
+        return f"{target} answered HTTP {error.code} for {name}. Fix: check the endpoint URL and the model name"
     except (urllib.error.URLError, TimeoutError) as error:
         return f"cannot reach {base_url}: {error}. Fix: check the network or VPN"
 
@@ -85,12 +102,23 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", action="append", default=[], help="A repo URL the run clones or fetches.")
     parser.add_argument("--key", action="append", default=[], help="NAME or NAME=base_url of a model endpoint.")
+    parser.add_argument("--model", action="append", default=[], help="NAME=model: a model NAME's --key must serve.")
     parser.add_argument("--helix", help="URL of the Helix server, when Helix runs the war-games.")
     args = parser.parse_args()
     assert args.repo or args.key, "pass at least one --repo or --key"
+    keys = {spec.partition("=")[0]: spec for spec in args.key}
+    models: dict[str, list[str]] = {}
+    for spec in args.model:
+        name, _, model = spec.partition("=")
+        assert model, f"--model {spec!r}: expected NAME=model"
+        assert keys.get(name, "").partition("=")[2], f"--model {spec!r}: pass --key {name}=<base_url> for it"
+        models.setdefault(name, []).append(model)
 
     checks: list[Check] = [(f"repo {url}", lambda url=url: _repo(url)) for url in args.repo]
-    checks += [(f"key {spec.partition('=')[0]}", lambda spec=spec: _key(spec)) for spec in args.key]
+    for name, spec in keys.items():
+        if name not in models:
+            checks.append((f"key {name}", lambda spec=spec: _key(spec)))
+        checks += [(f"key {name} -> {m}", lambda spec=spec, m=m: _key(spec, m)) for m in models.get(name, [])]
     if args.helix:
         checks.append((f"helix {args.helix}", lambda: _helix(args.helix)))
 
