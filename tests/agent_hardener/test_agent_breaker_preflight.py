@@ -135,4 +135,6 @@ def test_models_are_probed_only_outside_a_run_that_preflighted_them(
     agent = AgentConfig(name="garak-agent-breaker", role="attacker", config={"report_dir": str(tmp_path)})
     asyncio.run(run_agent_breaker.run(request, agent))
 
-    assert preflights == [preflight.check_model_endpoints if probed else None]
+    assert [getattr(check, "func", check) for check in preflights] == [
+        preflight.check_model_endpoints if probed else None
+    ]

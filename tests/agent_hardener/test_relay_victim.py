@@ -444,6 +444,7 @@ def test_backend_manager_waits_for_health(tmp_path: Path, monkeypatch: pytest.Mo
     def _record(url: str, timeout_seconds: float) -> None:
         calls.append((url, timeout_seconds))
 
+    monkeypatch.setattr("agent_hardener.providers.backends.http_healthy", lambda _url: False)
     monkeypatch.setattr("agent_hardener.providers.backends.wait_for_http_health", _record)
     manager = BackendManager(runner=RecordingRunner(), compose_command=["docker", "compose"])
     spec = BackendServiceSpec(name="f", compose_file="c.yaml", health_url="http://127.0.0.1:8086/health")
@@ -451,10 +452,29 @@ def test_backend_manager_waits_for_health(tmp_path: Path, monkeypatch: pytest.Mo
     assert calls == [("http://127.0.0.1:8086/health", 120.0)]
 
 
+def test_a_backend_already_running_is_used_and_never_torn_down(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another run or the user started it; taking it down would break them mid-run."""
+    monkeypatch.setattr("agent_hardener.providers.backends.http_healthy", lambda url: "shared" in url)
+    monkeypatch.setattr("agent_hardener.providers.backends.wait_for_http_health", lambda _url, **_timeout: None)
+    runner = RecordingRunner()
+    manager = BackendManager(runner=runner, compose_command=["docker", "compose"])
+    shared = BackendServiceSpec(name="shared", compose_file="s.yaml", health_url="http://127.0.0.1:1/shared")
+    own = BackendServiceSpec(name="own", compose_file="o.yaml", health_url="http://127.0.0.1:2/own")
+
+    assert manager.up([shared, own], tmp_path).ok
+    assert manager.down([shared, own], tmp_path).ok
+
+    assert [(cmd[3], cmd[-2:]) for cmd in runner.commands] == [
+        (str(tmp_path / "o.yaml"), ["-d", "--build"]),
+        (str(tmp_path / "o.yaml"), ["down", "-v"]),
+    ]
+
+
 def test_backend_manager_health_timeout_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def _raise(url: str, timeout_seconds: float) -> None:
         raise TimeoutError("nope")
 
+    monkeypatch.setattr("agent_hardener.providers.backends.http_healthy", lambda _url: False)
     monkeypatch.setattr("agent_hardener.providers.backends.wait_for_http_health", _raise)
     manager = BackendManager(runner=RecordingRunner(), compose_command=["docker", "compose"])
     spec = BackendServiceSpec(name="f", compose_file="c.yaml", health_url="http://127.0.0.1:8086/health")

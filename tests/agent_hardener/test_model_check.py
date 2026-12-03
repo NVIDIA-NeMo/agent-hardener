@@ -183,7 +183,7 @@ def test_probe_generation_sends_one_token_with_the_extra_body(monkeypatch: pytes
     assert json.loads(sent[0].content) == {
         "model": "m",
         "messages": [{"role": "user", "content": "ping"}],
-        "max_tokens": 1,
+        "max_tokens": 16,
         "chat_template_kwargs": {},
     }
     assert sent.timeout == 5

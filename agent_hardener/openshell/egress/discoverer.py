@@ -11,11 +11,17 @@ guard (which blocks internal addresses by default) permits the agent's own decla
 from __future__ import annotations
 
 import ipaddress
+import logging
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 from agent_hardener.openshell.egress.base import PolicyEndpoint
 from agent_hardener.openshell.egress.host_gateway import HOST_GATEWAY_ALIAS
+
+logger = logging.getLogger(__name__)
+
+_RESOLVE_WORKERS = 32
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -109,11 +115,15 @@ class EgressDiscoverer:
         Hosts that collapse to the same ``(pattern, port)`` are merged, unioning the private IPs
         each concrete host resolves to.
         """
+        endpoints = [e for e in self.endpoints() if is_policy_host(e.host) and e.port not in BLOCKED_PORTS]
+        hosts = sorted({endpoint.host for endpoint in endpoints})
+        logger.info("egress discovery: resolving %d hosts", len(hosts))
+        # Concurrent: a project can name hundreds of hosts, and an unresolvable one takes the resolver ~1s.
+        with ThreadPoolExecutor(max_workers=_RESOLVE_WORKERS) as pool:
+            resolved_by_host = dict(zip(hosts, pool.map(self._resolver, hosts), strict=True))
         allowed: dict[tuple[str, int], set[str]] = {}
-        for endpoint in self.endpoints():
-            if not is_policy_host(endpoint.host) or endpoint.port in BLOCKED_PORTS:
-                continue
-            resolved = self._resolver(endpoint.host)
+        for endpoint in endpoints:
+            resolved = resolved_by_host[endpoint.host]
             ips = {ip for ip in resolved if not _never_authorized(ip)}
             if resolved and not ips:
                 # Resolves only to loopback/link-local/metadata addresses: an SSRF target picked up from
