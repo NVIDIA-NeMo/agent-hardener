@@ -418,15 +418,18 @@ def test_refusal_payload_is_the_plain_reason_when_langchain_is_absent(monkeypatc
 class _Context:
     def __init__(self) -> None:
         self.registered: list[tuple[str, str, int]] = []
+        self.callbacks: dict[str, Any] = {}
 
     def register_tool_execution_intercept(self, name: str, priority: int, _callback: Any) -> None:
         self.registered.append(("tool", name, priority))
 
-    def register_llm_execution_intercept(self, name: str, priority: int, _callback: Any) -> None:
+    def register_llm_execution_intercept(self, name: str, priority: int, callback: Any) -> None:
         self.registered.append(("llm", name, priority))
+        self.callbacks["llm"] = callback
 
-    def register_llm_stream_execution_intercept(self, name: str, priority: int, _callback: Any) -> None:
+    def register_llm_stream_execution_intercept(self, name: str, priority: int, callback: Any) -> None:
         self.registered.append(("stream", name, priority))
+        self.callbacks["stream"] = callback
 
 
 def _register(config: dict[str, Any], context: _Context) -> None:
@@ -465,6 +468,31 @@ def test_register_leaves_the_latch_out_when_disabled(
     _register(plugin_config(), context)
 
     assert [(kind, name) for kind, name, _ in context.registered] == [("tool", "custom_guardrail_1")]
+
+
+def test_on_relay_0_9_the_latch_takes_its_llm_arguments_and_still_answers_a_blocked_request(
+    fake_judge: None,
+    plugin_config: Callable[..., dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    blocked: BlockedRequests,
+) -> None:
+    del fake_judge
+    monkeypatch.delattr(plugin.nemo_relay, "LlmExecutionContext")
+    context, config = _Context(), plugin_config()
+    _register(config, context)
+    llm, stream = context.callbacks["llm"], context.callbacks["stream"]
+    next_call, seen = _downstream("provider answer")
+
+    assert [len(inspect.signature(callback).parameters) for callback in (llm, stream)] == [3, 2]
+    assert asyncio.run(llm("model", _OPENAI_REQUEST, next_call)) == "provider answer"
+    assert asyncio.run(stream(_OPENAI_REQUEST, next_call)) == "provider answer"
+    assert seen == [(_OPENAI_REQUEST,), (_OPENAI_REQUEST,)]
+    blocked.mark("req-1")
+    refusal = asyncio.run(llm("model", _OPENAI_REQUEST, next_call))
+    assert (
+        refusal["choices"][0]["message"]["content"]
+        == plugin.GuardrailsComponentConfig.model_validate(config).blocked_message
+    )
 
 
 def test_register_refuses_to_start_on_a_relay_without_tool_execution_context(

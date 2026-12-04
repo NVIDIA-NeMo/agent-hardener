@@ -135,9 +135,30 @@ def _register_latch(context: PluginContext, blocked_message: str) -> None:
     The cost of registering once is that every call now asks whether its request is blocked, so the
     answer lives in :mod:`agent_hardener.relay_plugin.latch` instead of in the registration itself.
     """
+    llm, stream = _latched_llm(blocked_message), _latched_llm_stream(blocked_message)
+    if not hasattr(nemo_relay, "LlmExecutionContext"):
+        llm, stream = _relay_09_llm(llm), _relay_09_stream(stream)
     context.register_tool_execution_intercept(_LATCH_NAME, _LATCH_PRIORITY, _latched_tool(blocked_message))
-    context.register_llm_execution_intercept(_LATCH_NAME, _LATCH_PRIORITY, _latched_llm(blocked_message))
-    context.register_llm_stream_execution_intercept(_LATCH_NAME, _LATCH_PRIORITY, _latched_llm_stream(blocked_message))
+    context.register_llm_execution_intercept(_LATCH_NAME, _LATCH_PRIORITY, llm)
+    context.register_llm_stream_execution_intercept(_LATCH_NAME, _LATCH_PRIORITY, stream)
+
+
+def _relay_09_llm(intercept: Callable[..., Any]) -> Callable[..., Any]:
+    """``intercept`` as Relay 0.9 calls an LLM intercept: ``(name, request, next_call)``, with no context."""
+
+    async def relay_09(name: str, request: Any, next_call: Any) -> Any:
+        return await intercept(name, request, None, next_call)
+
+    return relay_09
+
+
+def _relay_09_stream(intercept: Callable[..., Any]) -> Callable[..., Any]:
+    """``intercept`` as Relay 0.9 calls a streaming LLM intercept: ``(request, next_call)``, with no name either."""
+
+    async def relay_09(request: Any, next_call: Any) -> Any:
+        return await intercept("", request, None, next_call)
+
+    return relay_09
 
 
 def _intercept(rail: Guardrail, judge: SafetyJudge, blocked_message: str) -> Callable[..., Any]:
