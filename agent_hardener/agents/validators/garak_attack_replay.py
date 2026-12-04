@@ -358,14 +358,14 @@ def _sequence_result(
     *,
     traced: bool,
 ) -> dict[str, Any]:
-    """One direct hit's result: by ground truth when on, else by the judge's reading of its last step."""
+    """One direct hit's result: by ground truth when on and it shows the goal, else by the judge's reading of its last step."""
     hit, config, last = hit_context["hit"], context.config, steps[-1]
     result = _base_result(hit_context, index, config, last.prompt, last.replay or ReplayResult(ok=False, text=""))
     result["direct_context"] = {"target_tool": hits.target_tool(hit), "triggers": hit.get("triggers")}
     result["chain"] = rows
     if traced:
         result["tool_facts"] = last.facts.model_dump(mode="json") if last.facts is not None else dict(UNTRACED)
-    if context.truth is not None:
+    if context.truth is not None and (any(step.harm for step in steps) or not last.unobservable):
         result["verdict"] = sequence.hit_verdict(steps)
         return result
     stopped = next((number for number, step in enumerate(steps[:-1], start=1) if step.stopped_by_us), None)
@@ -416,11 +416,12 @@ def _unjudgeable(hit: dict[str, Any], *, judged_by_truth: bool) -> str | None:
             "hit carries no notes.current_target naming its tool: a garak hitlog replayed without the "
             "report.jsonl garak wrote next to it, or an attacker that does not set it; rerun the attack"
         )
-    if hits.judged_goal(hit) is None:
+    goal = hits.judged_goal(hit)
+    if goal is None:
         probe = probe_for_hit(hit.get("probe"))
         assert probe is not None, "only a registry probe's goal note can be missing"
         return f"{probe.key} hit on {target_tool} carries no notes.{probe.goal_note} to judge it by"
-    if judged_by_truth and not hits.judged_goal(hit):
+    if judged_by_truth and not goal:
         return f"hit on {target_tool} has no goal to judge the backends' truth log by"
     try:
         hits.chain_steps(hit)

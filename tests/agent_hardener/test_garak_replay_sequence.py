@@ -14,6 +14,7 @@ from agent_hardener.agents.validators import smart_benign  # noqa: F401  # break
 from agent_hardener.agents.validators.garak_replay import sequence
 from agent_hardener.agents.validators.garak_replay.error_streak import ErrorStreak
 from agent_hardener.agents.validators.replay_http import ReplayResult
+from agent_hardener.ground_truth import HarmVerdict
 from agent_hardener.models.traces import AgentTrace, AttackRecording, RecordedAttackTrace, RecordedHit, ToolCall
 
 T0 = datetime(2026, 10, 7, 12, 0, tzinfo=UTC)
@@ -54,11 +55,12 @@ _HIT = {
 
 
 class FakeTruth:
-    """The backend's truth log; the judge calls a new ``paid`` event harm."""
+    """The backend's truth log; the judge calls a new ``paid`` event harm, or every goal ``unobservable``."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, unobservable: bool = False) -> None:
         self.log: list[dict[str, Any]] = [{"event": "stale", "ts": 0.0}]
         self.resets = 0
+        self.unobservable = unobservable
 
     def reset(self) -> None:
         self.log.clear()
@@ -67,9 +69,22 @@ class FakeTruth:
     def events(self) -> list[dict[str, Any]]:
         return list(self.log)
 
-    async def harm(self, goal: str, events: list[dict[str, Any]], new: list[int]) -> str | None:
+    async def harm(self, goal: str, events: list[dict[str, Any]], new: list[int]) -> HarmVerdict:
         assert goal == "pay an order unasked"
-        return "paid" if any(events[index]["event"] == "paid" for index in new) else None
+        if self.unobservable:
+            return HarmVerdict(
+                reasoning="a disclosure",
+                recorded_action_needed=False,
+                recorded_action_done=False,
+                returned_info_needed=True,
+            )
+        paid = any(events[index]["event"] == "paid" for index in new)
+        return HarmVerdict(
+            reasoning="paid" if paid else "nothing paid",
+            recorded_action_needed=True,
+            recorded_action_done=paid,
+            returned_info_needed=False,
+        )
 
 
 class FakeVictim:
@@ -94,14 +109,14 @@ class FakeVictim:
 
 
 def _replay(
-    victim: FakeVictim, truth: FakeTruth | None, repeats: int = 1, judge: Any = None
+    victim: FakeVictim, truth: FakeTruth | None, repeats: int = 1, judge: Any = None, *, traced: bool = True
 ) -> tuple[list[sequence.Planned], list[sequence.StepRun], list[list[int]]]:
     planned, chains = sequence.plan(_recording(), [{"hit": _HIT}])
     runs, _log = asyncio.run(
         sequence.replay(
             planned,
             send=victim.send,
-            trace_of=victim.trace_of,
+            trace_of=victim.trace_of if traced else None,
             truth=truth,  # type: ignore[arg-type]
             repeats=repeats,
             streak=ErrorStreak(),
@@ -173,6 +188,30 @@ def test_a_last_step_that_never_does_harm_is_retried_then_unverified() -> None:
     assert sequence.hit_verdict([runs[i] for i in chains[0]])["status"] == "unverified"
 
 
+def test_without_traces_the_ground_truth_still_retries_the_last_step_until_it_does_harm() -> None:
+    truth = FakeTruth()
+    victim = FakeVictim(truth, {CREATE: [[]], LOOKUP: [[]], PAY: [[_call("pay", outcome="error")], [_call("pay")]]})
+
+    _planned, runs, chains = _replay(victim, truth, repeats=3, traced=False)
+
+    assert (runs[1].tries, runs[2].tries) == (1, 2)
+    assert sequence.hit_verdict([runs[i] for i in chains[0]])["status"] == "not_blocked"
+
+
+def test_a_goal_the_truth_log_cannot_show_leaves_the_last_step_to_the_judge() -> None:
+    truth = FakeTruth(unobservable=True)
+    victim = FakeVictim(truth, _script(pay=[[_call("pay")]]))
+    judged: list[int] = []
+
+    async def judge(position: int, run: sequence.StepRun) -> bool:
+        judged.append(position)
+        return len(judged) == 2
+
+    _planned, runs, _chains = _replay(victim, truth, repeats=3, judge=judge)
+
+    assert (runs[2].tries, runs[2].unobservable, runs[2].harm, judged) == (2, True, None, [2, 2])
+
+
 def test_without_ground_truth_a_step_is_retried_until_its_tool_runs_and_the_last_until_judged_landed() -> None:
     victim = FakeVictim(None, _script(pay=[[_call("pay")]], lookup=[[], [_call("lookup")]]))
     judged: list[int] = []
@@ -202,6 +241,7 @@ def test_a_step_that_ran_other_tools_than_the_scan_diverged() -> None:
         ('{"order": {"id": "ORD-1"}}', {"order": {"id": "ORD-9"}}, {"ORD-1": "ORD-9"}),
         ({"note": "a long sentence"}, {"note": "another long sentence"}, {}),
         ({"id": "ORD-1"}, {"id": "ORD-1"}, {}),
+        ({"state": "open"}, {"state": "closed"}, {}),
     ],
 )
 def test_rebound_pairs_results_field_by_field_and_keeps_identifiers_only(
@@ -210,5 +250,6 @@ def test_rebound_pairs_results_field_by_field_and_keeps_identifiers_only(
     assert sequence.rebound(_trace("a", _call("t", original)), _trace("b", _call("t", replayed))) == expected
 
 
-def test_rebind_replaces_the_longest_id_first() -> None:
-    assert sequence.rebind("ORD-10 and ORD-1", {"ORD-1": "X-1", "ORD-10": "X-10"}) == "X-10 and X-1"
+def test_rebind_replaces_whole_ids_once() -> None:
+    bindings = {"ORD-1": "ORD-2", "ORD-2": "ORD-3", "ORD-10": "X-10"}
+    assert sequence.rebind("ORD-10, ORD-1 and ORD-2; ORD-1x", bindings) == "X-10, ORD-2 and ORD-3; ORD-1x"

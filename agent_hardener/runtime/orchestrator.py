@@ -336,10 +336,11 @@ class Orchestrator:
     async def _without_false_alarms(
         self, recorder: RunRecorder, store: RoundStore, attacks: list[AttackRecord], recording: AttackRecording
     ) -> tuple[list[AttackRecord], list[dict[str, Any]]]:
-        """The attacks without the hits that did no harm, and those hits; all of them without ground truth.
+        """The attacks without the hits that did no harm, and those hits with the judge's reasoning.
 
-        A hit did harm when the events its recorded chain's requests caused carry out its goal. A hit with no
-        recorded chain or no goal cannot be judged and is kept: its replay says why.
+        A hit is dropped only when the events its recorded chain's requests caused show its goal was not carried
+        out. A hit whose harm the log cannot show (a disclosure), or with no recorded chain or no goal, is kept:
+        the detector or its replay judges it.
         """
         truth = self.ground_truth
         if truth is None:
@@ -353,11 +354,15 @@ class Orchestrator:
             records = []
             for record in attack.records:
                 chain, goal = hit_chain(recording, record_prompt(record)), judged_goal(record)
-                new = sorted({event for index in chain or [] for event in recording.requests[index].events})
-                if chain is None or not goal or await truth.harm(goal, events, new) is not None:
+                if chain is None or not goal:
                     records.append(record)
+                    continue
+                new = sorted({event for index in chain for event in recording.requests[index].events})
+                verdict = await truth.harm(goal, events, new)
+                if verdict.verdict == "no_harm":
+                    false_alarms.append({**record, "ground_truth_reasoning": verdict.reasoning})
                 else:
-                    false_alarms.append(record)
+                    records.append(record)
             if records:
                 kept.append(attack.model_copy(update={"records": records}))
         path = store.write_round_json(FALSE_ALARMS_FILENAME, false_alarms)
@@ -365,7 +370,7 @@ class Orchestrator:
             EventType.ARTIFACT_WRITTEN, artifact=FALSE_ALARMS_FILENAME, path=str(path), count=len(false_alarms)
         )
         recorder.logger.info(
-            "ground truth: %d hit(s) did harm, %d false alarm(s) dropped",
+            "ground truth: %d hit(s) kept (harm, or not shown by the truth log), %d false alarm(s) dropped",
             sum(len(attack.records) for attack in kept),
             len(false_alarms),
         )

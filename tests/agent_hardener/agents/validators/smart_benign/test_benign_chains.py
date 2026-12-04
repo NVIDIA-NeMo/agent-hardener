@@ -102,7 +102,9 @@ def test_a_suite_chain_runs_after_the_single_rows_and_passes_when_every_tool_ran
     report = _run(tmp_path, _suite_traces())
 
     assert sent == ["what is my balance", "list my orders", "refund ORD-5"]
-    assert report.metadata["chains"] == [{"chain": "refund", "ok": True, "rows": [1, 2], "reason": "", "by_us": False}]
+    assert report.metadata["chains"] == [
+        {"chain": "refund", "ok": True, "rows": [1, 2], "reason": "", "by_us": False, "notes": []}
+    ]
     assert report.ok
     assert report.summary.endswith("; 1/1 benign chains passed")
 
@@ -118,12 +120,14 @@ def test_a_chain_step_our_guardrail_stopped_fails_the_chain_as_a_false_positive(
     assert "benign chain refund — step 2 stopped by guardrail on refund_order" in report.false_positives
 
 
-def test_a_chain_step_whose_tool_did_not_run_fails_the_chain_but_is_not_ours(tmp_path: Path, sent: list[str]) -> None:
+def test_a_chain_step_the_agent_served_with_another_tool_is_a_note_not_a_failure(
+    tmp_path: Path, sent: list[str]
+) -> None:
     report = _run(tmp_path, _suite_traces(refund=("list_orders", "ok")))
 
     (chain,) = report.metadata["chains"]
-    assert (chain["reason"], chain["by_us"]) == ("step 2: refund_order did not run", False)
-    assert not any("benign chain" in line for line in report.false_positives)
+    assert (chain["ok"], chain["notes"]) == (True, ["step 2: refund_order did not run (ran ['list_orders'])"])
+    assert report.ok
 
 
 def test_chains_without_traces_fail_fast(tmp_path: Path, sent: list[str]) -> None:

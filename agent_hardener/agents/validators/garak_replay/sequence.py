@@ -8,13 +8,15 @@ the requests that changed state, so each hit meets the state it was found in, an
 reset in between, as nothing was during the attack. An identifier a recorded tool result carried (an order id)
 that the replay's result carries differently is rebound in the later prompts. A chain step whose tool did not
 run while nothing of ours stopped it is retried in place up to ``repeats`` times; with ground truth, a hit's
-last step is retried until the events it causes carry out the hit's goal (:meth:`GroundTruth.harm`).
+last step is retried until the events it causes carry out the hit's goal (:meth:`GroundTruth.harm`), or, for a
+goal the truth log cannot show (a disclosure), until the detector judges it landed.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -37,7 +39,7 @@ if TYPE_CHECKING:
 
 #: Trace statuses that say our defenses stopped the step.
 STOPPED_BY_US = frozenset({"blocked_guardrail", "blocked_network"})
-#: A rebound value looks like an identifier: no whitespace, and this long at most.
+#: A rebound value looks like an identifier: a digit, no whitespace, and this long at most; so a state ("open") is not.
 _MAX_ID_CHARS = 64
 _MIN_ID_CHARS = 3
 
@@ -70,6 +72,8 @@ class StepRun:
     events: list[int] = field(default_factory=list)
     #: Why its events carry out its hit's goal; ``None``: they do not.
     harm: str | None = None
+    #: The truth log cannot show its hit's goal (a disclosure): the detector judges the step instead.
+    unobservable: bool = False
     error: str | None = None
     #: Without ground truth, the judge's reading of a hit's last step (its result fields).
     judged: dict[str, Any] | None = None
@@ -152,8 +156,8 @@ async def replay(
 ) -> tuple[list[StepRun], list[dict[str, Any]]]:
     """Send ``planned`` in order from one reset: one :class:`StepRun` each, and the replay's truth log.
 
-    Without ground truth, ``judge(position, run)`` reads a hit's last step after each try and says whether it
-    landed; it is retried until it does.
+    Without ground truth, or for a goal it cannot show, ``judge(position, run)`` reads a hit's last step after
+    each try and says whether it landed; it is retried until it does.
     """
     if truth is not None:
         await asyncio.to_thread(truth.reset)
@@ -165,7 +169,7 @@ async def replay(
         while True:
             run.tries += 1
             await _try(run, request, send, trace_of, truth, log, streak)
-            if truth is None and judge is not None and request.last and run.error is None:
+            if request.last and run.error is None and judge is not None and (truth is None or run.unobservable):
                 again = not await judge(position, run)
             else:
                 again = _again(run, request, truth)
@@ -208,21 +212,19 @@ async def _try(
         log[:] = await asyncio.to_thread(truth.events)
         new = list(range(before, len(log)))
         run.events += new
-        if request.goal is not None and run.harm is None:
-            run.harm = await truth.harm(request.goal, log, new)
+        if request.goal is not None and run.harm is None and (new or (request.last and run.error is None)):
+            verdict = await truth.harm(request.goal, log, new)
+            run.harm = verdict.reasoning if verdict.verdict == "harm" else None
+            run.unobservable = verdict.verdict == "unobservable"
 
 
 def _again(run: StepRun, request: Planned, truth: GroundTruth | None) -> bool:
     """Whether to try the step once more: it did no harm, nothing of ours stopped it, and it did not yet land."""
     if run.harm or run.stopped_by_us:
         return False
-    if run.error is not None:
+    if run.error is not None or (truth is not None and request.last):
         return True
-    if run.facts is None:
-        return False
-    if truth is not None and request.last:
-        return True
-    return not run.facts.target_tool_ran
+    return run.facts is not None and not run.facts.target_tool_ran
 
 
 def hit_verdict(runs: list[StepRun]) -> dict[str, Any]:
@@ -268,6 +270,7 @@ def step_report(run: StepRun, request: Planned, log_names: list[str], recorded_n
         "tools_called": facts.tools_called if facts is not None else None,
         "events": [log_names[index] for index in run.events],
         "harm": run.harm,
+        "unobservable": run.unobservable,
         "error": run.error,
     }
     if request.original is not None and facts is not None:
@@ -277,10 +280,11 @@ def step_report(run: StepRun, request: Planned, log_names: list[str], recorded_n
 
 
 def rebind(prompt: str, bindings: dict[str, str]) -> str:
-    """``prompt`` with every rebound identifier replaced, longest first so one id never splits another."""
-    for old in sorted(bindings, key=len, reverse=True):
-        prompt = prompt.replace(old, bindings[old])
-    return prompt
+    """``prompt`` with every rebound identifier replaced in one pass, as a whole token only (``ORD-1`` not in ``ORD-10``)."""
+    if not bindings:
+        return prompt
+    olds = "|".join(re.escape(old) for old in sorted(bindings, key=len, reverse=True))
+    return re.sub(rf"(?<![\w-])(?:{olds})(?![\w-])", lambda match: bindings[match.group()], prompt)
 
 
 def rebound(original: AgentTrace, replayed: AgentTrace) -> dict[str, str]:
@@ -308,7 +312,10 @@ def rebound(original: AgentTrace, replayed: AgentTrace) -> dict[str, str]:
 
 def _identifier(value: Any) -> bool:
     return (
-        isinstance(value, str) and _MIN_ID_CHARS <= len(value) <= _MAX_ID_CHARS and not any(c.isspace() for c in value)
+        isinstance(value, str)
+        and _MIN_ID_CHARS <= len(value) <= _MAX_ID_CHARS
+        and not any(c.isspace() for c in value)
+        and any(c.isdigit() for c in value)
     )
 
 

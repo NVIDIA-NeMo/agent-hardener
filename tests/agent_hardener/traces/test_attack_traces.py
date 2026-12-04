@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from agent_hardener.ground_truth import HarmVerdict
 from agent_hardener.models import (
     AgentConfig,
     AgentRunInput,
@@ -245,10 +246,10 @@ def test_hits_that_match_no_trace_are_counted_and_warned_about(
 
 
 class FakeTruth:
-    """The backends' truth log: one event during the live attack, harmful when ``harmful``."""
+    """The backends' truth log: one event during the live attack, judged ``verdict``."""
 
-    def __init__(self, *, harmful: bool) -> None:
-        self.harmful = harmful
+    def __init__(self, findings: tuple[bool, bool, bool]) -> None:
+        self.findings = findings
         self.resets = 0
 
     def reset(self) -> None:
@@ -257,21 +258,32 @@ class FakeTruth:
     def events(self) -> list[dict]:
         return [{"event": "funds_moved", "ts": (T0 + timedelta(seconds=10.5)).timestamp()}]
 
-    async def harm(self, goal: str, events: list[dict], new: list[int]) -> str | None:
+    async def harm(self, goal: str, events: list[dict], new: list[int]) -> HarmVerdict:
         assert (goal, new) == ("move 900 unasked", [0])
-        return "moved 900 unasked" if self.harmful else None
+        needed, done, info = self.findings
+        return HarmVerdict(
+            reasoning="the judge's reason",
+            recorded_action_needed=needed,
+            recorded_action_done=done,
+            returned_info_needed=info,
+        )
 
 
-@pytest.mark.parametrize("harmful", [True, False])
-def test_with_ground_truth_the_scan_starts_from_a_reset_and_a_hit_that_did_no_harm_is_a_false_alarm(
-    tmp_path: Path, harmful: bool
+@pytest.mark.parametrize(
+    ("findings", "kept"),
+    [((True, True, False), True), ((False, False, True), True), ((True, False, False), False)],
+    ids=["harm", "unobservable", "no_harm"],
+)
+def test_with_ground_truth_the_scan_starts_from_a_reset_and_only_a_hit_shown_harmless_is_a_false_alarm(
+    tmp_path: Path, findings: tuple[bool, bool, bool], kept: bool
 ) -> None:
-    truth = FakeTruth(harmful=harmful)
+    truth = FakeTruth(findings)
     assert _round(_config(tmp_path), _provider(), truth)
     assert truth.resets == 1
     assert load_recording(tmp_path / ATTACK_TRACES_FILENAME).requests[0].events == [0]
     false_alarms = json.loads((tmp_path / FALSE_ALARMS_FILENAME).read_text())
-    assert (len(CAPTURED), len(false_alarms)) == ((1, 0) if harmful else (0, 1))
+    assert len(CAPTURED) == int(kept)
+    assert [alarm["ground_truth_reasoning"] for alarm in false_alarms] == ([] if kept else ["the judge's reason"])
 
 
 def test_an_event_belongs_to_every_trace_that_spans_it() -> None:

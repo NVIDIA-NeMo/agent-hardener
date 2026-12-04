@@ -120,7 +120,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     window = await open_trace_window(ctx)
     if chains and window is None:
         raise RuntimeError(
-            f"{len(chains)} benign chain(s) need the victim's traces to tell whether their tools ran; "
+            f"{len(chains)} benign chain(s) need the victim's traces to tell whether our defenses stopped them; "
             "this target has none (a plain HTTP target with no relay-victim block)"
         )
     with quiet_warnings():
