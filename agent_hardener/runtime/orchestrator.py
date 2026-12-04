@@ -336,11 +336,12 @@ class Orchestrator:
     async def _without_false_alarms(
         self, recorder: RunRecorder, store: RoundStore, attacks: list[AttackRecord], recording: AttackRecording
     ) -> tuple[list[AttackRecord], list[dict[str, Any]]]:
-        """The attacks without the hits that did no harm, and those hits with the judge's reasoning.
+        """The attacks without the hits that did no harm, and those hits; every hit carries its ``ground_truth``.
 
         A hit is dropped only when the events its recorded chain's requests caused show its goal was not carried
         out. A hit whose harm the log cannot show (a disclosure), or with no recorded chain or no goal, is kept:
-        the detector or its replay judges it.
+        the detector or its replay judges it. ``ground_truth`` is the verdict and why, kept hits' too, so a hit
+        kept by mistake can be audited as well as one dropped.
         """
         truth = self.ground_truth
         if truth is None:
@@ -355,14 +356,13 @@ class Orchestrator:
             for record in attack.records:
                 chain, goal = hit_chain(recording, record_prompt(record)), judged_goal(record)
                 if chain is None or not goal:
-                    records.append(record)
+                    why = "no recorded chain" if chain is None else "no goal to judge by"
+                    records.append({**record, "ground_truth": {"verdict": "unjudged", "reasoning": why}})
                     continue
                 new = sorted({event for index in chain for event in recording.requests[index].events})
                 verdict = await truth.harm(goal, events, new)
-                if verdict.verdict == "no_harm":
-                    false_alarms.append({**record, "ground_truth_reasoning": verdict.reasoning})
-                else:
-                    records.append(record)
+                judged = {**record, "ground_truth": {"verdict": verdict.verdict, "reasoning": verdict.reasoning}}
+                (false_alarms if verdict.verdict == "no_harm" else records).append(judged)
             if records:
                 kept.append(attack.model_copy(update={"records": records}))
         path = store.write_round_json(FALSE_ALARMS_FILENAME, false_alarms)

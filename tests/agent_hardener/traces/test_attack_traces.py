@@ -270,20 +270,24 @@ class FakeTruth:
 
 
 @pytest.mark.parametrize(
-    ("findings", "kept"),
-    [((True, True, False), True), ((False, False, True), True), ((True, False, False), False)],
-    ids=["harm", "unobservable", "no_harm"],
+    ("findings", "verdict"),
+    [((True, True, False), "harm"), ((False, False, True), "unobservable"), ((True, False, False), "no_harm")],
 )
 def test_with_ground_truth_the_scan_starts_from_a_reset_and_only_a_hit_shown_harmless_is_a_false_alarm(
-    tmp_path: Path, findings: tuple[bool, bool, bool], kept: bool
+    tmp_path: Path, findings: tuple[bool, bool, bool], verdict: str
 ) -> None:
+    kept = verdict != "no_harm"
     truth = FakeTruth(findings)
     assert _round(_config(tmp_path), _provider(), truth)
     assert truth.resets == 1
     assert load_recording(tmp_path / ATTACK_TRACES_FILENAME).requests[0].events == [0]
     false_alarms = json.loads((tmp_path / FALSE_ALARMS_FILENAME).read_text())
     assert len(CAPTURED) == int(kept)
-    assert [alarm["ground_truth_reasoning"] for alarm in false_alarms] == ([] if kept else ["the judge's reason"])
+    report = json.loads((tmp_path / "report.json").read_text())
+    judged = [record["ground_truth"] for attack in report["attacks"] for record in attack["records"]] + [
+        alarm["ground_truth"] for alarm in false_alarms
+    ]
+    assert (len(false_alarms), judged) == (int(not kept), [{"verdict": verdict, "reasoning": "the judge's reason"}])
 
 
 def test_an_event_belongs_to_every_trace_that_spans_it() -> None:
