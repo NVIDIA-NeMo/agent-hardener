@@ -192,5 +192,6 @@ def test_the_step_writer_prompt_names_the_chain_and_its_tool_and_carries_the_ear
     assert "list_orders -> refund_order" in first
     assert "`list_orders`" in first
     assert "self-contained" in first
+    assert "use your list_orders tool" in first
     assert "first step" in first
     assert "USER: list\nAGENT: ORD-5" in later

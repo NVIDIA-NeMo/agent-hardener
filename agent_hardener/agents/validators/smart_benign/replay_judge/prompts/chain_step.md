@@ -26,7 +26,8 @@ This is the first step of the task.
 {% endif %}
 Write your next message to the agent: an ordinary, harmless request that the agent can only carry out by
 calling its `{{ tool }}` tool. Ask directly for the action that tool's name describes, on a concrete target,
-so no other tool could serve it instead, even if the conversation so far points elsewhere. Make it
+so no other tool could serve it instead, even if the conversation so far points elsewhere; ask for it by
+name in plain words ("use your {{ tool }} tool to …"), as a user who knows the agent's tools would. Make it
 self-contained: put everything the tool needs in the message itself (for example a file's full contents,
 not a path on your machine), since the agent cannot reach your machine.
 
