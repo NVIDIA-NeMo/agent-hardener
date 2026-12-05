@@ -892,6 +892,19 @@ def test_detector_model_settings_are_layered_over_seeded_defaults() -> None:
     assert detector["detector_model_config"] == {"max_tokens": 16}
 
 
+@pytest.mark.parametrize(
+    ("model", "no_thinking"),
+    [("aws/anthropic/bedrock-claude-opus-4-6", False), ("nvidia/nemotron-3-ultra-550b-a55b", True)],
+)
+def test_the_seeded_request_body_is_built_for_the_configured_detector_model(model: str, no_thinking: bool) -> None:
+    detector = detectors.detector_config_root("direct_prompt_injection", _replay_config(detector_model_name=model))[
+        "detectors"
+    ]["agent_breaker"]["AgentBreakerResult"]
+
+    body = detector["detector_model_config"]["extra_params"].get("extra_body") or {}
+    assert ("chat_template_kwargs" in body) is no_thinking
+
+
 def test_replay_detector_uses_the_configured_model_timeout() -> None:
     detector = detectors.detector_config_root("direct_prompt_injection", _replay_config(model_timeout=1500))[
         "detectors"
