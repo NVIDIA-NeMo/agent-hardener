@@ -249,6 +249,7 @@ def build_mission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> BuildMissi
                 root_dir=tmp_path, run_id=run_id, victim_policy_path=None, victim_relay_plugins_path=None
             ),
             traces=TracesConfig(),
+            ground_truth=None,
         )
         fake_backends = FakeBackends()
         lifecycles: list[FakeLifecycle] = []

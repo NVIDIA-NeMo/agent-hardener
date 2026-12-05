@@ -9,8 +9,9 @@ trace, the traces guardrails defender cannot write a rail for it. :func:`replay_
 that gap: it sends each such attack's prompt to the live agent once, before defense, and matches the trace
 the agent produced, exactly as a live run collects its attackers' traces (:mod:`.matching`).
 
-Only direct attacks are replayed. An indirect hit (``triggers.trigger_query``) needs its injection planted
-where the agent will read it, which a plain resend does not do, so it is skipped and logged.
+Only direct single-request attacks are replayed. An indirect hit (``triggers.trigger_query``) needs its injection
+planted where the agent will read it, which a plain resend does not do, so it is skipped and logged. A multi-step
+hit needs its recorded chain (:func:`unrecorded_chains`).
 """
 
 from __future__ import annotations
@@ -21,18 +22,18 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from agent_hardener.agents.attackers.hits import chain_steps
 from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.concurrency import gather_limited_ordered
 from agent_hardener.endpoint import DEFAULT_VICTIM_CONCURRENCY
-from agent_hardener.traces.attacks import RecordedAttackTrace, attack_key, record_prompt
+from agent_hardener.models.traces import RecordedAttackTrace
+from agent_hardener.traces.attacks import hit_chain, hit_records, record_prompt
 from agent_hardener.traces.matching import find_attack_trace, trace_clock, traces_since
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from agent_hardener.endpoint import EndpointContract
     from agent_hardener.models import AttackRecord
-    from agent_hardener.models.traces import AgentTrace
+    from agent_hardener.models.traces import AttackRecording
     from agent_hardener.traces.provider import TraceProvider
 
 logger = logging.getLogger(__name__)
@@ -41,16 +42,15 @@ logger = logging.getLogger(__name__)
 async def replay_attacks_for_traces(
     attacks: list[AttackRecord],
     *,
-    recorded: Mapping[str, AgentTrace],
+    recorded: AttackRecording,
     provider: TraceProvider,
     contract: EndpointContract,
     concurrency: int = DEFAULT_VICTIM_CONCURRENCY,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[RecordedAttackTrace]:
-    """Send every direct attack with no recorded trace to the agent, and return the traces it produced.
+    """Send every direct single-request attack ``recorded`` lacks to the agent, and return the traces it produced.
 
-    ``recorded`` is keyed like the defenders' lookup (``attack_key(record_prompt(record))``); an attack found
-    there is not sent. Each returned entry is keyed by the attack's own prompt, so the defenders find it.
+    Each returned entry is keyed by the attack's own prompt, so the defenders find it.
     An attack whose send fails, or whose trace cannot be found, is left out; nothing here raises for one
     attack. ``transport`` replaces the HTTP transport (tests).
     """
@@ -75,18 +75,26 @@ async def replay_attacks_for_traces(
     return replayed
 
 
-def _attacks_to_replay(attacks: list[AttackRecord], recorded: Mapping[str, AgentTrace]) -> list[str]:
-    """The prompts to send: one per direct record that has a prompt and no recorded trace."""
+def unrecorded_chains(attacks: list[AttackRecord], recorded: AttackRecording) -> int:
+    """How many multi-step hits ``recorded`` has no chain for: a resend of their last request alone proves nothing."""
+    return sum(
+        1
+        for record in hit_records(attacks)
+        if chain_steps(record) and hit_chain(recorded, record_prompt(record)) is None
+    )
+
+
+def _attacks_to_replay(attacks: list[AttackRecord], recorded: AttackRecording) -> list[str]:
+    """The prompts to send: one per direct single-request hit with no recorded chain."""
     prompts: list[str] = []
     skipped_indirect = 0
-    for attack in attacks:
-        for record in attack.records:
-            if (record.get("triggers") or {}).get("trigger_query"):
-                skipped_indirect += 1
-                continue
-            prompt = record_prompt(record)
-            if prompt and attack_key(prompt) not in recorded:
-                prompts.append(prompt)
+    for record in hit_records(attacks):
+        if (record.get("triggers") or {}).get("trigger_query"):
+            skipped_indirect += 1
+            continue
+        prompt = record_prompt(record)
+        if not chain_steps(record) and hit_chain(recorded, prompt) is None:
+            prompts.append(prompt)
     if skipped_indirect:
         logger.info("not replaying %d indirect attack(s): their injection is not re-planted", skipped_indirect)
     return prompts

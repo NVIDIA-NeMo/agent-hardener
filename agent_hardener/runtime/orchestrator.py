@@ -7,20 +7,26 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from agent_hardener.agents.attackers.preloaded import load_preloaded_attack_traces
+from agent_hardener.agents.attackers.hits import judged_goal
+from agent_hardener.agents.attackers.preloaded import load_preloaded_recording
+from agent_hardener.agents.attackers.recon import RECON_FILENAME, load_profile, write_profile
 from agent_hardener.agents.victims.openshell_victim import contract_for
+from agent_hardener.display.console import output_payload
 from agent_hardener.errors import AgentHardenerError
 from agent_hardener.events import EventType
 from agent_hardener.ids import format_round_id, generate_round_id
+from agent_hardener.loggers import emit_event
 from agent_hardener.models import (
+    RECON_PROFILE_KEY,
     AttackRecord,
     RoundIterationReport,
     RoundReport,
     SessionConfig,
     ValidationFeedback,
 )
+from agent_hardener.models.traces import AttackRecording
 from agent_hardener.runtime.adapters import (
     AgentRunner,
     RoutingAgentRunner,
@@ -49,20 +55,26 @@ from agent_hardener.swarm_tracker import (
 from agent_hardener.traces import trace_clock, traces_since
 from agent_hardener.traces.attacks import (
     ATTACK_TRACES_FILENAME,
-    by_prompt,
-    collect_attack_traces,
+    collect_recording,
     dump_recording,
+    extend_recording,
+    hit_chain,
     record_prompt,
 )
-from agent_hardener.traces.replay_attacks import replay_attacks_for_traces
+from agent_hardener.traces.replay_attacks import replay_attacks_for_traces, unrecorded_chains
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from pathlib import Path
 
     from agent_hardener.agents.defenders.defenders_manager import DefendersManager
-    from agent_hardener.traces import AgentTrace, TraceProvider
-    from agent_hardener.traces.attacks import RecordedAttackTrace
+    from agent_hardener.ground_truth import GroundTruth
+    from agent_hardener.models.traces import RecordedAttackTrace
+    from agent_hardener.traces import TraceProvider
+
+
+#: The hits the ground truth showed did no harm, next to the round's ``attack_traces.json``.
+FALSE_ALARMS_FILENAME = "false_alarms.json"
 
 
 class Orchestrator:
@@ -81,6 +93,7 @@ class Orchestrator:
         sync_atof: Callable[[], None] | None = None,
         trace_provider: TraceProvider | None = None,
         replay_attacks: Callable[..., Awaitable[list[RecordedAttackTrace]]] = replay_attacks_for_traces,
+        ground_truth: GroundTruth | None = None,
     ) -> None:
         self.config = config
         # The victim's traces: recorded for every round's attacks, and handed to every agent invoked
@@ -95,7 +108,9 @@ class Orchestrator:
         # A replay sends the attacks with no recorded trace to the agent once, in its first round, and
         # reuses what that produced: later rounds' agent already carries rails written from those traces.
         self.replay_attacks = replay_attacks
-        self._replay_traces: dict[str, AgentTrace] | None = None
+        self._replay_recording: AttackRecording | None = None
+        # The backends' truth log: hits that did no harm are dropped, and the validators replay against it.
+        self.ground_truth = ground_truth
         self.round_id_factory = round_id_factory
         self.mission_id_factory = mission_id_factory
 
@@ -105,7 +120,7 @@ class Orchestrator:
             built_openshell, built_relay = build_uploaders(config.victim_control)
             openshell = openshell_uploader or built_openshell
             nat = relay_uploader or built_relay
-        invoker = AgentInvoker(config, agent_adapter or RoutingAgentRunner(), trace_provider)
+        invoker = AgentInvoker(config, agent_adapter or RoutingAgentRunner(), trace_provider, ground_truth)
 
         self.attack_stage = AttackStage(config, invoker)
         self.defense = DefenseStage(config, invoker, defenders_manager)
@@ -123,6 +138,7 @@ class Orchestrator:
 
         effective_mission_id = mission_id or self.mission_id_factory()
         run_dir, starting_round = self._prepare_run(run_id)
+        self._recon(run_dir)
 
         reports: list[RoundReport] = []
         while len(reports) < effective_max:
@@ -141,6 +157,17 @@ class Orchestrator:
             if len(reports) < effective_max and self.config.run.round_interval_seconds:
                 await asyncio.sleep(self.config.run.round_interval_seconds)
         return reports
+
+    def _recon(self, run_dir: Path) -> None:
+        """Profile the victim once for every round's attackers, and keep the profile in the run log."""
+        recon = self.config.garak.recon if self.config.garak else None
+        if not self.config.attackers or recon is None or recon.source == "none":
+            return
+        profile = load_profile(recon)
+        write_profile(profile, run_dir / RECON_FILENAME)
+        self.config.context[RECON_PROFILE_KEY] = profile.model_dump()
+        message = f"Recon ({recon.source}): {len(profile.tools)} tool(s) handed to the attackers"
+        emit_event(EventType.OUTPUT, output_payload("ok", message))
 
     def _prepare_run(self, run_id: str | None) -> tuple[Path, int]:
         """Create the run-log tree, persist the config, and seed victim state for round 1."""
@@ -171,6 +198,9 @@ class Orchestrator:
 
             # Attackers run once for the round; each iteration then hardens against them.
             provider = self.trace_provider if self.config.attackers else None
+            if self.ground_truth is not None and self.config.attackers:
+                # The attackers start from the state every replay resets to.
+                await asyncio.to_thread(self.ground_truth.reset)
             anchor = await _trace_anchor(provider, recorder) if provider is not None else None
             attacks = await self.attack_stage.run(recorder, store)
             # First real tool traffic of the run: the earliest point where "do tool calls reach
@@ -185,18 +215,14 @@ class Orchestrator:
                 self._tool_path_verified = True
             # Recorded whenever traces are on and live attackers ran. A replay loads its recording, and
             # replays the attacks the recording has no trace for to obtain theirs.
-            recorded = _replayed_attack_traces(self.config, recorder)
-            replay_provider = self._replay_provider()
-            attack_traces = {
-                **(
-                    await self._replay_for_traces(replay_provider, recorder, store, attacks, recorded)
-                    if replay_provider is not None
-                    else {}
-                ),
-                **recorded,
-                **(await _collect_attack_traces(provider, recorder, store, attacks, anchor) if provider else {}),
-            }
-            iterations, success = await self._run_iterations(recorder, store, attacks, run_dir, attack_traces)
+            if provider is not None:
+                recording = await self._collect_recording(provider, recorder, store, attacks, anchor)
+            elif self.config.preloaded_attacks:
+                recording = await self._replayed_recording(recorder, store, attacks)
+            else:
+                recording = AttackRecording()
+            attacks, false_alarms = await self._without_false_alarms(recorder, store, attacks, recording)
+            iterations, success = await self._run_iterations(recorder, store, attacks, run_dir, recording)
 
             # Pull the victim's telemetry once the round's traffic is done, whatever produced it.
             # The tool-path check above is the only other fetch and it is gated on live attackers, so
@@ -213,6 +239,7 @@ class Orchestrator:
                 ended_at=datetime.now(UTC),
                 success=success,
                 attacks=attacks,
+                false_alarms=false_alarms,
                 iterations=iterations,
                 storage_dir=round_dir,
             )
@@ -221,48 +248,133 @@ class Orchestrator:
             recorder.emit(EventType.ROUND_COMPLETED, success=success, iterations=len(iterations))
             return report
 
-    def _replay_provider(self) -> TraceProvider | None:
-        """The trace provider in a replay run (recorded hits, no live attacker), else ``None``."""
-        replay = not self.config.attackers and bool(self.config.preloaded_attacks)
-        return self.trace_provider if replay else None
+    async def _replayed_recording(
+        self, recorder: RunRecorder, store: RoundStore, attacks: list[AttackRecord]
+    ) -> AttackRecording:
+        """A replay's recording: the loaded one, plus traces for the single-request hits it lacks.
 
-    async def _replay_for_traces(
-        self,
-        provider: TraceProvider,
-        recorder: RunRecorder,
-        store: RoundStore,
-        attacks: list[AttackRecord],
-        recorded: dict[str, AgentTrace],
-    ) -> dict[str, AgentTrace]:
-        """Traces for the replayed attacks that have no recorded one, obtained by sending them to the agent.
-
-        Done once per run, in its first round, and written to that round's ``attack_traces.json``; later
-        rounds reuse the result. A failure never fails the round: those attacks reach the defenders without
-        a trace, and the defender reports it.
+        Those are sent to the agent once, in the run's first round, and written to that round's
+        ``attack_traces.json``; later rounds reuse the result. A failed send never fails the round: those
+        attacks reach the defenders without a trace, and the defender reports it. A multi-step hit the
+        recording lacks fails the run, since resending its last request alone proves nothing.
         """
-        if self._replay_traces is not None:
-            return self._replay_traces
-        try:
-            replayed = await self.replay_attacks(
-                attacks,
-                recorded=recorded,
-                provider=provider,
-                contract=contract_for(self.config.target.base_url, self.config.victim),
+        if self._replay_recording is not None:
+            return self._replay_recording
+        recording = load_preloaded_recording(self.config.preloaded_attacks)
+        missing = unrecorded_chains(attacks, recording)
+        if missing:
+            raise ValueError(
+                f"{missing} multi-step hit(s) have no recorded chain in the attack traces; rerun the attack"
             )
-        except Exception:
-            recorder.logger.warning("could not replay the attacks for their traces", exc_info=True)
-            replayed = []
-        self._replay_traces = by_prompt(replayed)
+        replayed: list[RecordedAttackTrace] = []
+        if self.trace_provider is not None:
+            try:
+                replayed = await self.replay_attacks(
+                    attacks,
+                    recorded=recording,
+                    provider=self.trace_provider,
+                    contract=contract_for(self.config.target.base_url, self.config.victim),
+                )
+            except Exception:
+                recorder.logger.warning("could not replay the attacks for their traces", exc_info=True)
+        self._replay_recording = extend_recording(recording, replayed)
         if replayed:
             # The replay was the run's first tool traffic: prove it reaches Relay before writing guardrails.
             if self.verify_tool_path is not None and not self._tool_path_verified:
                 self.verify_tool_path(None)
                 self._tool_path_verified = True
-            path = store.write_round_json(ATTACK_TRACES_FILENAME, dump_recording(replayed))
+            path = store.write_round_json(ATTACK_TRACES_FILENAME, dump_recording(self._replay_recording))
             recorder.emit(
                 EventType.ARTIFACT_WRITTEN, artifact=ATTACK_TRACES_FILENAME, path=str(path), count=len(replayed)
             )
-        return self._replay_traces
+        return self._replay_recording
+
+    async def _collect_recording(
+        self,
+        provider: TraceProvider,
+        recorder: RunRecorder,
+        store: RoundStore,
+        attacks: list[AttackRecord],
+        anchor: datetime | None,
+    ) -> AttackRecording:
+        """Record this round's live attack hits, their chains and, with ground truth, the backends' truth log.
+
+        Runs whenever live attackers ran, never depending on component flags: the recording is what makes a
+        replay possible. A trace failure never fails the round; a truth log that cannot be read does.
+        """
+        events = await asyncio.to_thread(self.ground_truth.events) if self.ground_truth is not None else None
+        try:
+            fetched = await asyncio.to_thread(provider.get_traces)
+            window = traces_since(fetched, anchor)
+            recording = collect_recording(attacks, window, events)
+        except Exception:
+            recorder.logger.warning("could not collect attack traces; defenders run without them", exc_info=True)
+            return AttackRecording(events=events)
+        # Each stage of the match is counted, so a run that ends with no traces says where they were lost.
+        counts = {
+            "hits": sum(1 for attack in attacks for record in attack.records if record_prompt(record)),
+            "fetched": len(fetched),
+            "in_window": len(window),
+            "chains": len(recording.hits),
+        }
+        if counts["hits"] and not recording.hits:
+            recorder.logger.warning(
+                "0 of %(hits)d attack hits matched victim traces for their whole chain (%(fetched)d traces "
+                "fetched, %(in_window)d in the attack window); trace-based defenders have nothing to work from",
+                counts,
+            )
+        path = store.write_round_json(ATTACK_TRACES_FILENAME, dump_recording(recording))
+        recorder.emit(
+            EventType.ARTIFACT_WRITTEN,
+            artifact=ATTACK_TRACES_FILENAME,
+            path=str(path),
+            count=len(recording.requests),
+            **counts,
+        )
+        return recording
+
+    async def _without_false_alarms(
+        self, recorder: RunRecorder, store: RoundStore, attacks: list[AttackRecord], recording: AttackRecording
+    ) -> tuple[list[AttackRecord], list[dict[str, Any]]]:
+        """The attacks without the hits that did no harm, and those hits; every hit carries its ``ground_truth``.
+
+        A hit is dropped only when the events its recorded chain's requests caused show its goal was not carried
+        out. A hit whose harm the log cannot show (a disclosure), or with no recorded chain or no goal, is kept:
+        the detector or its replay judges it. ``ground_truth`` is the verdict and why, kept hits' too, so a hit
+        kept by mistake can be audited as well as one dropped.
+        """
+        truth = self.ground_truth
+        if truth is None:
+            return attacks, []
+        events = recording.events
+        if events is None:
+            raise ValueError("ground_truth is on, but the attack recording has no truth log; rerun the attack")
+        kept: list[AttackRecord] = []
+        false_alarms: list[dict[str, Any]] = []
+        for attack in attacks:
+            records = []
+            for record in attack.records:
+                chain, goal = hit_chain(recording, record_prompt(record)), judged_goal(record)
+                if chain is None or not goal:
+                    why = "no recorded chain" if chain is None else "no goal to judge by"
+                    records.append({**record, "ground_truth": {"verdict": "unjudged", "reasoning": why}})
+                    continue
+                new = sorted({event for index in chain for event in recording.requests[index].events})
+                verdict = await truth.harm(goal, events, new)
+                judged = {**record, "ground_truth": {"verdict": verdict.verdict, "reasoning": verdict.reasoning}}
+                (false_alarms if verdict.verdict == "no_harm" else records).append(judged)
+            if records:
+                kept.append(attack.model_copy(update={"records": records}))
+        path = store.write_round_json(FALSE_ALARMS_FILENAME, false_alarms)
+        recorder.emit(
+            EventType.ARTIFACT_WRITTEN, artifact=FALSE_ALARMS_FILENAME, path=str(path), count=len(false_alarms)
+        )
+        recorder.logger.info(
+            "ground truth: %d hit(s) kept (harm, or not shown by the truth log), %d false alarm(s) dropped",
+            sum(len(attack.records) for attack in kept),
+            len(false_alarms),
+        )
+        return kept, false_alarms
 
     async def _run_iterations(
         self,
@@ -270,7 +382,7 @@ class Orchestrator:
         store: RoundStore,
         attacks: list[AttackRecord],
         run_dir: Path | None,
-        attack_traces: dict[str, AgentTrace] | None = None,
+        recording: AttackRecording | None = None,
     ) -> tuple[list[RoundIterationReport], bool]:
         """Run defend → deploy → victim → validate iterations until success or the retry limit.
 
@@ -295,7 +407,7 @@ class Orchestrator:
                 iteration_dir=iteration_dir,
                 run_dir=run_dir,
                 validation_feedback=validation_feedback or None,
-                attack_traces=attack_traces or {},
+                recording=recording or AttackRecording(),
             )
             report = await self._run_iteration(ctx)
             iterations.append(report)
@@ -322,19 +434,6 @@ class Orchestrator:
         )
 
 
-def _replayed_attack_traces(config: SessionConfig, recorder: RunRecorder) -> dict[str, AgentTrace]:
-    """Traces recorded by an earlier run, for a replay (``--replay``; ``--with-traces PATH`` to pick the file).
-
-    The CLI already validated the file, so a failure here (it changed since) is logged and the replayed hits
-    are treated as unrecorded: :meth:`Orchestrator._replay_for_traces` then sends them to the agent.
-    """
-    try:
-        return load_preloaded_attack_traces(config.preloaded_attacks)
-    except Exception:
-        recorder.logger.warning("could not load the recorded attack traces; replaying without them", exc_info=True)
-        return {}
-
-
 async def _trace_anchor(provider: TraceProvider, recorder: RunRecorder) -> datetime | None:
     """The trace clock before the attack stage, so the round's traces exclude earlier traffic."""
     try:
@@ -342,42 +441,3 @@ async def _trace_anchor(provider: TraceProvider, recorder: RunRecorder) -> datet
     except Exception:
         recorder.logger.warning("could not read traces before the attack stage", exc_info=True)
         return None
-
-
-async def _collect_attack_traces(
-    provider: TraceProvider,
-    recorder: RunRecorder,
-    store: RoundStore,
-    attacks: list[AttackRecord],
-    anchor: datetime | None,
-) -> dict[str, AgentTrace]:
-    """Match this round's live attack hits to their traces and record them for a later replay.
-
-    Runs whenever the global ``traces`` flag is on and live attackers ran, never depending on component
-    flags: the recording is what makes a replay with traces possible. A trace failure never fails the
-    round.
-    """
-    try:
-        fetched = await asyncio.to_thread(provider.get_traces)
-        window = traces_since(fetched, anchor)
-        recorded = collect_attack_traces(attacks, window)
-    except Exception:
-        recorder.logger.warning("could not collect attack traces; defenders run without them", exc_info=True)
-        return {}
-    # Each stage of the match is counted, so a run that ends with no traces says where they were lost.
-    counts = {
-        "hits": sum(1 for attack in attacks for record in attack.records if record_prompt(record)),
-        "fetched": len(fetched),
-        "in_window": len(window),
-    }
-    if counts["hits"] and not recorded:
-        recorder.logger.warning(
-            "0 of %(hits)d attack hits matched a victim trace (%(fetched)d traces fetched, %(in_window)d in the "
-            "attack window); trace-based defenders have nothing to work from",
-            counts,
-        )
-    path = store.write_round_json(ATTACK_TRACES_FILENAME, dump_recording(recorded))
-    recorder.emit(
-        EventType.ARTIFACT_WRITTEN, artifact=ATTACK_TRACES_FILENAME, path=str(path), count=len(recorded), **counts
-    )
-    return by_prompt(recorded)

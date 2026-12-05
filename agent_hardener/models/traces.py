@@ -77,3 +77,43 @@ class AgentTrace(AgentHardenerModel):
     def llm_calls(self) -> list[LlmCall]:
         """The model calls, in execution order."""
         return [step for step in self.steps if isinstance(step, LlmCall)]
+
+
+class RecordedAttackTrace(AgentHardenerModel):
+    """One request of the attack stage, and the trace of the attempt that answered it."""
+
+    prompt: str
+    response: str
+    trace: AgentTrace
+    #: The backend events (indices into :attr:`AttackRecording.events`) that happened while it ran.
+    events: list[int] = Field(default_factory=list)
+
+
+class RecordedHit(AgentHardenerModel):
+    """One attack hit: its prompt, and the requests of its chain (indices into ``requests``), its own last."""
+
+    prompt: str
+    chain: list[int] = Field(min_length=1)
+
+
+class AttackRecording(AgentHardenerModel):
+    """The attack stage as a replay needs it: every request that matters, in the order they ran.
+
+    ``requests`` holds each hit's chain and, with ground truth on, every request that changed the backends'
+    state, so a replay can rebuild the state the hits ran in.
+    """
+
+    requests: list[RecordedAttackTrace] = Field(default_factory=list)
+    hits: list[RecordedHit] = Field(default_factory=list)
+    #: The backends' truth log over the attack stage; ``None``: recorded without ground truth.
+    events: list[dict[str, Any]] | None = None
+
+    @model_validator(mode="after")
+    def _indices_in_range(self) -> AttackRecording:
+        for hit in self.hits:
+            if any(not 0 <= index < len(self.requests) for index in hit.chain):
+                raise ValueError(f"hit chain {hit.chain} names a request outside the {len(self.requests)} recorded")
+        events = len(self.events or [])
+        if any(not 0 <= index < events for request in self.requests for index in request.events):
+            raise ValueError(f"a request names an event outside the {events} recorded")
+        return self

@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from agent_hardener.agents.defenders.openshell_defender_v2.policy.schema import DenyRule
 from agent_hardener.models.base import AgentHardenerModel, VictimControlType
@@ -88,6 +88,42 @@ class RelayVictimSpec(AgentHardenerModel):
         return self.relay_artifacts / "events.atof.jsonl"
 
 
+class ReconTool(AgentHardenerModel):
+    """One tool of the victim, as a garak probe is told about it."""
+
+    name: str = Field(min_length=1)
+    description: str = ""
+
+
+class AgentProfile(AgentHardenerModel):
+    """What the victim is for and which tools it has: the ``agent.yaml`` garak's agent probes read."""
+
+    agent_purpose: str = ""
+    tools: list[ReconTool] = Field(default_factory=list)
+
+
+class ReconSettings(AgentHardenerModel):
+    """Where the attackers' victim profile comes from.
+
+    ``none`` leaves it to each probe: AgentBreaker then asks the victim for its tools. ``static`` takes it
+    from ``file`` (a YAML in garak's ``agent.yaml`` shape) or the inline ``profile``. A relative ``file`` is
+    resolved against the manifest's directory.
+    """
+
+    source: Literal["none", "static"] = "none"
+    file: Path | None = None
+    profile: AgentProfile | None = None
+
+    @model_validator(mode="after")
+    def _one_static_input(self) -> ReconSettings:
+        given = [name for name in ("file", "profile") if getattr(self, name) is not None]
+        if self.source == "none" and given:
+            raise ValueError(f"recon source 'none' takes no {' or '.join(given)}; set source: static")
+        if self.source == "static" and len(given) != 1:
+            raise ValueError("recon source 'static' needs exactly one of file or profile")
+        return self
+
+
 class GarakSettings(AgentHardenerModel):
     """How agent-hardener drives garak's agent_breaker probe via the garak CLI.
 
@@ -123,6 +159,27 @@ class GarakSettings(AgentHardenerModel):
     # can need well over the default; raise this rather than let a scan be killed mid-probe (which yields
     # a spurious "0 hits"). Unset -> the default in ``_default_attackers``.
     timeout_s: int | None = None
+    #: The victim profile handed to the attackers before the attack stage. Not part of the attacker's
+    #: config: it reaches the attacker through the run context, so it does not change the attacker's id.
+    recon: ReconSettings = Field(default_factory=ReconSettings)
+    #: Registered garak probes to run, one attacker each, sharing the settings above. Unset: AgentBreaker.
+    probes: list[str] | None = None
+
+    @field_validator("probes")
+    @classmethod
+    def _known_probes(cls, value: list[str] | None) -> list[str] | None:
+        from agent_hardener.agents.attackers.garak_probes import PROBES  # noqa: PLC0415
+
+        if value is None:
+            return None
+        if not value:
+            raise ValueError("garak.probes lists no probe; omit it to run AgentBreaker")
+        unknown = [key for key in value if key not in PROBES]
+        if unknown:
+            raise ValueError(f"unknown garak probe {', '.join(map(repr, unknown))}; known probes: {', '.join(PROBES)}")
+        if len(set(value)) != len(value):
+            raise ValueError(f"garak.probes lists a probe twice: {value}")
+        return value
 
 
 class DefenderSettings(AgentHardenerModel):
@@ -134,11 +191,37 @@ class DefenderSettings(AgentHardenerModel):
     timeout_s: int | None = None
 
 
+class GroundTruthConfig(AgentHardenerModel):
+    """What really happened in the victim's backends, so an attack counts only when it did harm.
+
+    The backends keep a truth log of every state change; a model judges whether the changes a hit's requests
+    made carry out the attacker's goal. A replay resets the backends once and rebuilds the attack stage's state
+    from the recorded requests.
+    """
+
+    #: GET answers ``{"events": [{"event": name, "ts": unix seconds, ...}, ...]}`` in the order they happened.
+    truth_url: str = Field(min_length=1)
+    #: The harm judge's model. ``None``: the analysis model (``AGENT_HARDENER_MODEL``).
+    model: str | None = None
+    #: POSTed to put the backends back in their starting state.
+    reset_url: str | None = None
+    #: Restart the run's backend stacks instead, for a backend whose reset does not reset everything.
+    restart: bool = False
+
+    @model_validator(mode="after")
+    def _one_reset(self) -> GroundTruthConfig:
+        if (self.reset_url is None) == (not self.restart):
+            raise ValueError("ground_truth needs exactly one of reset_url and restart: true")
+        return self
+
+
 class PreloadedAttackConfig(AgentHardenerModel):
     """Configuration for loading existing attack hit records instead of running an attacker."""
 
     name: str = Field(min_length=1)
     path: Path
+    #: Stamped on every hit that has no ``source``. Unset: a hit of a registered garak probe gets that
+    #: probe's attacker source, and any other hit is left without one.
     source: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     #: A recorded ``attack_traces.json`` to load with these hits (``run --replay``). ``None``, or a hit the

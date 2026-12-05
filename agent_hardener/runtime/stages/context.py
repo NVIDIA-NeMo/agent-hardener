@@ -16,13 +16,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from agent_hardener.models.traces import AttackRecording
+
 if TYPE_CHECKING:
     from pathlib import Path
 
     from agent_hardener.models import AttackRecord, DefenderAnalysis, ValidationFeedback
     from agent_hardener.runtime.round_store import RoundStore
     from agent_hardener.runtime.run_recorder import RunRecorder
-    from agent_hardener.traces import AgentTrace
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,8 +37,8 @@ class IterationContext:
     iteration_dir: Path | None
     run_dir: Path | None
     validation_feedback: dict[str, ValidationFeedback] | None = None
-    #: This round's attack traces keyed by normalized prompt (live, or loaded by a replay with traces).
-    attack_traces: dict[str, AgentTrace] = field(default_factory=dict)
+    #: This round's attack recording (live, or loaded by a replay with traces).
+    recording: AttackRecording = field(default_factory=AttackRecording)
 
 
 @dataclass(frozen=True, slots=True)

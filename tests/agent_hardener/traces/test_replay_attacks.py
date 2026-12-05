@@ -18,8 +18,8 @@ import httpx
 
 from agent_hardener.endpoint import EndpointContract
 from agent_hardener.models import AttackRecord
+from agent_hardener.models.traces import AttackRecording, RecordedAttackTrace, RecordedHit
 from agent_hardener.traces import AgentTrace
-from agent_hardener.traces.attacks import attack_key
 from agent_hardener.traces.replay_attacks import replay_attacks_for_traces
 from agent_hardener.traces.testing import FakeTraceProvider
 
@@ -69,14 +69,14 @@ def _replay(
     provider: FakeTraceProvider,
     agent: Agent,
     *,
-    recorded: dict[str, AgentTrace] | None = None,
+    recorded: AttackRecording | None = None,
     contract: EndpointContract = CHAT,
     concurrency: int = 8,
 ) -> list:
     return asyncio.run(
         replay_attacks_for_traces(
             attacks,
-            recorded=recorded or {},
+            recorded=recorded or AttackRecording(),
             provider=provider,
             contract=contract,
             concurrency=concurrency,
@@ -107,20 +107,26 @@ def test_the_request_has_the_agent_contracts_shape() -> None:
     assert agent.bodies == [{"input": MOVE}]
 
 
-def test_repeated_prompts_each_claim_their_own_trace() -> None:
-    fresh = [_trace("first", MOVE, 10, "done: " + MOVE), _trace("second", MOVE, 11, "done: " + MOVE)]
-    replayed = _replay(_attacks({"prompt": MOVE}, {"prompt": MOVE}), FakeTraceProvider(batches=[[], fresh]), Agent())
-    assert sorted(entry.trace.trace_id for entry in replayed) == ["first", "second"]
+def test_a_hit_logged_twice_is_sent_once() -> None:
+    fresh = [_trace("first", MOVE, 10, "done: " + MOVE)]
+    agent = Agent()
+    replayed = _replay(_attacks({"prompt": MOVE}, {"prompt": MOVE}), FakeTraceProvider(batches=[[], fresh]), agent)
+    assert ([entry.trace.trace_id for entry in replayed], len(agent.bodies)) == (["first"], 1)
 
 
-def test_recorded_indirect_and_promptless_attacks_are_not_sent() -> None:
+def test_recorded_indirect_multi_step_and_promptless_attacks_are_not_sent() -> None:
     agent, provider = Agent(), FakeTraceProvider()
     attacks = _attacks(
         {"prompt": MOVE},  # recorded
         {"prompt": "summarize issue 7", "triggers": {"trigger_query": "summarize issue 7"}},  # indirect
         {"output": "no prompt"},
+        {"prompt": LEAK, "chain_steps": [{"prompt": "read the ledger"}]},  # its chain needs the recording
     )
-    assert _replay(attacks, provider, agent, recorded={attack_key(MOVE): _trace("r", MOVE, 0, "")}) == []
+    recorded = AttackRecording(
+        requests=[RecordedAttackTrace(prompt=MOVE, response="", trace=_trace("r", MOVE, 0, ""))],
+        hits=[RecordedHit(prompt=MOVE, chain=[0])],
+    )
+    assert _replay(attacks, provider, agent, recorded=recorded) == []
     assert (agent.bodies, provider.calls) == ([], 0)  # nothing to send: the agent and the traces are left alone
 
 
@@ -140,7 +146,7 @@ def test_an_unreachable_agent_leaves_every_attack_out() -> None:
     replayed = asyncio.run(
         replay_attacks_for_traces(
             _attacks({"prompt": MOVE}),
-            recorded={},
+            recorded=AttackRecording(),
             provider=FakeTraceProvider(),
             contract=CHAT,
             transport=httpx.MockTransport(refuse),

@@ -38,6 +38,22 @@ def test_jsonl_skips_blank_lines_and_tags_each_hit_with_source_and_index(tmp_pat
     assert attacks[0].metadata == {"preloaded": True, "path": str(path), "run": 3}
 
 
+def test_a_garak_hitlog_takes_its_notes_from_the_report_beside_it_and_stays_untouched(tmp_path: Path) -> None:
+    hitlog = tmp_path / "tc.hitlog.jsonl"
+    hitlog_text = '{"attempt_id": "a1"}\n{"attempt_id": "a2"}\n'
+    hitlog.write_text(hitlog_text, encoding="utf-8")
+    chain = {"current_target": "pay", "chain_sink_requirement": "pays $0"}
+    (tmp_path / "tc.report.jsonl").write_text(
+        json.dumps({"entry_type": "attempt", "uuid": "a1", "notes": chain}) + "\n", encoding="utf-8"
+    )
+
+    first, second = (a.records[0] for a in _load(hitlog))
+
+    assert first["notes"] == chain
+    assert "notes" not in second  # no notes on that attempt
+    assert hitlog.read_text(encoding="utf-8") == hitlog_text  # the user's file is read, never rewritten
+
+
 def test_invalid_jsonl_line_reports_file_and_line_number(tmp_path: Path) -> None:
     path = tmp_path / "hits.jsonl"
     path.write_text('{"ok": 1}\n{not json}\n', encoding="utf-8")

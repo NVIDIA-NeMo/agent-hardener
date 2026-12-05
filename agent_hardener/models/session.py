@@ -12,7 +12,7 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from agent_hardener.models.agent import AgentConfig, TargetInput
 from agent_hardener.models.base import AgentHardenerModel, AgentRole
-from agent_hardener.models.infra import GarakSettings, PreloadedAttackConfig, VictimControlConfig
+from agent_hardener.models.infra import GarakSettings, GroundTruthConfig, PreloadedAttackConfig, VictimControlConfig
 
 
 class StorageConfig(AgentHardenerModel):
@@ -75,6 +75,8 @@ class SessionConfig(AgentHardenerModel):
     victim_control: VictimControlConfig = Field(default_factory=VictimControlConfig)
     traces: TracesConfig = Field(default_factory=TracesConfig)
     garak: GarakSettings | None = None
+    #: The backends' truth log, to judge hits by. ``None``: hits are judged by the detector and the traces alone.
+    ground_truth: GroundTruthConfig | None = None
     target: TargetInput
     context: dict[str, Any] = Field(default_factory=dict)
     # Explicit benign-suite CSV to use as-is (skips synthesis). Set by `run --benign-suite <path>`.
@@ -124,6 +126,8 @@ class SessionConfig(AgentHardenerModel):
             if agent.config.get("kind") != "benign":
                 msg = "benign_validators must have config kind 'benign'"
                 raise ValueError(msg)
+        _require_profiles(self)
+        _match_listed_probes(self)
         return self
 
     @field_validator("storage")
@@ -160,6 +164,61 @@ class SessionConfig(AgentHardenerModel):
         if value is None or base_dir is None or value.is_absolute():
             return value
         return Path(base_dir) / value
+
+    @field_validator("garak")
+    @classmethod
+    def resolve_recon_file(cls, value: GarakSettings | None, info: ValidationInfo) -> GarakSettings | None:
+        base_dir = info.context.get("base_dir") if info.context else None
+        recon_file = value.recon.file if value is not None else None
+        if value is None or recon_file is None or base_dir is None or recon_file.is_absolute():
+            return value
+        return value.model_copy(update={"recon": value.recon.model_copy(update={"file": Path(base_dir) / recon_file})})
+
+
+def _match_listed_probes(session: SessionConfig) -> None:
+    """Reject ``garak.probes`` that the attackers do not run: the list builds them only from a manifest.
+
+    A full config or ``overrides.attackers`` writes the attackers itself, and the list must then agree with
+    them rather than be ignored.
+    """
+    from agent_hardener.agents.attackers.garak_probes import probe_for_attacker  # noqa: PLC0415
+
+    listed = session.garak.probes if session.garak is not None else None
+    if listed is None:
+        return
+    running = [
+        probe.key for a in session.attackers if (probe := probe_for_attacker(a.implementation, a.config)) is not None
+    ]
+    if sorted(running) != sorted(listed):
+        raise ValueError(f"garak.probes lists {listed}, but the garak attackers run {running}")
+
+
+def _require_profiles(session: SessionConfig) -> None:
+    """Reject a probe that cannot discover tools before a sandbox is started for it.
+
+    AgentBreaker discovers its own tools, so a missing profile is its normal path. ToolChain reads
+    the profile it is given and stops when that profile has fewer tools than it can chain.
+    """
+    from agent_hardener.agents.attackers.garak_probes import probe_for_attacker  # noqa: PLC0415
+    from agent_hardener.agents.attackers.recon import load_profile  # noqa: PLC0415
+
+    recon = session.garak.recon if session.garak is not None else None
+    for attacker in session.attackers:
+        probe = probe_for_attacker(attacker.implementation, attacker.config)
+        if probe is None or not probe.requires_profile:
+            continue
+        if recon is None or recon.source != "static":
+            raise ValueError(
+                f"attacker {attacker.name!r} runs {probe.key}, which does not discover tools; "
+                "set garak.recon.source to static and give it a file or a profile with at least "
+                f"{probe.min_tools} tools"
+            )
+        profile = load_profile(recon)
+        if len(profile.tools) < probe.min_tools:
+            raise ValueError(
+                f"attacker {attacker.name!r} runs {probe.key}, which needs at least {probe.min_tools} "
+                f"tools in the recon profile, got {len(profile.tools)}"
+            )
 
 
 def _validate_agent_roles(agents: list[AgentConfig], role: AgentRole, section: str) -> list[AgentConfig]:

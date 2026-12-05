@@ -43,6 +43,7 @@ from agent_hardener.runtime.agent_loader import load_run_callable
 from agent_hardener.runtime.stages.context import DefenseResult
 from agent_hardener.storage import to_jsonable
 from agent_hardener.swarm_tracker import benign_profiles_dir, current_victim_file, deployed_victim_file
+from agent_hardener.traces.attacks import by_prompt
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -107,7 +108,7 @@ class DefenseStage:
             benign_requests=self._load_benign_requests(),
             available_defenders=self.config.defenders,
             relay_victim_spec=self._relay_victim_spec(),
-            attack_traces=ctx.attack_traces,
+            attack_traces=by_prompt(ctx.recording),
         )
         phase_started_at = perf_counter()
         recorder.emit(

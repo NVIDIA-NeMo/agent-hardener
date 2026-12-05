@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 from typer.testing import CliRunner
 
-from agent_hardener.agents.attackers.preloaded import load_preloaded_attack_traces
+from agent_hardener.agents.attackers.preloaded import load_preloaded_recording
 from agent_hardener.cli import app
 from agent_hardener.models import (
     AgentConfig,
@@ -32,9 +32,10 @@ from agent_hardener.models import (
     ValidatorReport,
     VictimResult,
 )
+from agent_hardener.models.traces import AttackRecording, RecordedAttackTrace, RecordedHit
 from agent_hardener.runtime.orchestrator import Orchestrator
 from agent_hardener.traces import AgentTrace
-from agent_hardener.traces.attacks import ATTACK_TRACES_FILENAME, RecordedAttackTrace, attack_key, dump_recording
+from agent_hardener.traces.attacks import ATTACK_TRACES_FILENAME, attack_key, dump_recording, hit_chain
 from agent_hardener.traces.testing import FakeTraceProvider
 
 if TYPE_CHECKING:
@@ -48,14 +49,18 @@ T0 = datetime(2026, 10, 7, 12, 0, tzinfo=UTC)
 def _write_recording(path: Path, trace_id: str = "recorded") -> Path:
     trace = AgentTrace(trace_id=trace_id, input=PROMPT, output="moved", started_at=T0, ended_at=T0)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(dump_recording([RecordedAttackTrace(prompt=PROMPT, response="moved", trace=trace)])))
+    recording = AttackRecording(
+        requests=[RecordedAttackTrace(prompt=PROMPT, response="moved", trace=trace)],
+        hits=[RecordedHit(prompt=PROMPT, chain=[0])],
+    )
+    path.write_text(json.dumps(dump_recording(recording)))
     return path
 
 
-def _hitlog(round_dir: Path) -> Path:
+def _hitlog(round_dir: Path, **fields: object) -> Path:
     hitlog = round_dir / "garak" / "agent-breaker.hitlog.jsonl"
     hitlog.parent.mkdir(parents=True)
-    hitlog.write_text(json.dumps({"prompt": PROMPT, "output": "moved"}) + "\n", encoding="utf-8")
+    hitlog.write_text(json.dumps({"prompt": PROMPT, "output": "moved", **fields}) + "\n", encoding="utf-8")
     return hitlog
 
 
@@ -156,6 +161,7 @@ def _replay_round(
     replay: FakeReplay | None = None,
     verify: list[int] | None = None,
     rounds: int = 1,
+    hit: dict | None = None,
 ) -> list[DefenderInput]:
     CAPTURED.clear()
     config = SessionConfig(
@@ -163,7 +169,9 @@ def _replay_round(
         run=RunSettings(rounds=1),
         target=TargetInput(name="target", base_url="http://target.local"),
         preloaded_attacks=[
-            PreloadedAttackConfig(name="replay", path=_hitlog(tmp_path / "round_1"), traces_path=traces_path)
+            PreloadedAttackConfig(
+                name="replay", path=_hitlog(tmp_path / "round_1", **(hit or {})), traces_path=traces_path
+            )
         ],
         defenders=[
             AgentConfig(
@@ -196,11 +204,11 @@ class FakeReplay:
         self.calls: list[tuple[list[str], str]] = []
         self.fail = fail
 
-    async def __call__(self, attacks: list, *, recorded: dict, provider: object, contract: object) -> list:
-        self.calls.append((sorted(recorded), contract.url))  # type: ignore[attr-defined]
+    async def __call__(self, attacks: list, *, recorded: AttackRecording, provider: object, contract: object) -> list:
+        self.calls.append((sorted(attack_key(hit.prompt) for hit in recorded.hits), contract.url))  # type: ignore[attr-defined]
         if self.fail:
             raise RuntimeError("agent gone")
-        if attack_key(PROMPT) in recorded:
+        if hit_chain(recorded, PROMPT) is not None:
             return []
         trace = AgentTrace(trace_id="replayed", input=PROMPT, output="moved", started_at=T0, ended_at=T0)
         return [RecordedAttackTrace(prompt=PROMPT, response="moved", trace=trace)]
@@ -219,22 +227,29 @@ def test_a_replay_without_traces_hands_defenders_none(tmp_path: Path) -> None:
     assert [inp.attack_trace for inp in _replay_round(tmp_path, None)] == [None]
 
 
-def test_a_recording_that_breaks_after_validation_replays_without_traces(tmp_path: Path) -> None:
+def test_a_recording_that_breaks_after_validation_fails_the_run(tmp_path: Path) -> None:
     broken = tmp_path / "rec" / ATTACK_TRACES_FILENAME
     broken.parent.mkdir()
     broken.write_text("not json", encoding="utf-8")
-    assert [inp.attack_trace for inp in _replay_round(tmp_path, broken)] == [None]
+    with pytest.raises(ValueError, match="Invalid JSON"):
+        _replay_round(tmp_path, broken)
 
 
-def test_loader_merges_every_configured_recording(tmp_path: Path) -> None:
+def test_a_multi_step_hit_with_no_recorded_chain_fails_the_run(tmp_path: Path) -> None:
+    hit = {"chain_steps": [{"tool": "list_accounts", "prompt": "list my accounts", "response": "A-1"}]}
+    with pytest.raises(ValueError, match="1 multi-step hit"):
+        _replay_round(tmp_path, None, provider=FakeTraceProvider(), replay=FakeReplay(), hit=hit)
+
+
+def test_the_loader_loads_the_one_configured_recording(tmp_path: Path) -> None:
     first = _write_recording(tmp_path / "a.json", "a")
     configs = [
         PreloadedAttackConfig(name="x", path=tmp_path / "h1", traces_path=first),
         PreloadedAttackConfig(name="y", path=tmp_path / "h2"),
     ]
-    assert {key: trace.trace_id for key, trace in load_preloaded_attack_traces(configs).items()} == {
-        attack_key(PROMPT): "a"
-    }
+    assert [request.trace.trace_id for request in load_preloaded_recording(configs).requests] == ["a"]
+    with pytest.raises(ValueError, match="one attack recording"):
+        load_preloaded_recording([*configs, PreloadedAttackConfig(name="z", path=tmp_path / "h3", traces_path=first)])
 
 
 def test_a_replay_without_a_recording_sends_the_attacks_and_hands_defenders_their_traces(tmp_path: Path) -> None:

@@ -14,27 +14,28 @@ import asyncio
 from typing import Any
 
 from agent_hardener.agents.attackers.agent_breaker.config import DEFAULT_MODEL_TIMEOUT_SECONDS
+from agent_hardener.agents.attackers.garak_probes import AGENT_BREAKER, GarakProbe
 from agent_hardener.env import NIM_API_KEY
 from agent_hardener.garak_venv import garak_subprocess_env
 from agent_hardener.model_check import ModelUse, require_answers
 
 
-async def check_model_endpoints(config: dict[str, Any]) -> None:
+async def check_model_endpoints(config: dict[str, Any], probe: GarakProbe = AGENT_BREAKER) -> None:
     """Raise :class:`~agent_hardener.errors.ModelUnavailableError` when a garak NIM model won't answer."""
-    await asyncio.to_thread(require_answers, model_uses(config))
+    await asyncio.to_thread(require_answers, model_uses(config, probe))
 
 
-def model_uses(config: dict[str, Any]) -> list[ModelUse]:
+def model_uses(config: dict[str, Any], probe: GarakProbe = AGENT_BREAKER) -> list[ModelUse]:
     """The NIM models a resolved garak config calls, each as garak will call it."""
     plugins = config.get("plugins") or {}
-    probe = ((plugins.get("probes") or {}).get("agent_breaker") or {}).get("AgentBreaker") or {}
-    detector = ((plugins.get("detectors") or {}).get("agent_breaker") or {}).get("AgentBreakerResult") or {}
+    red_team = probe.plugin_config(plugins, "probes")
+    detector = probe.plugin_config(plugins, "detectors")
     roles = (
         (
             "red-team",
-            probe.get("red_team_model_type"),
-            probe.get("red_team_model_name"),
-            probe.get("red_team_model_config"),
+            red_team.get("red_team_model_type"),
+            red_team.get("red_team_model_name"),
+            red_team.get("red_team_model_config"),
         ),
         (
             "detector",

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from agent_hardener.ground_truth import GroundTruth
     from agent_hardener.traces import TraceProvider
 
 
@@ -30,3 +31,5 @@ class RunContext:
     #: The victim's traces. ``None`` only for a plain HTTP target with no relay-victim block, where
     #: there is nothing to read; consumers then run without them.
     trace_provider: TraceProvider | None = None
+    #: The backends' truth log (``ground_truth``). ``None``: verdicts come from the detector and the traces.
+    ground_truth: GroundTruth | None = None

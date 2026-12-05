@@ -19,7 +19,7 @@ from pydantic import Field
 from agent_hardener.models.agent import AgentConfig, TargetInput
 from agent_hardener.models.base import AgentHardenerModel, ValidatorKind
 from agent_hardener.models.infra import RelayVictimSpec
-from agent_hardener.models.traces import AgentTrace
+from agent_hardener.models.traces import AgentTrace, AttackRecording
 
 
 class Artifact(AgentHardenerModel):
@@ -67,6 +67,9 @@ class DefenderInput(AgentHardenerModel):
     attack_prompt: str
     agent_response: str
     attacked_tool: str
+    #: Hints from the attacker, not facts: what the hit was judged against, and what the attack did before it.
+    attack_goal: str = ""
+    attack_prior_steps: str = ""
     benign_requests: list[str] = Field(default_factory=list)
     #: The same requests with the tool each exercises and its label, for defenders that work per tool.
     benign_suite: list[BenignRequest] = Field(default_factory=list)
@@ -189,6 +192,10 @@ ARTIFACT_DIR_KEY = "artifact_dir"
 # from the run's initial (inferred) policy so the defender starts from it rather than an empty document.
 CURRENT_POLICY_KEY = "current_policy"
 
+# Well-known context key carrying the victim profile recon produced (an ``AgentProfile`` dumped to a dict),
+# set once per run before the attack stage. Absent: each garak probe finds the victim's tools itself.
+RECON_PROFILE_KEY = "recon_profile"
+
 
 class AgentRunInput(AgentHardenerModel):
     """Standard POST /run input for all wrapper services."""
@@ -204,6 +211,8 @@ class AgentRunInput(AgentHardenerModel):
     policy_patches: list[dict[str, Any]] = Field(default_factory=list)
     victim_result: VictimResult | None = None
     validator_kind: ValidatorKind | None = None
+    #: The round's attack recording, which the attack validator replays in order and the benign one mirrors.
+    attack_recording: AttackRecording = Field(default_factory=AttackRecording)
 
 
 # Union of every normalized agent output; the concrete type is chosen by the agent's role.

@@ -109,7 +109,6 @@ def _resolve_replay(replay: str | None, session_config: SessionConfig, with_trac
                 PreloadedAttackConfig(
                     name=preload_name,
                     path=hitlog_path.resolve(),
-                    source="garak-agent-breaker",
                     traces_path=traces_path,
                 )
             ],
@@ -140,11 +139,11 @@ def _resolve_replay_traces(with_traces: str | None, hitlog_path: Path) -> Path |
         fail(f"Attack traces not found: {path}.")
         raise typer.Exit(1)
     try:
-        count = len(load_recording(path))
+        count = len(load_recording(path).hits)
     except ValueError as exc:
-        fail(f"Not a valid attack traces file: {path} ({exc.__class__.__name__})")
+        fail(f"Not a valid attack traces file: {path} ({str(exc)[:300]})")
         raise typer.Exit(1) from exc
-    ok(f"Replaying with {count} recorded attack trace(s) from {path}", markup=False)
+    ok(f"Replaying with {count} recorded attack chain(s) from {path}", markup=False)
     return path
 
 
