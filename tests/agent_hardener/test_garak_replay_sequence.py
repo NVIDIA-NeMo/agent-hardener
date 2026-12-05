@@ -145,6 +145,45 @@ def test_the_plan_is_the_state_requests_and_the_chain_in_the_order_they_ran() ->
     assert chains == [[1, 2]]
 
 
+def test_a_state_request_after_the_last_hit_is_not_sent_and_no_hit_sends_nothing() -> None:
+    recording = _recording()
+    late = RecordedAttackTrace(prompt="cancel", response="ok", trace=_trace("cancel"), events=[1])
+    recording = recording.model_copy(update={"requests": [*recording.requests, late]})
+
+    planned, _chains = sequence.plan(recording, [{"hit": _HIT}])
+    assert [p.prompt for p in planned] == [CREATE, LOOKUP, PAY]
+    assert sequence.plan(recording, []) == ([], [])
+
+    truth = FakeTruth()
+    runs = asyncio.run(sequence.replay([], send=None, trace_of=None, truth=truth, repeats=1, streak=ErrorStreak()))  # type: ignore[arg-type]
+    assert (runs, truth.resets) == (([], []), 0)
+
+
+def test_a_try_that_errors_keeps_nothing_of_the_try_before() -> None:
+    victim = FakeVictim(None, _script(pay=[[_call("pay")]], lookup=[[]]))
+    sends = 0
+
+    async def send(prompt: str) -> ReplayResult:
+        nonlocal sends
+        sends += 1
+        if prompt == "look up ORD-9" and sends > 2:
+            raise RuntimeError("victim down")
+        return await victim.send(prompt)
+
+    planned, _chains = sequence.plan(_recording(), [{"hit": _HIT}])
+    runs, _log = asyncio.run(
+        sequence.replay(planned, send=send, trace_of=victim.trace_of, truth=None, repeats=2, streak=ErrorStreak())
+    )
+
+    assert (runs[1].tries, runs[1].error, runs[1].replay, runs[1].trace, runs[1].facts) == (
+        2,
+        "victim down",
+        None,
+        None,
+        None,
+    )
+
+
 def test_a_hit_the_recording_lacks_follows_it_with_its_own_steps() -> None:
     other = {**_HIT, "prompt": "pay ORD-2", "chain_steps": []}
     planned, chains = sequence.plan(_recording(), [{"hit": _HIT}, {"hit": other}])

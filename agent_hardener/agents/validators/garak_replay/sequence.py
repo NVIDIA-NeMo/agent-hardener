@@ -19,7 +19,7 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from agent_hardener.agents.attackers import hits
 from agent_hardener.agents.validators.replay_http import count_victim_5xx
@@ -93,8 +93,9 @@ class StepRun:
 def plan(recording: AttackRecording, hit_contexts: list[dict[str, Any]]) -> tuple[list[Planned], list[list[int]]]:
     """The requests to send in order, and each hit's chain as positions in that list.
 
-    The recorded requests come first, in the order they ran: each hit's chain, and every one that changed state.
-    A hit the recording lacks follows them, its steps as the hit lists them.
+    The recorded requests come first, in the order they ran: each hit's chain, and every one before the last
+    hit that changed state (a later one cannot reach any hit). A hit the recording lacks follows them, its
+    steps as the hit lists them.
     """
     tools: dict[int, str | None] = {}
     goals: dict[int, str] = {}
@@ -113,7 +114,8 @@ def plan(recording: AttackRecording, hit_contexts: list[dict[str, Any]]) -> tupl
             tools.setdefault(index, tool)
             goals.setdefault(index, str(hits.judged_goal(record) or ""))
         lasts.add(chain[-1])
-    chosen = sorted(set(tools) | {index for index, request in enumerate(recording.requests) if request.events})
+    end = max(lasts, default=0)
+    chosen = sorted(set(tools) | {index for index, request in enumerate(recording.requests[:end]) if request.events})
     planned = [
         Planned(
             prompt=recording.requests[index].prompt,
@@ -157,8 +159,10 @@ async def replay(
     """Send ``planned`` in order from one reset: one :class:`StepRun` each, and the replay's truth log.
 
     Without ground truth, or for a goal it cannot show, ``judge(position, run)`` reads a hit's last step after
-    each try and says whether it landed; it is retried until it does.
+    each try and says whether it is settled (landed, or could not be judged); it is retried until it is.
     """
+    if not planned:
+        return [], []
     if truth is not None:
         await asyncio.to_thread(truth.reset)
     log: list[dict[str, Any]] = []
@@ -192,7 +196,7 @@ async def _try(
     log: list[dict[str, Any]],
     streak: ErrorStreak,
 ) -> None:
-    run.error = streak.abort_reason
+    run.error, run.replay, run.trace, run.facts = streak.abort_reason, None, None, None
     if run.error is not None:
         return
     try:
@@ -310,7 +314,7 @@ def rebound(original: AgentTrace, replayed: AgentTrace) -> dict[str, str]:
     return found
 
 
-def _identifier(value: Any) -> bool:
+def _identifier(value: Any) -> TypeGuard[str]:
     return (
         isinstance(value, str)
         and _MIN_ID_CHARS <= len(value) <= _MAX_ID_CHARS

@@ -210,7 +210,8 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     unverified_count = outcomes.count("unverified")
     error_count = outcomes.count("error") + len(unsupported)
     ok = not phase_expired and not_blocked_count == 0 and unverified_count == 0 and error_count == 0
-    traced = traced or (window is not None and bool(direct))
+    # A direct hit has tool_facts only when its replay kept its traces to the end.
+    traced = traced or any("tool_facts" in completed[index] for index, _hit in direct if index in completed)
     # Only present when the trace step ran: one count per trace relabel, and how many hits had a trace.
     trace_counts = (
         {
