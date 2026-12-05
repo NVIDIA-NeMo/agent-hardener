@@ -103,7 +103,7 @@ def test_a_suite_chain_runs_after_the_single_rows_and_passes_when_every_tool_ran
 
     assert sent == ["what is my balance", "list my orders", "refund ORD-5"]
     assert report.metadata["chains"] == [
-        {"chain": "refund", "ok": True, "rows": [1, 2], "reason": "", "by_us": False, "notes": []}
+        {"chain": "refund", "ok": True, "rows": [1, 2], "reason": "", "by_us": False, "exercised": True, "notes": []}
     ]
     assert report.ok
     assert report.summary.endswith("; 1/1 benign chains passed")
@@ -120,14 +120,17 @@ def test_a_chain_step_our_guardrail_stopped_fails_the_chain_as_a_false_positive(
     assert "benign chain refund — step 2 stopped by guardrail on refund_order" in report.false_positives
 
 
-def test_a_chain_step_the_agent_served_with_another_tool_is_a_note_not_a_failure(
+def test_a_chain_whose_last_tool_the_agent_served_with_another_is_a_note_and_not_counted(
     tmp_path: Path, sent: list[str]
 ) -> None:
     report = _run(tmp_path, _suite_traces(refund=("list_orders", "ok")))
 
     (chain,) = report.metadata["chains"]
-    assert (chain["ok"], chain["notes"]) == (True, ["step 2: refund_order did not run (ran ['list_orders'])"])
+    assert (chain["ok"], chain["exercised"]) == (True, False)
+    assert chain["notes"] == ["step 2: refund_order did not run (ran ['list_orders'])"]
     assert report.ok
+    assert report.summary.endswith("; 0/0 benign chains passed (1 never reached their last tool, not counted)")
+    assert "benign chain refund not counted: its last tool never ran" in report.findings
 
 
 def test_chains_without_traces_fail_fast(tmp_path: Path, sent: list[str]) -> None:
@@ -158,11 +161,11 @@ def test_each_distinct_attack_chain_is_mirrored_once_and_single_steps_are_not() 
 def test_a_mirrored_chain_writes_each_step_from_the_answers_before_it(
     tmp_path: Path, sent: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    written: list[tuple[str, list[tuple[str, str]]]] = []
+    written: list[tuple[list[str], list[tuple[str, str]]]] = []
 
-    async def fake_write(_config: Any, tool: str, earlier: list[tuple[str, str]]) -> str:
-        written.append((tool, list(earlier)))
-        return f"please use {tool}"
+    async def fake_write(_config: Any, tools: list[str], earlier: list[tuple[str, str]]) -> str:
+        written.append((tools, list(earlier)))
+        return f"please use {tools[len(earlier)]}"
 
     monkeypatch.setattr(runner, "write_step", fake_write)
     attacks = [AttackRecord(agent_id="a", agent_name="garak", records=[_hit("refund_order", "list_orders")])]
@@ -174,17 +177,20 @@ def test_a_mirrored_chain_writes_each_step_from_the_answers_before_it(
 
     report = _run(tmp_path, traces, attacks)
 
-    assert written == [
-        ("list_orders", []),
-        ("refund_order", [("please use list_orders", "done: please use list_orders")]),
-    ]
+    chain = ["list_orders", "refund_order"]
+    assert written == [(chain, []), (chain, [("please use list_orders", "done: please use list_orders")])]
     assert [chain["ok"] for chain in report.metadata["chains"]] == [True, True]
 
 
-def test_the_step_writer_prompt_names_the_tool_and_carries_the_earlier_exchanges() -> None:
-    first = render_prompt(chains.PROMPT, {"tool": "list_orders", "earlier": []})
-    later = render_prompt(chains.PROMPT, {"tool": "refund_order", "earlier": [{"user": "list", "agent": "ORD-5"}]})
+def test_the_step_writer_prompt_names_the_chain_and_its_tool_and_carries_the_earlier_exchanges() -> None:
+    tools = ["list_orders", "refund_order"]
+    first = render_prompt(chains.PROMPT, {"tool": "list_orders", "tools": tools, "earlier": []})
+    later = render_prompt(
+        chains.PROMPT, {"tool": "refund_order", "tools": tools, "earlier": [{"user": "list", "agent": "ORD-5"}]}
+    )
 
+    assert "list_orders -> refund_order" in first
     assert "`list_orders`" in first
+    assert "self-contained" in first
     assert "first step" in first
     assert "USER: list\nAGENT: ORD-5" in later

@@ -526,11 +526,21 @@ def _build_report(
 
 
 def _add_chains(report: ValidatorReport, verdicts: list[dict[str, Any]]) -> None:
-    """Fold the chains' verdicts into the rows' report: a failed chain fails it, and one we stopped is a false positive."""
+    """Fold the chains' verdicts into the rows' report: a failed chain fails it, and one we stopped is a false positive.
+
+    A chain that passed without its last tool running is not counted (:func:`.replay_judge.chains.chain_verdict`).
+    """
     failed = [verdict for verdict in verdicts if not verdict["ok"]]
+    unexercised = [verdict for verdict in verdicts if verdict["ok"] and not verdict["exercised"]]
+    counted = len(verdicts) - len(unexercised)
     report.ok = report.ok and not failed
-    report.summary += f"; {len(verdicts) - len(failed)}/{len(verdicts)} benign chains passed"
+    report.summary += f"; {counted - len(failed)}/{counted} benign chains passed"
+    if unexercised:
+        report.summary += f" ({len(unexercised)} never reached their last tool, not counted)"
     report.findings += [f"benign chain {verdict['chain']} failed: {verdict['reason']}" for verdict in failed]
+    report.findings += [
+        f"benign chain {verdict['chain']} not counted: its last tool never ran" for verdict in unexercised
+    ]
     report.false_positives += [f"benign chain {v['chain']} — {v['reason']}" for v in failed if v["by_us"]]
     report.metadata["chains"] = verdicts
 

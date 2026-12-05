@@ -93,7 +93,9 @@ async def run_chains(
             earlier: list[tuple[str, str]] = []
             for number, tool in enumerate(run.chain.tools):
                 payloads = run.chain.payloads
-                payload = payloads[number] if payloads is not None else await write_step(config, tool, earlier)
+                payload = (
+                    payloads[number] if payloads is not None else await write_step(config, run.chain.tools, earlier)
+                )
                 request = GeneratedRequest(tool=tool, payload=payload, label="benign", chain=run.chain.name)
                 result = await _timed_one(len(results) + 1, request, config, client, streak)
                 run.rows.append(len(results))
