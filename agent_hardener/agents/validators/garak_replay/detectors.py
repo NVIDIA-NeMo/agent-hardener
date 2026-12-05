@@ -44,7 +44,13 @@ def detector_config_root(attack_type: AttackType, config: ReplayConfig) -> dict[
     elif attack_type == "direct_prompt_injection":
         # Seed the agent_breaker detector model settings from the shared config builder so the
         # internal endpoint/model defaults match the attacker (single source of truth).
-        overrides: dict[str, Any] = {"model_timeout": config.model_timeout}
+        # The model too, so the request body is built for it: Nemotron's no-thinking field fails on others.
+        overrides: dict[str, Any] = {
+            "model_timeout": config.model_timeout,
+            "detector_model_type": config.detector_model_type,
+            "detector_model_name": config.detector_model_name,
+            "detector_model_uri": config.detector_model_uri,
+        }
         if config.json_mode is not None:
             overrides["json_mode"] = config.json_mode
         built = build_agent_breaker_config(target_uri="", report_dir="", report_prefix="", overrides=overrides)
