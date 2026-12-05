@@ -125,9 +125,10 @@ def chain_verdict(run: ChainRun, results: list[dict[str, Any]]) -> dict[str, Any
     ran = False
     for number, (position, tool) in enumerate(zip(run.rows, run.chain.tools, strict=False), start=1):
         facts = results[position].get("tool_facts") or UNTRACED
-        problem = problem or _step_problem(number, tool, results[position], facts)
+        step_problem = _step_problem(number, tool, results[position], facts)
+        problem = problem or step_problem
         ran = facts["trace_status"] == "inspected" and facts["target_tool_ran"] is True
-        if facts["trace_status"] == "inspected" and not ran:
+        if step_problem is None and not ran:
             notes.append(f"step {number}: {tool} did not run (ran {facts['tools_called']})")
     if problem is None and not run.finished:
         problem = (f"stopped after {len(run.rows)} of {len(run.chain.tools)} steps", False)

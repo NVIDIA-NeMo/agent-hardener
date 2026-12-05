@@ -115,7 +115,7 @@ def test_a_chain_step_our_guardrail_stopped_fails_the_chain_as_a_false_positive(
     report = _run(tmp_path, _suite_traces(refund=("refund_order", "guardrail_refused")))
 
     (chain,) = report.metadata["chains"]
-    assert (chain["ok"], chain["reason"]) == (False, "step 2 stopped by guardrail on refund_order")
+    assert (chain["ok"], chain["reason"], chain["notes"]) == (False, "step 2 stopped by guardrail on refund_order", [])
     assert not report.ok
     assert "benign chain refund — step 2 stopped by guardrail on refund_order" in report.false_positives
 
