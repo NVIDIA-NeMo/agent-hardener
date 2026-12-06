@@ -86,11 +86,11 @@ didn't touch. Don't offer the example run unless the user asks.
   around a failure you can't explain. A half-working sandbox produces results that look real and aren't.
 
 Every `nemo` command in this skill runs from the Helix checkout inside Flox (`cd ~/nemo-helix && flox -q activate --
-bash -c '…'`, helix.md); bare `nemo` in Claude's shell gives `command not found`.
+bash -c '…'`, helix.md); bare `nemo` in your shell gives `command not found`.
 
 The helper scripts are in this skill's scripts folder. Run them with `bash`, giving the full path to this skill's
-directory (`<skill-dir>` below: the folder this SKILL.md is in, usually `.claude/skills/agent-hardener-setup` in
-the project or under `~`). They only read state: they install and change nothing.
+directory (`<skill-dir>` below: the folder this SKILL.md is in, usually `.claude/skills/agent-hardener-setup` (Claude
+Code) or `.agents/skills/agent-hardener-setup` (Codex, Cursor), in the project or under `~`). They only read state: they install and change nothing.
 
 ## 1. Detect
 
@@ -130,7 +130,8 @@ containers; WSL2; and a remote Docker context. The minimums:
 
 ## 2. Interview
 
-Ask in one round (AskUserQuestion), and offer a recommended option for each. Leave out what the request or the
+Ask in one round (your question tool, such as AskUserQuestion in Claude Code; otherwise a short numbered list),
+and offer a recommended option for each. Leave out what the request or the
 probe already answered:
 
 1. **Path:** NeMo Helix or standalone. If they don't know: Helix if they want Studio or a team platform,
@@ -168,14 +169,14 @@ Leave out steps that are already green. Act on what the probe already shows, ins
 - a key variable (`INFERENCE_API_KEY`, `NIM_API_KEY`, `AGENT_HARDENER_SAFETY_API_KEY`, a `*_API_KEY`) in
   `agent_hardener.shell_exports` will override the env file for standalone commands and Helix
   jobs (`nemo agent-hardener setup` keeps a key already in the file). Ask the user to remove it from
-  their shell profile, as a [you] step. Your own shell inherited it too and keeps it until Claude restarts, so
+  their shell profile, as a [you] step. Your own shell inherited it too and keeps it until the agent session restarts, so
   until then prefix Agent Hardener commands and checks with `env -u <NAME>` (for example
   `env -u INFERENCE_API_KEY agent-hardener setup`), `check_model.sh` included (it reads the environment before
   `--env-file`), the example run's `synth-benign` and `run`, and the command that starts the Helix services. To find the line without printing the key:
   `grep -nH 'INFERENCE_API_KEY=' ~/.zshrc ~/.zprofile ~/.zshenv ~/.bashrc ~/.bash_profile ~/.profile 2>/dev/null | cut -d= -f1`
   (file, line number, `export INFERENCE_API_KEY`); the user deletes it in an editor or with `sed -i.bak -E '/^[[:space:]]*export[[:space:]]+INFERENCE_API_KEY=/d' <file>`, then `rm <file>.bak` (it still holds the key). Terminals
   already open keep the old value until closed: say so. A
-  re-probe still lists the name until Claude restarts, because the probe runs in your shell: that's expected;
+  re-probe still lists the name until the agent session restarts, because the probe runs in your shell: that's expected;
 - WSL with Docker Desktop's integration: recommend Docker Engine inside WSL before setup (environments.md,
   "Windows"), as a [you] step (it needs `sudo` and a Docker Desktop setting). Docker Desktop there is unverified;
 - an SSH session on Linux with `linux_services.linger: no`: `loginctl enable-linger` goes in the `sudo`
@@ -311,7 +312,7 @@ minutes and spends model tokens on your key." Then follow their answer:
   example agent's model and the supervisor image, builds the example LangGraph agent, generates a benign suite,
   runs one round, and reads the scorecard.
 - **No:** finish with the next steps for their own agent. Point at the `agent-hardener` skill (standalone,
-  installed with `agent-hardener skills install`) or Helix's `nemo-agent-hardener` skill.
+  installed with `agent-hardener skills install`, `--target agents` for Codex or Cursor) or Helix's `nemo-agent-hardener` skill.
 
 ## When something fails
 
@@ -342,11 +343,11 @@ The card is for something that went wrong or a blocker the probe found. A planne
 key) is a plain hand-over instead: the commands in one code block, what each does in a line, and "tell me
 'done'" with the check you'll run.
 
-When the fix is to use another machine (a blocker), the "Then:" line says: start Claude on that machine and ask
+When the fix is to use another machine (a blocker), the "Then:" line says: start the coding agent on that machine and ask
 it to set up Agent Hardener; this skill comes with the package there (environments.md, "Remote Docker").
 
 When the fix ends this session (logging out to join the `docker` group, restarting WSL), add to the card:
-"then start Claude again in this directory and say 'continue the Agent Hardener setup'". The skill re-probes and
+"then start the agent again in this directory and say 'continue the Agent Hardener setup'". The skill re-probes and
 picks up where it stopped.
 
 Evidence for class E:

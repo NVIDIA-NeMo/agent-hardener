@@ -4,6 +4,9 @@ This guide takes a laptop or VM from nothing to a working Agent Hardener, then r
 bundled example agent. Each step gives the command and the output to expect: when you don't see that output, stop
 and look the symptom up in [Troubleshooting](#troubleshooting) before going on.
 
+Prefer to have it done for you? The `agent-hardener-setup` skill runs these same steps in Claude Code, Codex or
+Cursor: see [Setup in the README](../README.md#set-up-with-a-coding-agent).
+
 Agent Hardener runs in one of two ways. Pick one before you start:
 
 | | Standalone | NeMo Helix |
@@ -189,7 +192,6 @@ model too. One key from one provider covers all of them.
 | Provider | Base URL | Key | Status |
 |---|---|---|---|
 | NVIDIA Build | `https://integrate.api.nvidia.com/v1` | `nvapi-…` | verified; the defaults |
-| NVIDIA Inference | `https://inference-api.nvidia.com/v1` | `sk-…` | verified |
 | OpenRouter | `https://openrouter.ai/api/v1` | `sk-or-…` | verified |
 | OpenAI, Anthropic, Gemini | their OpenAI-compatible endpoints | | unverified |
 
@@ -249,7 +251,6 @@ GARAK_DETECTOR_MODEL_URI=<base url>/
 | Provider | Attack model | Analysis / safety model | Example agent |
 |---|---|---|---|
 | NVIDIA Build | `nvidia/nemotron-3-ultra-550b-a55b` | the same | `nvidia/nemotron-3.5-lightning-30b-a3b` |
-| NVIDIA Inference | `nvidia/zai-org/glm-5.3-flash` (Nemotron models here refuse to write attack prompts) | `nvidia/nvidia/nemotron-3-ultra` | `nvidia/nvidia/nemotron-3.5-super-vl` |
 | OpenRouter | `nvidia/nemotron-3-ultra-550b-a55b` (not a `:free` id) | the same | the same |
 
 Set all four `GARAK_*` lines off NVIDIA Build: the detector otherwise calls Build with another provider's key.
@@ -342,9 +343,8 @@ flox -q activate -- bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
 # → Registered provider '…', Default model: …, Setup complete!
 ```
 
-NVIDIA Inference: drop `NEMO_DEFAULT_INFERENCE_BASE_URL=…` and add `--inference-base-url
-https://inference-api.nvidia.com/v1`. Other providers: set `OPENROUTER_API_KEY`, `OPENAI_API_KEY`,
-`ANTHROPIC_API_KEY` or `GEMINI_API_KEY` from the file's key instead, with `--inference-base-url <base url>`.
+Other providers: instead of the two `NEMO_DEFAULT_INFERENCE_*` variables, set `OPENROUTER_API_KEY`,
+`OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` from the file's key, and add `--inference-base-url <base url>`.
 
 ### Agent Hardener inside Helix
 
@@ -548,7 +548,7 @@ Not enough? Move the space instead: on Linux, put Docker's data on another disk 
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `401` | wrong key, or a key for another provider (an `nvapi-` key on inference-api, an `sk-` key on Build) | the right key for that URL |
+| `401` | wrong key, or a key for another provider | the right key for that URL |
 | `403`, or "not a valid model ID" for a model that exists | the key may not use it (OpenRouter: Settings → Privacy) | another model, or change the restriction |
 | `404` | model id in the wrong form | list the ids: `GET <base url>/models` with the key |
 | `429`, then failures | rate limit | [Rate limits](#rate-limits) |
@@ -576,7 +576,8 @@ Check that no war-game is running first (`openshell sandbox list --gateway auto-
 
 - **Standalone:** `uv tool upgrade nvidia-agent-hardener` (or `pip install -U` in its venv). If the new version
   needs a newer OpenShell, upgrade it ([section 3](#3-openshell)). Then `agent-hardener setup`, and
-  `agent-hardener skills install --force` in projects that have the skills.
+  `agent-hardener skills install --force` (with `--target agents` for Codex or Cursor) in projects that have the
+  skills.
 - **Helix:** `git -C ~/nemo-helix pull`, `make bootstrap`, restart the services, then `nemo agent-hardener setup`
   and `doctor`.
 

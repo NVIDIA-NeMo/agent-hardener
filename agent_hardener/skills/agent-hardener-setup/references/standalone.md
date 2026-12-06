@@ -17,7 +17,7 @@ agent-hardener --help          # lists init, synth-benign, run, setup, …
 
 - No `uv`: `curl -LsSf https://astral.sh/uv/install.sh | sh` [auto], then `export PATH="$HOME/.local/bin:$PATH"`.
   Your shell doesn't keep that export between commands: prefix each later `uv` or `agent-hardener` command with it,
-  or call `~/.local/bin/agent-hardener` directly, until Claude is restarted in a new terminal. uv's installer adds
+  or call `~/.local/bin/agent-hardener` directly, until the agent session is restarted in a new terminal. uv's installer adds
   `~/.local/bin` to the shell profile, so the user's new terminals find it: say so in the hand-off.
 - `--python 3.12` because the package supports 3.11–3.13. uv downloads 3.12 if the machine lacks it, so the
   system Python doesn't matter.
@@ -49,7 +49,7 @@ Then:
    (openshell.md) [needs OK], or a [you] hand-over when `tools.sudo` is `password`. Sandboxes left from runs on the old version are stale: delete them first.
 2. `agent-hardener setup`.
 3. `agent-hardener skills install --force` in each project that has the skills, so they match the new version.
-   To find them: `find ~ -maxdepth 5 -type d -path '*/.claude/skills/agent-hardener' 2>/dev/null`, or ask.
+   To find them: `find ~ -maxdepth 5 -type d \( -path '*/.claude/skills/agent-hardener' -o -path '*/.agents/skills/agent-hardener' \) 2>/dev/null`, or ask.
 4. The step 5 checks in SKILL.md. Offer the example run only if the user wants proof the new version works.
 
 ## 2. `agent-hardener setup`
@@ -114,5 +114,6 @@ A bad input therefore fails in seconds, with a cause and a fix.
 ## 5. Skills for later
 
 `agent-hardener skills install` copies the `agent-hardener` skill (running and reading war-games) and this
-setup skill into the current project's `.claude/skills/`. `--target agents` installs them for Codex and Cursor
-too. After an upgrade, `agent-hardener skills install --force` refreshes them to match the new version.
+setup skill into the current project's `.claude/skills/` (Claude Code). `--target agents` writes them to
+`.agents/skills/` for Codex and Cursor, and `-t claude -t agents` does both. After an upgrade,
+`agent-hardener skills install --force` with the same targets refreshes them to match the new version.

@@ -33,8 +33,8 @@ The probe's `docker.runtime` field names the row.
 
 - `docker info` says `permission denied … docker.sock`: the user isn't in the `docker` group. **[you]**:
   `sudo usermod -aG docker $USER`, then log out and back in. A new SSH session counts; `newgrp docker` works
-  for one shell only, and not for the shell Claude runs commands in. Logging out ends this Claude session too, so
-  the stop card says to start Claude again afterwards. Agent Hardener calls Docker without `sudo`, so running it
+  for one shell only, and not for the shell you run commands in. Logging out ends this agent session too, so
+  the stop card says to start the agent again afterwards. Agent Hardener calls Docker without `sudo`, so running it
   with `sudo` is not a fix.
 - `Cannot connect to the Docker daemon`: the daemon is stopped. `sudo systemctl enable --now docker`:
   **[needs OK]** with passwordless sudo (`sudo -n true` succeeds), otherwise **[you]**. First check the
@@ -83,7 +83,7 @@ sudo usermod -aG docker "$USER"
 
 Leave out the `usermod` line when the probe showed `user_in_docker_group: true` *and* that group came from a real
 Docker Engine (not on a snap or podman machine, where it may be left over or created by the shim). The group
-takes effect after logging out and back in, which ends this Claude session: the card says to start Claude again.
+takes effect after logging out and back in, which ends this agent session: the card says to start the agent again.
 The OpenShell installer can sit at the end of the same block, since it needs a running Docker Engine. Until the
 user has logged in again, its gateway may report not connected (the new group isn't active yet). That's
 expected: check `openshell status` after the re-login, not before.
@@ -161,15 +161,15 @@ Docker works:
 - Multipass (Linux, macOS), UTM/Parallels (macOS), or Hyper-V/WSL2 (Windows), with Ubuntu 24.04. Multipass:
   [you] install it (`sudo snap install multipass` on Linux, `brew install --cask multipass` on macOS), then
   `multipass launch 24.04 --name ah --cpus 4 --memory 16G --disk 60G` (`--memory 12G` on a 16 GB host) and `multipass shell ah`;
-- Claude runs *inside* the VM and sets it up from there, not from the host. A container or a second user
+- the coding agent runs *inside* the VM and sets it up from there, not from the host. A container or a second user
   account on the same machine doesn't separate OpenShell versions (one gateway port, one system package);
 - give it 4 CPUs, 16 GB of memory (12 GB is enough for the example alone) and 60 GB of disk. The host needs that
   much spare: a host with 16 GB in total can give about 12 GB, enough for the example run and small agents, so
   say that, and suggest another machine for larger ones;
 - inside it: Docker Engine, then this skill from step 1. Over `multipass shell` or SSH, enable lingering. To
-  get the skill there: install Claude Code in the VM (its own install instructions), then uv and the CLI
-  (standalone.md section 1), run `agent-hardener skills install` in the directory Claude will start in, and start
-  Claude there;
+  get the skill there: install the user's coding agent in the VM (Claude Code, Codex or Cursor, by its own
+  instructions), then uv and the CLI (standalone.md section 1), run `agent-hardener skills install` in the
+  directory the agent will start in (`--target agents` for Codex or Cursor), and start the agent there;
 - Ubuntu Server's installer often gives the root volume only part of the disk: check `df -h /` in the VM, and if
   it is under 50 GB while the disk is bigger, [you] `sudo lvextend -r -l +100%FREE /dev/ubuntu-vg/ubuntu-lv`;
 - with libvirt (Arch, NixOS, most desktops): install `virt-manager` from the distribution, then create the VM from
@@ -193,7 +193,7 @@ Ubuntu's snap store offers Docker, and OpenShell doesn't work with it. Stop befo
 one [you] hand-over, in this order:
 1. `sudo snap remove docker`;
 2. the Ubuntu block from "Installing Docker Engine on Linux" above, including `usermod` (the snap's group
-   membership doesn't tell whether it works with the new daemon). Then log out and back in, and restart Claude;
+   membership doesn't tell whether it works with the new daemon). Then log out and back in, and restart the agent session;
 3. only then the OpenShell installer, which needs a running Docker Engine. It can sit at the end of the same
    hand-over.
 
@@ -216,7 +216,7 @@ install): only Docker and OpenShell wait. The supported fix is Docker Engine, in
 `DOCKER_HOST` is often set to podman's socket (`unix:///run/user/<uid>/podman/podman.sock`), in the shell profile or
 by the shim. Check with `awk 'BEGIN{for (k in ENVIRON) print k}' | grep -x DOCKER_HOST` (the name only); if it is set, find where:
 `grep -n DOCKER_HOST ~/.bashrc ~/.bash_profile ~/.profile ~/.zshrc /etc/profile.d/* /etc/environment 2>/dev/null`,
-and the user removes that line (a file under `/etc` needs `sudo`, so it joins the hand-over). Open shells keep it until they restart, Claude's included: say so in the card. After
+and the user removes that line (a file under `/etc` needs `sudo`, so it joins the hand-over). Open shells keep it until they restart, the agent's included: say so in the card. After
 the restart, `docker --version` must say Docker and `docker context inspect --format '{{.Endpoints.docker.Host}}'`
 must print `unix:///var/run/docker.sock`.
 
@@ -296,10 +296,10 @@ OpenShell gateway does not.** Its Docker driver needs a local socket path, and i
 supervisor over the local network and port-forwards the agent to `127.0.0.1`. A daemon on another host breaks
 all three. So:
 
-- **Supported:** run the whole setup *on* the Docker host. Run Claude there (SSH in, start Claude, use this
+- **Supported:** run the whole setup *on* the Docker host. Run the agent there (SSH in, start the agent, use this
   skill), so the probe describes the right machine; driving it with `ssh host …` from the laptop works too, but
   every probe line then needs the `ssh` prefix. To have this skill there, install the CLI on the host
-  (standalone.md section 1), then run `agent-hardener skills install` in the directory Claude starts in. It is
+  (standalone.md section 1), then run `agent-hardener skills install` in the directory the agent starts in. It is
   then the "Linux VM over SSH" row. The host needs:
   - Linux, x86_64 or arm64, glibc 2.28 or newer, `dpkg` or `rpm`;
   - systemd with user services, and lingering (`loginctl enable-linger`);
@@ -328,8 +328,8 @@ OpenShell's installer publishes Linux and Apple Silicon macOS builds only. On Wi
   `printf '\n[boot]\nsystemd=true\n' | sudo tee -a /etc/wsl.conf`; with one, adds the line inside it:
   `sudo sed -i.bak '/^\[boot\]/a systemd=true' /etc/wsl.conf` (other `[boot]` lines such as `command = …` stay). If
   `grep -n systemd /etc/wsl.conf` already shows `systemd=false`, change it instead:
-  `sudo sed -i.bak 's/^systemd=.*/systemd=true/' /etc/wsl.conf`. Then `wsl --shutdown` in Windows PowerShell [you]: it stops every WSL distribution and ends this Claude
-  session, so the card says to reopen the WSL terminal and start Claude again. Afterwards `systemctl --user
+  `sudo sed -i.bak 's/^systemd=.*/systemd=true/' /etc/wsl.conf`. Then `wsl --shutdown` in Windows PowerShell [you]: it stops every WSL distribution and ends this agent
+  session, so the card says to reopen the WSL terminal and start the agent again. Afterwards `systemctl --user
   status` answers, and `docker info` must still work. Check both start on their own next time:
   `systemctl is-enabled docker` and, after setup, `systemctl --user is-enabled openshell-gateway` print `enabled`. Lingering
   isn't needed on a WSL desktop: WSL itself stops when the last terminal closes (below). Follow the Linux rows
@@ -341,7 +341,7 @@ OpenShell's installer publishes Linux and Apple Silicon macOS builds only. On Wi
   the cause (class D): switch to Docker Engine inside WSL.
 - Switching is a [you] hand-over (it needs `sudo`): in Docker Desktop, Settings → Resources → WSL integration,
   turn off this distribution (Docker Desktop owns `/var/run/docker.sock` while it is on); then the Ubuntu block
-  from "Installing Docker Engine on Linux" above; then restart Claude, and re-run `agent-hardener setup`.
+  from "Installing Docker Engine on Linux" above; then restart the agent session, and re-run `agent-hardener setup`.
 - If the user keeps Docker Desktop: go ahead, and say in the plan and the hand-off that this combination is
   unverified. The gateway showing Connected is still the step 5 row, but the first real test is the first
   sandbox (`synth-benign` in the example run). If that fails with `ControlSupervisorStartFailed`, switch.
@@ -361,7 +361,7 @@ its URL if no variable holds it):
   export NO_PROXY=localhost,127.0.0.1,::1,host.docker.internal
   export https_proxy=$HTTPS_PROXY http_proxy=$HTTP_PROXY no_proxy=$NO_PROXY   # some tools read only these
   ```
-  Then the user restarts Claude, so its shell picks them up. Re-check with `curl -s -o /dev/null -w '%{http_code}\n' https://pypi.org/simple/`
+  Then the user restarts the agent session, so its shell picks them up. Re-check with `curl -s -o /dev/null -w '%{http_code}\n' https://pypi.org/simple/`
   (expect `200`) and the probe's `network` fields: `https_proxy` and `no_proxy` both set. A missing
   `no_proxy` doesn't stop downloads (`make bootstrap`, `uv tool install`), but it is a [you] fix before setup or
   starting Helix, or local traffic goes to the proxy. Re-running the step that timed out is an equally good check;
@@ -397,7 +397,7 @@ This comes before everything else, the CLI install included (it fails the same w
   macOS: `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain corp-root-ca.crt`;
 - in the shell profile, so uv and Python use that store: `export UV_NATIVE_TLS=1` and (Linux)
   `export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt`
-  (Fedora/RHEL: `/etc/pki/tls/certs/ca-bundle.crt`); then restart Claude;
+  (Fedora/RHEL: `/etc/pki/tls/certs/ca-bundle.crt`); then restart the agent session;
 - Linux Docker Engine reads the host store for pulls after `sudo systemctl restart docker`; Docker Desktop and
   Colima need the CA in their own settings or VM.
 

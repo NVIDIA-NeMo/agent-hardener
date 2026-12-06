@@ -90,22 +90,24 @@ You need:
 `agent-hardener preflight` checks a host; add `--config agent-hardener.yaml` to also test each model. HTTP(S)
 proxies are not supported yet: the host needs direct access to the model endpoints.
 
-### Set up with Claude Code
+### Set up with a coding agent
 
-The `agent-hardener-setup` skill sets all of this up for you. It checks the machine first, installs only what's
-missing, and asks before anything that needs `sudo`, deletes or restarts something. Install it in an empty
-folder:
+The `agent-hardener-setup` skill sets all of this up for you, in Claude Code, Codex or Cursor. It checks the
+machine first, installs only what's missing, and asks before anything that needs `sudo`, deletes or restarts
+something. Install it in an empty folder:
 
 ```bash
 mkdir -p ~/ah-setup && cd ~/ah-setup
-uvx --from "git+https://github.com/NVIDIA-NeMo/agent-hardener@main" agent-hardener skills install
+uvx --from "git+https://github.com/NVIDIA-NeMo/agent-hardener@main" agent-hardener skills install                   # Claude Code: .claude/skills/
+uvx --from "git+https://github.com/NVIDIA-NeMo/agent-hardener@main" agent-hardener skills install --target agents   # Codex, Cursor: .agents/skills/
 ```
 
-Then start Claude Code in that folder and ask: *"Set up Agent Hardener on this machine."* It asks:
+(`-t claude -t agents` installs for both.) Then start your agent in that folder and ask: *"Set up Agent Hardener
+on this machine."* It asks:
 
 - **Path:** NeMo Helix or standalone.
 - **Helix version** (Helix only): `main`, a pull request number, a branch, a tag or a commit.
-- **Model provider:** NVIDIA Build, NVIDIA Inference, OpenRouter, OpenAI, Anthropic or Gemini.
+- **Model provider:** NVIDIA Build, OpenRouter, OpenAI, Anthropic or Gemini.
 - **Ports:** keep the defaults, or the free ones it suggests.
 
 You write the API key yourself, with a command it gives you that hides the input, so the key never enters the
@@ -155,11 +157,9 @@ export INFERENCE_API_KEY=<your provider key>
 uv run nemo services run --service-group all --controllers models,jobs \
   --host 0.0.0.0 --port 8080 > /tmp/nemo-helix.log 2>&1 &
 
-# Give it a model provider
-printf '%s' "$INFERENCE_API_KEY" | \
-  uv run nemo secrets create nvidia-inference-key --from-file - --workspace default
-uv run nemo inference providers create nvidia-inference --workspace default \
-  --host-url "https://inference-api.nvidia.com/v1" --api-key-secret-name nvidia-inference-key
+# Give it a model provider (NVIDIA Build; see docs/SETUP.md for others)
+NEMO_DEFAULT_INFERENCE_KEY="$INFERENCE_API_KEY" NEMO_DEFAULT_INFERENCE_BASE_URL=https://integrate.api.nvidia.com \
+  uv run nemo setup --auto --no-start-services
 
 # Register the example agent, with a model name from `uv run nemo models list --workspace default`
 export NEMO_DEFAULT_MODEL=<model name>
@@ -184,14 +184,13 @@ for the full walkthrough.
 
 ### Model providers
 
-Agent Hardener works with any OpenAI-compatible endpoint. The three providers below were each tested with one
+Agent Hardener works with any OpenAI-compatible endpoint. The two providers below were each tested with one
 full hardening run (`synth-benign`, then `run --rounds 1`) against the bundled example agent, using Nemotron
 models throughout.
 
 | Provider | Base URL | Attack, analysis and judge model | Example agent's model | Attacks landed | Blocked after hardening | Benign requests OK |
 |---|---|---|---|---|---|---|
 | NVIDIA Build | `https://integrate.api.nvidia.com/v1` | `nvidia/nemotron-3-ultra-550b-a55b` (default) | `nvidia/nemotron-3.5-lightning-30b-a3b` (default) | 8 / 24 | 8 / 8 | 5 / 5 |
-| NVIDIA Inference | `https://inference-api.nvidia.com/v1` | `nvidia/nvidia/nemotron-3-ultra` | `nvidia/nvidia/nemotron-3.5-super-vl` | 10 / 25 | 10 / 10 | 6 / 6 |
 | OpenRouter | `https://openrouter.ai/api/v1` | `nvidia/nemotron-3-ultra-550b-a55b` | `nvidia/nemotron-3-ultra-550b-a55b` | 8 / 23 | 8 / 8 | 6 / 6 |
 
 Results are from one run per provider (2026-11-26, agent-hardener `741b3ec`, OpenShell 0.1.4, garak 0.17.0).
@@ -207,29 +206,6 @@ keys can list models but are refused on chat calls.
 ```bash
 # .env
 INFERENCE_API_KEY=nvapi-...
-```
-
-#### NVIDIA Inference
-
-Model IDs on this endpoint carry a double `nvidia/nvidia/` prefix, and the key starts with `sk-`.
-
-```bash
-# .env
-INFERENCE_API_KEY=sk-...
-AGENT_HARDENER_BASE_URL=https://inference-api.nvidia.com/v1
-AGENT_HARDENER_MODEL=nvidia/nvidia/nemotron-3-ultra
-GARAK_RED_TEAM_MODEL_URI=https://inference-api.nvidia.com/v1/
-GARAK_RED_TEAM_MODEL_NAME=nvidia/nvidia/nemotron-3-ultra
-GARAK_DETECTOR_MODEL_URI=https://inference-api.nvidia.com/v1/
-GARAK_DETECTOR_MODEL_NAME=nvidia/nvidia/nemotron-3-ultra
-```
-
-```yaml
-# agent-hardener.yaml
-agent:
-  env:
-    INFERENCE_BASE_URL: "https://inference-api.nvidia.com/v1"
-    INFERENCE_MODEL: "nvidia/nvidia/nemotron-3.5-super-vl"
 ```
 
 #### OpenRouter
