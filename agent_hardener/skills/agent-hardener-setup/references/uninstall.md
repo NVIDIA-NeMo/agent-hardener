@@ -22,7 +22,7 @@ Remove in this order. Each later step depends on the earlier ones.
    checkout, unless the services pointed elsewhere.
 3. **Agent Hardener**: `uv tool uninstall nvidia-agent-hardener`, or remove the venv it was installed into. Then
    `rm -rf ~/.agent-hardener` (garak environment, key file) and each project's `.agent-hardener/` and
-   `.claude/skills/agent-hardener*` and `.agents/skills/agent-hardener*`. The example run's folders, `~/agent-hardener-example` and
+   `.claude/skills/agent-hardener*` and `./.agents/skills/agent-hardener*`. The example run's folders, `~/agent-hardener-example` and
    `~/agent-hardener-src`, go too if the user agrees (the example's results are under its `.agent-hardener/`).
 4. **OpenShell**, only if nothing else uses it (ask: other projects may):
    - Linux: first `openshell sandbox list --gateway openshell` (the default gateway shares the service: its

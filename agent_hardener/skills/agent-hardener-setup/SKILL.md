@@ -90,7 +90,7 @@ bash -c '…'`, helix.md); bare `nemo` in your shell gives `command not found`.
 
 The helper scripts are in this skill's scripts folder. Run them with `bash`, giving the full path to this skill's
 directory (`<skill-dir>` below: the folder this SKILL.md is in, usually `.claude/skills/agent-hardener-setup` (Claude
-Code) or `.agents/skills/agent-hardener-setup` (Codex, Cursor), in the project or under `~`). They only read state: they install and change nothing.
+Code) or `./.agents/skills/agent-hardener-setup` (Codex, Cursor), in the project or under `~`). They only read state: they install and change nothing.
 
 ## 1. Detect
 

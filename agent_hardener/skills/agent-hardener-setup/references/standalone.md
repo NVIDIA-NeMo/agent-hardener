@@ -115,5 +115,5 @@ A bad input therefore fails in seconds, with a cause and a fix.
 
 `agent-hardener skills install` copies the `agent-hardener` skill (running and reading war-games) and this
 setup skill into the current project's `.claude/skills/` (Claude Code). `--target agents` writes them to
-`.agents/skills/` for Codex and Cursor, and `-t claude -t agents` does both. After an upgrade,
+`./.agents/skills/` for Codex and Cursor, and `-t claude -t agents` does both. After an upgrade,
 `agent-hardener skills install --force` with the same targets refreshes them to match the new version.
