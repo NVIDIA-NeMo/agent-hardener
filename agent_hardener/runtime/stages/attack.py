@@ -9,7 +9,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from agent_hardener.agents.attackers.preloaded import load_preloaded_attacks
-from agent_hardener.concurrency import gather_limited_ordered
+from agent_hardener.concurrency import backends_limit, gather_limited_ordered
 from agent_hardener.errors import (
     ATTACKER_LLM_UNAVAILABLE,
     AgentHardenerError,
@@ -96,7 +96,7 @@ class AttackStage:
         recorder.emit(EventType.PHASE_STARTED, phase="attackers", count=len(self.config.attackers))
         results = await gather_limited_ordered(
             self.config.attackers,
-            len(self.config.attackers) or 1,
+            backends_limit(self.config, len(self.config.attackers) or 1),
             lambda agent: self.invoker.run_agent(
                 agent, request, "attackers", recorder.mission_id, recorder.logger, recorder.events
             ),

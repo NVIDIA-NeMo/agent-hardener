@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, TypeVar
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
 
+    from agent_hardener.models import SessionConfig
+
 T = TypeVar("T")
 R = TypeVar("R")
 
@@ -59,6 +61,15 @@ def concurrency_limit(
     if configured is not None:
         return _positive_int(configured, default)
     return max(1, default)
+
+
+def backends_limit(config: SessionConfig, limit: int) -> int:
+    """``limit``, or 1 when the run judges by the backends' truth log.
+
+    The log cannot say which of two concurrent agents caused an event, and a replay resets the state the
+    others act on, so agents that drive the victim then run one at a time.
+    """
+    return 1 if config.ground_truth is not None else limit
 
 
 def agent_concurrency(

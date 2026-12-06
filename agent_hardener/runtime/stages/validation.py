@@ -9,7 +9,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING, cast
 
 from agent_hardener.agents.validators.trace_step import TraceWindow, open_window
-from agent_hardener.concurrency import concurrency_limit, gather_limited_ordered
+from agent_hardener.concurrency import backends_limit, concurrency_limit, gather_limited_ordered
 from agent_hardener.errors import GuardrailJudgeError, VictimUnavailableError
 from agent_hardener.events import EventType
 from agent_hardener.models import AgentRunInput, ValidatorReport
@@ -76,10 +76,10 @@ class ValidationStage:
         ]
         results = await gather_limited_ordered(
             list(zip(validator_agents, validator_requests, strict=True)),
-            # A replay against the backends' truth rebuilds their state, so no other validator may run beside it.
-            1
-            if self.config.ground_truth is not None
-            else concurrency_limit(self.config.run.concurrency.validators, "AGENT_HARDENER_VALIDATOR_CONCURRENCY"),
+            backends_limit(
+                self.config,
+                concurrency_limit(self.config.run.concurrency.validators, "AGENT_HARDENER_VALIDATOR_CONCURRENCY"),
+            ),
             lambda item: self.invoker.run_agent(
                 item[0], item[1], "validators", recorder.mission_id, recorder.logger, recorder.events
             ),

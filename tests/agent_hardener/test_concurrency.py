@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
-from agent_hardener.concurrency import agent_concurrency, concurrency_limit, gather_limited_ordered
+from agent_hardener.concurrency import agent_concurrency, backends_limit, concurrency_limit, gather_limited_ordered
 
 
 def test_gather_limited_ordered_caps_concurrency_and_preserves_order() -> None:
@@ -54,6 +55,11 @@ def test_concurrency_limit_falls_back_for_invalid_or_non_positive_values(monkeyp
 
     assert concurrency_limit(4, "AGENT_HARDENER_TEST_CONCURRENCY") == 4
     assert concurrency_limit(0, default=3) == 3
+
+
+def test_agents_that_drive_the_victim_run_one_at_a_time_only_when_judged_by_the_backends_truth() -> None:
+    assert backends_limit(SimpleNamespace(ground_truth=object()), 4) == 1  # type: ignore[arg-type]
+    assert backends_limit(SimpleNamespace(ground_truth=None), 4) == 4  # type: ignore[arg-type]
 
 
 def test_agent_concurrency_resolution(monkeypatch: Any) -> None:
