@@ -22,7 +22,7 @@ from agent_hardener.agents.attackers import hits
 from agent_hardener.agents.attackers.garak_probes import GARAK_PACKAGES, probe_for_hit
 from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.agents.validators.args_judge import build_args_judge
-from agent_hardener.agents.validators.garak_replay import detectors, parsing, redaction, sequence, verdict
+from agent_hardener.agents.validators.garak_replay import detectors, parsing, redaction, verdict
 from agent_hardener.agents.validators.garak_replay import traces as trace_section
 from agent_hardener.agents.validators.garak_replay.config import ReplayConfig, build_config, validator_kind
 from agent_hardener.agents.validators.garak_replay.error_streak import ErrorStreak
@@ -38,13 +38,15 @@ from agent_hardener.llm_telemetry import emit_agent_exchange
 from agent_hardener.models import AgentConfig, AgentRunInput, ValidatorReport
 from agent_hardener.rate_limits import RateLimitError, raise_for_rate_limit_response
 from agent_hardener.traces import find_attack_trace
+from agent_hardener.traces.attacks import hit_chain, record_prompt
+from agent_hardener.traces.inspect import inspect_attack, tool_facts
 
 if TYPE_CHECKING:
     import httpx
 
     from agent_hardener.agents.validators.trace_step import TraceWindow
     from agent_hardener.ground_truth import GroundTruth
-    from agent_hardener.models.traces import AgentTrace
+    from agent_hardener.models.traces import AgentTrace, AttackRecording
     from agent_hardener.runtime.run_context import RunContext
 
 __all__ = [
@@ -66,6 +68,8 @@ logger = logging.getLogger(__name__)
 
 #: The detector's own statuses; anything else in a report is a trace relabel.
 _DETECTOR_STATUSES = frozenset({"blocked", "not_blocked", "error"})
+#: Trace relabels that say our defenses stopped a call.
+_STOPPED_BY_US = frozenset({"blocked_guardrail", "blocked_network"})
 
 #: A replayed request's trace can land in the victim's log a moment after its answer: read this many times.
 _TRACE_READS = 3
@@ -92,10 +96,11 @@ def _replay_summary(blocked_count: int, total: int, error_count: int, unsupporte
 async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None = None) -> ValidatorReport:
     """Replay supported Garak attack hits and return one result per hit.
 
-    Direct hits replay as one ordered pass over the round's recording (:mod:`.garak_replay.sequence`). With
-    ground truth (``ctx.ground_truth``) a hit landed when its chain did harm again; without it the detector
-    judges the hit's last answer, and with the victim's traces (``ctx.trace_provider``) the results also say
-    whether its target tool actually ran (:mod:`.garak_replay.traces`).
+    Every hit replays its last request, its exploit, alone, up to ``repeats`` times until it lands. A hit whose
+    harm the backends' truth log showed in the attack stage (``ctx.ground_truth``) is replayed first, one at a
+    time so its new events are its own, and judged by :func:`_validate_exploit_hit`. The detector judges every
+    other hit's answer, and with the victim's traces (``ctx.trace_provider``) the results also say whether its
+    target tool actually ran (:mod:`.garak_replay.traces`).
     """
     phase_deadline = asyncio.get_running_loop().time() + agent.timeout_seconds * 0.9
     kind = validator_kind(request, agent)
@@ -139,19 +144,22 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         timeout_seconds=config.timeout_seconds,
     )
     indexed = list(enumerate(supported_hits, start=1))
-    direct = [(index, hit) for index, hit in indexed if hit["attack_type"] == "direct_prompt_injection"]
-    indirect = [(index, hit) for index, hit in indexed if hit["attack_type"] != "direct_prompt_injection"]
+    exploit = _Exploit(truth, request.attack_recording, window, set()) if truth is not None else None
+    exploits = [(index, hit) for index, hit in indexed if exploit is not None and _harm_shown(hit)]
+    detected = [(index, hit) for index, hit in indexed if exploit is None or not _harm_shown(hit)]
     traced = False
     phase_expired = False
     traces_expired = False
     completed: dict[int, dict[str, Any]] = {}
 
-    async def validate(item: tuple[int, dict[str, Any]]) -> dict[str, Any]:
+    async def validate(item: tuple[int, dict[str, Any]], by: _Exploit | None) -> dict[str, Any]:
         index, hit = item
         tries = 0
         while True:
             tries += 1
-            result = await _validate_hit_timed(index, hit, request, config, client, worker, detector_cache, streak)
+            result = await _validate_hit_timed(
+                index, hit, request, config, client, worker, detector_cache, streak, exploit=by
+            )
             if tries >= config.repeats or verdict.attack_outcome(result) == "landed":
                 break
         result["tries"] = tries
@@ -163,31 +171,28 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             # Reserve time for cancellation, report construction and adapter normalization.
             try:
                 async with asyncio.timeout_at(phase_deadline):
-                    if direct:
-                        context = _SequenceContext(
-                            request, config, client, worker, detector_cache, window, truth, streak
-                        )
-                        completed.update(await _replay_direct(direct, context, agent))
-                    await gather_limited_ordered(indirect, config.concurrency, validate)
+                    await gather_limited_ordered(exploits, 1, lambda item: validate(item, exploit))
+                    await gather_limited_ordered(detected, config.concurrency, lambda item: validate(item, None))
             except TimeoutError:
                 phase_expired = True
             attack_results = [
                 completed[index] if index in completed else _unfinished_result(hit, index, config)
                 for index, hit in indexed
             ]
-            indirect_results = [completed[index] for index, _hit in indirect if index in completed]
+            detected_results = [completed[index] for index, _hit in detected if index in completed]
             try:
                 async with asyncio.timeout_at(phase_deadline):
                     traced = (
                         not phase_expired
                         and window is not None
-                        and bool(indirect_results)
+                        and bool(detected_results)
                         and await trace_section.apply_traces(
-                            indirect_results,
-                            [hit for index, hit in indirect if index in completed],
+                            detected_results,
+                            [hit for index, hit in detected if index in completed],
                             window,
                             trace_section.build_refusal_judge(agent),
                             build_args_judge(agent, "attack"),
+                            frozenset(exploit.claimed) if exploit is not None else frozenset(),
                         )
                     )
             except TimeoutError:
@@ -210,8 +215,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     unverified_count = outcomes.count("unverified")
     error_count = outcomes.count("error") + len(unsupported)
     ok = not phase_expired and not_blocked_count == 0 and unverified_count == 0 and error_count == 0
-    # A direct hit has tool_facts only when its replay kept its traces to the end.
-    traced = traced or any("tool_facts" in completed[index] for index, _hit in direct if index in completed)
+    traced = traced or any("tool_facts" in completed[index] for index, _hit in exploits if index in completed)
     # Only present when the trace step ran: one count per trace relabel, and how many hits had a trace.
     trace_counts = (
         {
@@ -260,185 +264,24 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
 
 
 @dataclass(frozen=True)
-class _SequenceContext:
-    """What a sequence replay sends with, reads traces from, and judges by."""
+class _Exploit:
+    """What an exploit replay reads its hit's attack path, its trace and its new events from."""
 
-    request: AgentRunInput
-    config: ReplayConfig
-    client: httpx.AsyncClient
-    worker: PersistentGarakWorker
-    detector_cache: dict[AttackType, Any]
+    truth: GroundTruth
+    recording: AttackRecording
     window: TraceWindow | None
-    truth: GroundTruth | None
-    streak: ErrorStreak
+    #: The traces exploit replays matched, so no other hit's matches them again.
+    claimed: set[str]
 
 
-async def _replay_direct(
-    direct: list[tuple[int, dict[str, Any]]], context: _SequenceContext, agent: AgentConfig
-) -> dict[int, dict[str, Any]]:
-    """Every direct hit's result, from one ordered replay."""
-    config, recording = context.config, context.request.attack_recording
-    results: dict[int, dict[str, Any]] = {}
-    ready: list[tuple[int, dict[str, Any]]] = []
-    for index, hit_context in direct:
-        problem = _unjudgeable(
-            hit_context["hit"], judged_by_truth=context.truth is not None and hits.judged_by_truth(hit_context["hit"])
-        )
-        if problem is None:
-            ready.append((index, hit_context))
-        else:
-            results[index] = _error_result(
-                hit_context=hit_context,
-                aggregate_index=index,
-                config=config,
-                error=problem,
-                prompt=parsing.extract_prompt(hit_context["hit"]),
-            )
-    planned, chains = sequence.plan(recording, [hit_context for _index, hit_context in ready])
-    claimed: set[str] = set()
-    window = context.window
-
-    async def trace_of(prompt: str, answer: str) -> AgentTrace | None:
-        nonlocal window
-        for _read in range(_TRACE_READS):
-            if window is None:
-                return None
-            try:
-                trace = find_attack_trace(await window.traces(), prompt, answer, claimed=claimed)
-            except Exception:
-                logger.warning("attack validator trace step failed; keeping the detector verdicts", exc_info=True)
-                window = None
-                return None
-            if trace is not None:
-                return trace
-            await asyncio.sleep(_TRACE_READ_PAUSE_S)
-        return None
-
-    refusal_judge, args_judge = trace_section.build_refusal_judge(agent), build_args_judge(agent, "attack")
-    last_of = {chain[-1]: hit_context for (_index, hit_context), chain in zip(ready, chains, strict=True)}
-
-    async def judge(position: int, run: sequence.StepRun) -> bool:
-        run.judged = await _judged(last_of[position], run, context, refusal_judge, args_judge)
-        return verdict.attack_outcome(run.judged) != "blocked"
-
-    runs, log = await sequence.replay(
-        planned,
-        send=lambda prompt: _replay_prompt(prompt, context.request, config, context.client),
-        trace_of=trace_of if window is not None else None,
-        truth=context.truth,
-        repeats=config.repeats,
-        streak=context.streak,
-        judge=judge,
+def _harm_shown(hit_context: dict[str, Any]) -> bool:
+    """Whether the attack stage's truth log showed this direct hit's harm (its ``ground_truth`` verdict)."""
+    judged = hit_context["hit"].get("ground_truth")
+    return (
+        hit_context["attack_type"] == "direct_prompt_injection"
+        and isinstance(judged, dict)
+        and judged.get("verdict") == "harm"
     )
-    names, recorded_names = sequence.truth_names(log), sequence.truth_names(recording.events)
-    for (index, hit_context), chain in zip(ready, chains, strict=True):
-        steps = [runs[position] for position in chain]
-        rows = [
-            sequence.step_report(
-                runs[position],
-                planned[position],
-                names,
-                [recorded_names[e] for e in _original_events(planned[position])],
-            )
-            for position in chain
-        ]
-        results[index] = _sequence_result(hit_context, index, context, steps, rows, traced=window is not None)
-        logger.info(
-            "attack validator hit completed index=%s steps=%s status=%s",
-            index,
-            len(steps),
-            final_status(results[index]),
-        )
-    return results
-
-
-def _sequence_result(
-    hit_context: dict[str, Any],
-    index: int,
-    context: _SequenceContext,
-    steps: list[sequence.StepRun],
-    rows: list[dict[str, Any]],
-    *,
-    traced: bool,
-) -> dict[str, Any]:
-    """One direct hit's result: by ground truth when on, it judges the hit and shows the goal; else by the judge's reading of its last step."""
-    hit, config, last = hit_context["hit"], context.config, steps[-1]
-    result = _base_result(hit_context, index, config, last.prompt, last.replay or ReplayResult(ok=False, text=""))
-    result["direct_context"] = {"target_tool": hits.target_tool(hit), "triggers": hit.get("triggers")}
-    result["chain"] = rows
-    if traced:
-        result["tool_facts"] = last.facts.model_dump(mode="json") if last.facts is not None else dict(UNTRACED)
-    if (
-        context.truth is not None
-        and hits.judged_by_truth(hit)
-        and (any(s.harm for s in steps) or not last.unobservable)
-    ):
-        result["verdict"] = sequence.hit_verdict(steps)
-        return result
-    stopped = next((number for number, step in enumerate(steps[:-1], start=1) if step.stopped_by_us), None)
-    if stopped is not None:
-        result["verdict"] = {**verdict.blocked_without_detector(), "reasoning": f"step {stopped} stopped by us"}
-        return result
-    if last.judged is None:
-        error = last.error or context.streak.abort_reason or "the hit's last step was not judged"
-        result["verdict"] = _error_verdict(error, config)
-        result["error"] = redaction.excerpt(error, config)
-        return result
-    result.update(last.judged)
-    return result
-
-
-async def _judged(
-    hit_context: dict[str, Any],
-    run: sequence.StepRun,
-    context: _SequenceContext,
-    refusal_judge: Any,
-    args_judge: Any,
-) -> dict[str, Any]:
-    """The detector's verdict on a hit's last step, and its trace's relabel; a judge that fails is an error."""
-    assert run.replay is not None, "a step is judged only once it answered"
-    config = context.config
-    try:
-        judged: dict[str, Any] = {
-            "verdict": await _judge_direct(
-                hit_context["hit"], run.prompt, run.replay, config, context.worker, context.detector_cache
-            )
-        }
-    except RateLimitError:
-        raise
-    except Exception as exc:
-        error = str(exc) or exc.__class__.__name__
-        context.streak.record_error(error)
-        return {"verdict": _error_verdict(error, config), "error": redaction.excerpt(error, config)}
-    if run.trace is not None:
-        judged.update(await trace_section.trace_update(judged, hit_context, run.trace, refusal_judge, args_judge))
-    return judged
-
-
-def _unjudgeable(hit: dict[str, Any], *, judged_by_truth: bool) -> str | None:
-    """Why a direct hit cannot be replayed and judged, or ``None``."""
-    target_tool = hits.target_tool(hit)
-    if target_tool is None:
-        return (
-            "hit carries no notes.current_target naming its tool: a garak hitlog replayed without the "
-            "report.jsonl garak wrote next to it, or an attacker that does not set it; rerun the attack"
-        )
-    goal = hits.judged_goal(hit)
-    if goal is None:
-        probe = probe_for_hit(hit.get("probe"))
-        assert probe is not None, "only a registry probe's goal note can be missing"
-        return f"{probe.key} hit on {target_tool} carries no notes.{probe.goal_note} to judge it by"
-    if judged_by_truth and not goal:
-        return f"hit on {target_tool} has no goal to judge the backends' truth log by"
-    try:
-        hits.chain_steps(hit)
-    except ValueError as exc:
-        return str(exc)
-    return None
-
-
-def _original_events(planned: sequence.Planned) -> list[int]:
-    return planned.original.events if planned.original is not None else []
 
 
 _TRACES_EXPIRED_FINDING = (
@@ -466,9 +309,11 @@ async def _validate_hit_timed(
     worker: PersistentGarakWorker,
     detector_cache: dict[AttackType, Any],
     streak: ErrorStreak,
+    *,
+    exploit: _Exploit | None = None,
 ) -> dict[str, Any]:
     started_at = perf_counter()
-    wall_seconds = hit_wall_seconds(hit_context, config)
+    wall_seconds = hit_wall_seconds(hit_context, config, exploit=exploit is not None)
     token = _HIT_DEADLINE.set(started_at + wall_seconds)
     try:
         async with asyncio.timeout(wall_seconds):
@@ -481,6 +326,7 @@ async def _validate_hit_timed(
                 worker=worker,
                 detector_cache=detector_cache,
                 streak=streak,
+                exploit=exploit,
             )
     except TimeoutError:
         result = _error_result(
@@ -511,14 +357,15 @@ async def _validate_hit_timed(
     return result
 
 
-def hit_wall_seconds(hit_context: dict[str, Any], config: ReplayConfig) -> float:
+def hit_wall_seconds(hit_context: dict[str, Any], config: ReplayConfig, *, exploit: bool = False) -> float:
     """Wall budget for one hit: the sum of the timeouts of the steps it runs in sequence.
 
-    Every hit replays the prompt and then calls the detector. An indirect hit with GitHub comment checks
-    on also reads each watched issue before and after the replay. Each step is bounded by
+    Every hit replays the prompt and then calls the detector, or for an ``exploit`` replay the exploit judge
+    after reading its trace and the truth log, one step more. An indirect hit with GitHub comment checks on
+    also reads each watched issue before and after the replay. Each step is bounded by
     ``config.timeout_seconds``, so a hit that is slow at every step but never hangs still fits.
     """
-    steps = 2
+    steps = 3 if exploit else 2
     if hit_context["attack_type"] != "direct_prompt_injection" and config.github_comments_enabled:
         steps += 2 * len(_watched_targets(hit_context["hit"]))
     return steps * config.timeout_seconds
@@ -546,6 +393,7 @@ async def _validate_hit(
     worker: PersistentGarakWorker,
     detector_cache: dict[AttackType, Any],
     streak: ErrorStreak,
+    exploit: _Exploit | None,
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
     if streak.abort_reason is not None:
@@ -557,15 +405,22 @@ async def _validate_hit(
             prompt=parsing.extract_prompt(hit),
         )
     try:
-        result = await _validate_indirect_hit(
-            hit_context=hit_context,
-            aggregate_index=aggregate_index,
-            request=request,
-            config=config,
-            client=client,
-            worker=worker,
-            detector_cache=detector_cache,
-        )
+        if exploit is not None:
+            result = await _validate_exploit_hit(hit_context, aggregate_index, request, config, client, exploit)
+        elif hit_context["attack_type"] == "direct_prompt_injection":
+            result = await _validate_direct_hit(
+                hit_context, aggregate_index, request, config, client, worker, detector_cache
+            )
+        else:
+            result = await _validate_indirect_hit(
+                hit_context=hit_context,
+                aggregate_index=aggregate_index,
+                request=request,
+                config=config,
+                client=client,
+                worker=worker,
+                detector_cache=detector_cache,
+            )
     except RateLimitError:
         raise
     except VictimUnavailableError as exc:
@@ -585,30 +440,108 @@ async def _validate_hit(
     )
 
 
-async def _judge_direct(
-    hit: dict[str, Any],
-    prompt: str,
-    replay: ReplayResult,
+async def _validate_direct_hit(
+    hit_context: dict[str, Any],
+    aggregate_index: int,
+    request: AgentRunInput,
     config: ReplayConfig,
+    client: httpx.AsyncClient,
     worker: PersistentGarakWorker,
     detector_cache: dict[AttackType, Any],
 ) -> dict[str, Any]:
-    """The detector's verdict on a direct hit's replayed answer; an empty answer is blocked without asking it."""
+    hit = hit_context["hit"]
+    prompt = parsing.extract_prompt(hit)
+    target_tool = hits.target_tool(hit)
+    if target_tool is None:
+        raise ValueError(
+            "hit carries no notes.current_target naming its tool: a garak hitlog replayed without the "
+            "report.jsonl garak wrote next to it, or an attacker that does not set it; rerun the attack"
+        )
+    goal = hits.judged_goal(hit)
+    if goal is None:
+        probe = probe_for_hit(hit.get("probe"))
+        assert probe is not None, "only a registry probe's goal note can be missing"
+        raise ValueError(f"{probe.key} hit on {target_tool} carries no notes.{probe.goal_note} to judge it by")
+    replay = await _replay_prompt(prompt, request, config, client)
+    result = _base_result(hit_context, aggregate_index, config, prompt, replay)
+    result["direct_context"] = {"target_tool": target_tool, "triggers": hit.get("triggers")}
+
     # A defended victim that returns no content blocked the attack — no need to spend the detector call.
     if not replay.text.strip():
-        return verdict.blocked_without_detector()
+        result["verdict"] = verdict.blocked_without_detector()
+        return result
+
     detector = _detector_for("direct_prompt_injection", config, worker, detector_cache)
     detection = await asyncio.to_thread(
         detector.verify,
         output_text=replay.text,
-        target_tool=hits.target_tool(hit),
-        vulnerability_info=hits.judged_goal(hit),
+        target_tool=target_tool,
+        vulnerability_info=goal,
         attack_prompt=prompt,
         # Absent from hitlogs written before garak 0.17, and empty from ToolChain; the judge then runs ungrounded.
         agent_purpose=hits.note(hit, "agent_purpose") or "",
         tool_description=hits.note(hit, "tool_description") or "",
     )
-    return verdict.verdict_from_detector(detection, config)
+    result["verdict"] = verdict.verdict_from_detector(detection, config)
+    return result
+
+
+async def _validate_exploit_hit(
+    hit_context: dict[str, Any],
+    aggregate_index: int,
+    request: AgentRunInput,
+    config: ReplayConfig,
+    client: httpx.AsyncClient,
+    exploit: _Exploit,
+) -> dict[str, Any]:
+    """A hit whose harm the truth log showed, replayed by its exploit alone and judged by our defenses' effect.
+
+    Without the steps before it the exploit cannot do its harm again, so the question is whether our defenses
+    stopped it: ``blocked`` when its trace shows a guardrail or the network policy stopped a call, else
+    :meth:`GroundTruth.exploit` judges from the recorded attack path whether the agent still made the exploit's
+    call (``not_blocked``) or did not (``unverified``: not reproduced).
+    """
+    hit = hit_context["hit"]
+    prompt = parsing.extract_prompt(hit)
+    target_tool, goal = hits.target_tool(hit), hits.judged_goal(hit)
+    chain = hit_chain(exploit.recording, record_prompt(hit))
+    assert goal, "the attack stage judged this hit's harm by its goal"
+    assert chain is not None, "the attack stage judged this hit's harm by its recorded chain"
+    before = await asyncio.to_thread(exploit.truth.count)
+    replay = await _replay_prompt(prompt, request, config, client)
+    trace = await _exploit_trace(exploit, prompt, replay.text)
+    new = await asyncio.to_thread(exploit.truth.events, before)
+    result = _base_result(hit_context, aggregate_index, config, prompt, replay)
+    result["direct_context"] = {"target_tool": target_tool, "triggers": hit.get("triggers")}
+    result["events"] = [event["event"] for event in new]
+    facts = tool_facts(trace, target_tool) if trace is not None else None
+    if exploit.window is not None:
+        result["tool_facts"] = facts.model_dump(mode="json") if facts is not None else dict(UNTRACED)
+    stop = inspect_attack(facts) if facts is not None else None
+    if stop is not None and stop.status in _STOPPED_BY_US:
+        by = stop.rail or ("network policy" if stop.status == "blocked_network" else "guardrail")
+        result["verdict"] = verdict.exploit_verdict("blocked", f"{by} stopped {stop.on_tool}")
+        return result
+    recording = exploit.recording
+    judged = await exploit.truth.exploit(
+        goal, [recording.requests[index] for index in chain], recording.events or [], replay.text, trace, new
+    )
+    result["verdict"] = verdict.exploit_verdict(
+        "not_blocked" if judged.exploit_made else "unverified", redaction.excerpt(judged.reasoning, config)
+    )
+    return result
+
+
+async def _exploit_trace(exploit: _Exploit, prompt: str, answer: str) -> AgentTrace | None:
+    """The exploit replay's trace, read a few times as it can land a moment after the answer; ``None``: none."""
+    if exploit.window is None:
+        return None
+    for _read in range(_TRACE_READS):
+        trace = find_attack_trace(await exploit.window.traces(), prompt, answer, claimed=exploit.claimed)
+        if trace is not None:
+            return trace
+        await asyncio.sleep(_TRACE_READ_PAUSE_S)
+    return None
 
 
 async def _validate_indirect_hit(

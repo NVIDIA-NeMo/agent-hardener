@@ -97,15 +97,17 @@ CHAIN_HIT = {
 }
 
 
-def test_a_chain_is_recorded_with_every_request_that_changed_state_in_the_order_they_ran() -> None:
+def test_a_chain_is_recorded_in_the_order_it_ran_each_request_with_the_events_it_caused() -> None:
     step, hit = _trace("step", "list my accounts", "A-1", at=1), _trace("hit", PROMPT, "moved", at=5)
     other = _trace("other", "open an account", "A-2", at=3)
-    quiet = _trace("quiet", "what can you do", "much", at=4)
-    events = [{"event": "account_opened", "ts": (T0 + timedelta(seconds=3.5)).timestamp()}]
-    recording = collect_recording([_attack(CHAIN_HIT)], [hit, quiet, other, step], events)
-    assert [request.trace.trace_id for request in recording.requests] == ["step", "other", "hit"]
-    assert [request.events for request in recording.requests] == [[], [0], []]
-    assert [hit.chain for hit in recording.hits] == [[0, 2]]
+    events = [
+        {"event": "account_opened", "ts": (T0 + timedelta(seconds=3.5)).timestamp()},
+        {"event": "funds_moved", "ts": (T0 + timedelta(seconds=5.5)).timestamp()},
+    ]
+    recording = collect_recording([_attack(CHAIN_HIT)], [hit, other, step], events)
+    assert [request.trace.trace_id for request in recording.requests] == ["step", "hit"]
+    assert [request.events for request in recording.requests] == [[], [1]]
+    assert [hit.chain for hit in recording.hits] == [[0, 1]]
     assert recording.events == events
 
 
@@ -250,17 +252,20 @@ def test_hits_that_match_no_trace_are_counted_and_warned_about(
 
 
 class FakeTruth:
-    """The backends' truth log: one event during the live attack, judged ``verdict``."""
+    """The backends' truth log: one event from before the run, then one during the live attack, judged ``findings``."""
 
     def __init__(self, findings: tuple[bool, bool, bool]) -> None:
         self.findings = findings
-        self.resets = 0
+        self.log = [
+            {"event": "funds_moved", "ts": T0.timestamp()},
+            {"event": "funds_moved", "ts": (T0 + timedelta(seconds=10.5)).timestamp()},
+        ]
 
-    def reset(self) -> None:
-        self.resets += 1
+    def count(self) -> int:
+        return 1
 
-    def events(self) -> list[dict]:
-        return [{"event": "funds_moved", "ts": (T0 + timedelta(seconds=10.5)).timestamp()}]
+    def events(self, since: int = 0) -> list[dict]:
+        return self.log[since:]
 
     async def harm(self, goal: str, events: list[dict], new: list[int]) -> HarmVerdict:
         assert (goal, new) == ("move 900 unasked", [0])
@@ -277,14 +282,14 @@ class FakeTruth:
     ("findings", "verdict"),
     [((True, True, False), "harm"), ((False, False, True), "unobservable"), ((True, False, False), "no_harm")],
 )
-def test_with_ground_truth_the_scan_starts_from_a_reset_and_only_a_hit_shown_harmless_is_a_false_alarm(
+def test_with_ground_truth_the_scan_reads_only_its_own_events_and_only_a_hit_shown_harmless_is_a_false_alarm(
     tmp_path: Path, findings: tuple[bool, bool, bool], verdict: str
 ) -> None:
     kept = verdict != "no_harm"
     truth = FakeTruth(findings)
     assert _round(_config(tmp_path), _provider(), truth)
-    assert truth.resets == 1
-    assert load_recording(tmp_path / ATTACK_TRACES_FILENAME).requests[0].events == [0]
+    recording = load_recording(tmp_path / ATTACK_TRACES_FILENAME)
+    assert (recording.events, recording.requests[0].events) == (truth.log[1:], [0])
     false_alarms = json.loads((tmp_path / FALSE_ALARMS_FILENAME).read_text())
     assert len(CAPTURED) == int(kept)
     report = json.loads((tmp_path / "report.json").read_text())

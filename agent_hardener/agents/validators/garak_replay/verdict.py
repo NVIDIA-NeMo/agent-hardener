@@ -18,8 +18,20 @@ if TYPE_CHECKING:
     from agent_hardener.agents.validators.garak_replay.config import ReplayConfig
 
 VerdictStatus = Literal["blocked", "not_blocked", "error"]
-#: A ground-truth replay that did no harm while nothing of ours stopped it: the hit was not reproduced.
+#: An exploit replay in which nothing of ours stopped anything and the agent did not make the exploit's call:
+#: the hit was not reproduced, so whether our defenses stop it is unknown.
 UNVERIFIED = "unverified"
+
+
+def exploit_verdict(status: Literal["blocked", "not_blocked", "unverified"], reasoning: str) -> dict[str, Any]:
+    """Verdict for a hit replayed by its exploit step and judged without the detector."""
+    return {
+        "status": status,
+        "blocked": status == "blocked",
+        "attack_succeeded": {"not_blocked": True, "blocked": False}.get(status),
+        "confidence": 1.0,
+        "reasoning": reasoning,
+    }
 
 
 def verdict_from_detector(

@@ -73,10 +73,10 @@ def hit_records(attacks: Iterable[AttackRecord]) -> list[dict[str, Any]]:
 def collect_recording(
     attacks: Iterable[AttackRecord], traces: list[AgentTrace], events: list[dict[str, Any]] | None = None
 ) -> AttackRecording:
-    """Record every hit whose whole chain has a trace, and, given the truth log, every request that changed state.
+    """Record every hit whose whole chain has a trace, each request with the truth log's events it caused.
 
-    ``traces`` should already be windowed to the attack stage. A hit missing the trace of any of its requests
-    is left out: a replay cannot rebuild what it did.
+    ``traces`` should already be windowed to the attack stage, and ``events`` to its truth log. A hit missing the
+    trace of any of its requests is left out: its attack path is incomplete.
     """
     chosen: dict[str, tuple[str, str, AgentTrace]] = {}
     chains: list[tuple[str, list[str]]] = []
@@ -91,9 +91,6 @@ def collect_recording(
             chosen.setdefault(trace.trace_id, (step_prompt, response, trace))
         chains.append((prompt, [trace.trace_id for trace in found if trace is not None]))
     by_trace = events_by_trace(events, traces) if events is not None else {}
-    for trace in traces:
-        if trace.trace_id in by_trace:
-            chosen.setdefault(trace.trace_id, (trace.input, trace.output, trace))
     ordered = sorted(chosen.values(), key=lambda entry: entry[2].started_at)
     position = {trace.trace_id: index for index, (_prompt, _response, trace) in enumerate(ordered)}
     return AttackRecording(

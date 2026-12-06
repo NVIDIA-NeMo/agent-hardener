@@ -629,23 +629,9 @@ class Mission:
         self._write_hardened_bundle()
 
     def _build_ground_truth(self) -> GroundTruth | None:
-        """The backends' truth log when the config sets ``ground_truth``; its restart restarts the backend stacks."""
+        """The backends' truth log when the config sets ``ground_truth``."""
         config = self.ctx.session_config.ground_truth
-        if config is None:
-            return None
-        manager = self._backend_manager
-        if manager is None:
-            return GroundTruth(config)
-
-        def restart() -> None:
-            for result in (
-                manager.down(self._backend_specs, self._backend_cwd),
-                manager.up(self._backend_specs, self._backend_cwd),
-            ):
-                if not result.ok:
-                    raise RuntimeError(f"could not restart the backends for a replay: {result.output[-500:]}")
-
-        return GroundTruth(config, restart)
+        return GroundTruth(config) if config is not None else None
 
     def _build_trace_provider(self) -> TraceProvider | None:
         """The configured trace provider, saving raw data under ``<run_dir>/traces/``.

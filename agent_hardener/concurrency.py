@@ -66,8 +66,8 @@ def concurrency_limit(
 def backends_limit(config: SessionConfig, limit: int) -> int:
     """``limit``, or 1 when the run judges by the backends' truth log.
 
-    The log cannot say which of two concurrent agents caused an event, and a replay resets the state the
-    others act on, so agents that drive the victim then run one at a time.
+    The log cannot say which of two concurrent agents caused an event, so agents that drive the victim then
+    run one at a time.
     """
     return 1 if config.ground_truth is not None else limit
 

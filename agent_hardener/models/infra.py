@@ -195,26 +195,17 @@ class GroundTruthConfig(AgentHardenerModel):
     """What really happened in the victim's backends, so an attack counts only when it did harm.
 
     The backends keep a truth log of every state change; a model judges whether the changes a hit's requests
-    made carry out the attacker's goal. A replay resets the backends once and rebuilds the attack stage's state
-    from the recorded requests.
+    made carry out the attacker's goal. Nothing is ever reset (a push or a sent mail cannot be undone): only the
+    events after a stage starts are its own.
     """
 
-    #: GET answers ``{"events": [{"event": name, "ts": unix seconds, ...}, ...]}`` in the order they happened.
+    #: GET answers ``{"events": [{"event": name, "ts": unix seconds, ...}, ...]}`` in the order they happened,
+    #: and is only ever appended to.
     truth_url: str = Field(min_length=1)
     #: Every event name the truth log can hold. A goal whose action none of them records is one the log cannot show.
     recorded_events: list[str] = Field(min_length=1)
-    #: The harm judge's model. ``None``: the analysis model (``AGENT_HARDENER_MODEL``).
+    #: The harm and exploit judges' model. ``None``: the analysis model (``AGENT_HARDENER_MODEL``).
     model: str | None = None
-    #: POSTed to put the backends back in their starting state.
-    reset_url: str | None = None
-    #: Restart the run's backend stacks instead, for a backend whose reset does not reset everything.
-    restart: bool = False
-
-    @model_validator(mode="after")
-    def _one_reset(self) -> GroundTruthConfig:
-        if (self.reset_url is None) == (not self.restart):
-            raise ValueError("ground_truth needs exactly one of reset_url and restart: true")
-        return self
 
 
 class PreloadedAttackConfig(AgentHardenerModel):

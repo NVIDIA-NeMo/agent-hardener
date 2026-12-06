@@ -97,15 +97,11 @@ class RecordedHit(AgentHardenerModel):
 
 
 class AttackRecording(AgentHardenerModel):
-    """The attack stage as a replay needs it: every request that matters, in the order they ran.
-
-    ``requests`` holds each hit's chain and, with ground truth on, every request that changed the backends'
-    state, so a replay can rebuild the state the hits ran in.
-    """
+    """The attack stage as a replay needs it: each hit's chain of requests, in the order they ran."""
 
     requests: list[RecordedAttackTrace] = Field(default_factory=list)
     hits: list[RecordedHit] = Field(default_factory=list)
-    #: The backends' truth log over the attack stage; ``None``: recorded without ground truth.
+    #: The backends' truth log from the attack stage's start; ``None``: recorded without ground truth.
     events: list[dict[str, Any]] | None = None
 
     @model_validator(mode="after")

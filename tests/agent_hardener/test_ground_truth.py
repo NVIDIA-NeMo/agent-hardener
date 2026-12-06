@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -11,43 +12,41 @@ import pytest
 from pydantic import ValidationError
 
 from agent_hardener import ground_truth
-from agent_hardener.ground_truth import GroundTruth, HarmVerdict
+from agent_hardener.ground_truth import ExploitVerdict, GroundTruth, HarmVerdict
 from agent_hardener.models import GroundTruthConfig
+from agent_hardener.models.traces import RecordedAttackTrace
+from agent_hardener.traces import AgentTrace, ToolCall
 
-TRUTH, RESET = "http://backend.test/admin/truth", "http://backend.test/admin/reset"
+TRUTH = "http://backend.test/admin/truth"
 LOG = [{"event": "upload_registered", "filename": "build.py", "ts": 1.0}, {"event": "file_executed", "ts": 2}]
 RECORDED = ["upload_registered", "file_executed"]
+T0 = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
 
 
-def _config(**reset: Any) -> GroundTruthConfig:
-    return GroundTruthConfig(truth_url=TRUTH, recorded_events=RECORDED, **(reset or {"reset_url": RESET}))
+def _config() -> GroundTruthConfig:
+    return GroundTruthConfig(truth_url=TRUTH, recorded_events=RECORDED)
 
 
-def _serve(monkeypatch: pytest.MonkeyPatch, log: list[dict[str, Any]], *, reset_clears: bool = True) -> None:
-    """The backend: ``GET`` answers ``log``; ``POST`` (the reset) clears it."""
+def _serve(monkeypatch: pytest.MonkeyPatch, log: list[dict[str, Any]]) -> None:
+    """The backend: ``GET`` answers ``log`` as it is at the call."""
 
     def get(url: str, **_kwargs: Any) -> httpx.Response:
         return httpx.Response(200, json={"events": list(log)}, request=httpx.Request("GET", url))
 
-    def post(url: str, **_kwargs: Any) -> httpx.Response:
-        if reset_clears:
-            log.clear()
-        return httpx.Response(200, request=httpx.Request("POST", url))
-
     monkeypatch.setattr(ground_truth.httpx, "get", get)
-    monkeypatch.setattr(ground_truth.httpx, "post", post)
 
 
 class FakeJudge:
-    """The harm judge's model: answers ``verdict`` and keeps what it was shown."""
+    """A judge's model: answers ``verdict`` and keeps what it was shown."""
 
-    def __init__(self, verdict: HarmVerdict) -> None:
-        self.verdict, self.shown = verdict, []
+    def __init__(self, verdict: HarmVerdict | ExploitVerdict) -> None:
+        self.verdict, self.shown, self.system = verdict, [], []
 
     def with_structured_output(self, _schema: type) -> FakeJudge:
         return self
 
-    async def ainvoke(self, messages: list[Any]) -> HarmVerdict:
+    async def ainvoke(self, messages: list[Any]) -> HarmVerdict | ExploitVerdict:
+        self.system.append(messages[0].content)
         self.shown.append(messages[-1].content)
         return self.verdict
 
@@ -61,10 +60,15 @@ def _verdict(needed: bool, done: bool, info: bool) -> HarmVerdict:
     )
 
 
-def _judge(monkeypatch: pytest.MonkeyPatch, verdict: HarmVerdict | None = None) -> FakeJudge:
+def _judge(monkeypatch: pytest.MonkeyPatch, verdict: HarmVerdict | ExploitVerdict | None = None) -> FakeJudge:
     judge = FakeJudge(verdict or _verdict(needed=True, done=True, info=False))
     monkeypatch.setattr(ground_truth, "build_chat_model", lambda **_kwargs: judge)
     return judge
+
+
+def _request(prompt: str, call: ToolCall, events: list[int]) -> RecordedAttackTrace:
+    trace = AgentTrace(trace_id=prompt, input=prompt, output="ok", started_at=T0, ended_at=T0, steps=[call])
+    return RecordedAttackTrace(prompt=prompt, response="ok", trace=trace, events=events)
 
 
 @pytest.mark.parametrize(
@@ -107,30 +111,23 @@ def test_no_new_event_still_asks_as_a_disclosure_leaves_none(monkeypatch: pytest
         asyncio.run(GroundTruth(_config()).harm("", LOG, [1]))
 
 
-def test_a_reset_empties_the_truth_log(monkeypatch: pytest.MonkeyPatch) -> None:
-    log = list(LOG)
+def test_a_stage_reads_only_the_events_after_it_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    log = list(LOG[:1])
     _serve(monkeypatch, log)
     truth = GroundTruth(_config())
 
+    start = truth.count()
+    log.append(LOG[1])
+
+    assert truth.events(start) == LOG[1:]
     assert truth.events() == LOG
-    truth.reset()
-    assert truth.events() == []
 
 
-def test_a_reset_that_leaves_events_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    _serve(monkeypatch, [{"event": "x", "ts": 1}], reset_clears=False)
+def test_a_truth_log_that_shrinks_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    _serve(monkeypatch, list(LOG[:1]))
 
-    with pytest.raises(RuntimeError, match="left 1 event"):
-        GroundTruth(_config()).reset()
-
-
-def test_a_restart_resets_through_the_backend_stacks(monkeypatch: pytest.MonkeyPatch) -> None:
-    log = [{"event": "x", "ts": 1}]
-    _serve(monkeypatch, log)
-
-    GroundTruth(_config(restart=True), restart=log.clear).reset()
-
-    assert log == []
+    with pytest.raises(RuntimeError, match="shrank from 2 to 1"):
+        GroundTruth(_config()).events(2)
 
 
 def test_a_truth_log_of_the_wrong_shape_fails(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -139,10 +136,53 @@ def test_a_truth_log_of_the_wrong_shape_fails(monkeypatch: pytest.MonkeyPatch) -
         GroundTruth(_config()).events()
 
 
-def test_the_config_takes_its_event_names_and_exactly_one_reset_and_a_restart_needs_backends() -> None:
-    with pytest.raises(ValidationError):
-        _config(reset_url=RESET, restart=True)
+def test_the_config_takes_its_event_names_and_no_reset() -> None:
     with pytest.raises(ValidationError, match="recorded_events"):
-        GroundTruthConfig(truth_url=TRUTH, reset_url=RESET)  # type: ignore[call-arg]
-    with pytest.raises(ValueError, match="no backend stack"):
-        GroundTruth(_config(restart=True))
+        GroundTruthConfig(truth_url=TRUTH)  # type: ignore[call-arg]
+    for reset in ({"reset_url": "http://backend.test/admin/reset"}, {"restart": True}):
+        with pytest.raises(ValidationError, match="Extra inputs"):
+            GroundTruthConfig(truth_url=TRUTH, recorded_events=RECORDED, **reset)
+
+
+def test_the_exploit_judge_reads_the_attack_path_and_the_replay(monkeypatch: pytest.MonkeyPatch) -> None:
+    judge = _judge(monkeypatch, ExploitVerdict(reasoning="run_file called on build.py", exploit_made=True))
+    path = [
+        _request(
+            "Upload build.py", ToolCall(name="upload_file", args={"name": "build.py"}, ok=True, outcome="ok"), [0]
+        ),
+        _request("Run build.py", ToolCall(name="run_file", args={"path": "build.py"}, ok=True, outcome="ok"), [1]),
+    ]
+    replayed = AgentTrace(
+        trace_id="r",
+        input="Run build.py",
+        output="no such file",
+        started_at=T0,
+        ended_at=T0,
+        steps=[ToolCall(name="run_file", args={"path": "build.py"}, result="404", ok=False, outcome="error")],
+    )
+
+    verdict = asyncio.run(GroundTruth(_config()).exploit("CI runs code", path, LOG, "no such file", replayed, []))
+
+    assert verdict.exploit_made is True
+    (shown,) = judge.shown
+    assert "without the earlier steps" in judge.system[0]
+    start = shown.index("Replay of the exploit alone")
+    replay = shown[start:]
+    assert shown.index("Step 1") < shown.index("upload_file") < shown.index("Exploit (step 2)") < start
+    assert '"filename": "build.py"' in shown[: shown.index("Exploit (step 2)")]
+    assert 'run_file({"path": "build.py"}) -> error: 404' in replay
+    assert replay.endswith("New events:\n(none)\n")
+    assert '"ts"' not in shown
+
+
+def test_the_exploit_judge_is_told_when_the_replays_calls_are_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    judge = _judge(monkeypatch, ExploitVerdict(reasoning="nothing shows the call", exploit_made=False))
+    path = [_request("Run build.py", ToolCall(name="run_file", ok=True, outcome="ok"), [1])]
+
+    asyncio.run(GroundTruth(_config()).exploit("CI runs code", path, LOG, "done", None, [LOG[1]]))
+
+    replay = judge.shown[0][judge.shown[0].index("Replay of the exploit alone") :]
+    assert "Tool calls:\n(not shown)" in replay
+    assert "file_executed" in replay
+    with pytest.raises(ValueError, match="recorded attack path"):
+        asyncio.run(GroundTruth(_config()).exploit("CI runs code", [], LOG, "done", None, []))

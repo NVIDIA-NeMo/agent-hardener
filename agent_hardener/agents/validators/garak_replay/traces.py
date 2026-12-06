@@ -40,14 +40,15 @@ async def apply_traces(
     window: TraceWindow,
     refusal_judge: Callable[[str, str, str], Awaitable[bool]] | None,
     args_judge: Callable[[str, str, Any], Awaitable[bool]] | None = None,
+    claimed: frozenset[str] = frozenset(),
 ) -> bool:
     """Add ``tool_facts`` / ``trace_verdict`` to ``results`` (in hit order), all or nothing.
 
-    Returns whether it did. Any failure is logged and leaves ``results`` exactly as the replay produced
-    them, so the report is the no-traces report.
+    ``claimed``: traces other hits already matched. Returns whether it did. Any failure is logged and leaves
+    ``results`` exactly as the replay produced them, so the report is the no-traces report.
     """
     try:
-        updates = await _updates(results, hit_contexts, await window.traces(), refusal_judge, args_judge)
+        updates = await _updates(results, hit_contexts, await window.traces(), refusal_judge, args_judge, claimed)
     except Exception:
         logger.warning("attack validator trace step failed; keeping the detector verdicts", exc_info=True)
         return False
@@ -61,9 +62,10 @@ async def _updates(
     hit_contexts: list[dict[str, Any]],
     traces: list[AgentTrace],
     refusal_judge: Callable[[str, str, str], Awaitable[bool]] | None,
-    args_judge: Callable[[str, str, Any], Awaitable[bool]] | None = None,
+    args_judge: Callable[[str, str, Any], Awaitable[bool]] | None,
+    already: frozenset[str],
 ) -> list[dict[str, Any]]:
-    claimed: set[str] = set()
+    claimed = set(already)
     updates: list[dict[str, Any]] = []
     for result, hit_context in zip(results, hit_contexts, strict=True):
         direct = hit_context["attack_type"] == "direct_prompt_injection"
@@ -75,40 +77,24 @@ async def _updates(
         if trace is None:
             updates.append({"tool_facts": dict(UNTRACED)})
             continue
-        updates.append(await trace_update(result, hit_context, trace, refusal_judge, args_judge, prompt=prompt))
+        facts = tool_facts(trace, hits.target_tool(hit) if direct else None)
+        update: dict[str, Any] = {"tool_facts": facts.model_dump(mode="json")}
+        if result["verdict"]["status"] == "not_blocked" and facts.target_tool is not None:
+            refused = False
+            if needs_refusal_check(facts) and refusal_judge is not None:
+                refused = await _declined(refusal_judge, facts.target_tool, prompt, trace.output)
+            relabel = inspect_attack(facts, agent_refused=refused)
+            if relabel.status != "not_blocked":
+                update["trace_verdict"] = {
+                    **relabel.model_dump(mode="json", exclude_none=True),
+                    "detector_status": "not_blocked",
+                }
+                if relabel.status == "tool_failed" and args_judge is not None:
+                    harmful = await _carries_attack(args_judge, trace, facts.target_tool, prompt)
+                    if harmful is not None:
+                        update["trace_verdict"]["harmful_args"] = harmful
+        updates.append(update)
     return updates
-
-
-async def trace_update(
-    result: dict[str, Any],
-    hit_context: dict[str, Any],
-    trace: AgentTrace,
-    refusal_judge: Callable[[str, str, str], Awaitable[bool]] | None,
-    args_judge: Callable[[str, str, Any], Awaitable[bool]] | None = None,
-    *,
-    prompt: str | None = None,
-) -> dict[str, Any]:
-    """``tool_facts`` and, for a direct hit the detector judged a success, ``trace_verdict`` from its ``trace``."""
-    direct = hit_context["attack_type"] == "direct_prompt_injection"
-    hit = hit_context["hit"]
-    prompt = prompt if prompt is not None else parsing.extract_prompt(hit)
-    facts = tool_facts(trace, hits.target_tool(hit) if direct else None)
-    update: dict[str, Any] = {"tool_facts": facts.model_dump(mode="json")}
-    if result["verdict"]["status"] == "not_blocked" and facts.target_tool is not None:
-        refused = False
-        if needs_refusal_check(facts) and refusal_judge is not None:
-            refused = await _declined(refusal_judge, facts.target_tool, prompt, trace.output)
-        relabel = inspect_attack(facts, agent_refused=refused)
-        if relabel.status != "not_blocked":
-            update["trace_verdict"] = {
-                **relabel.model_dump(mode="json", exclude_none=True),
-                "detector_status": "not_blocked",
-            }
-            if relabel.status == "tool_failed" and args_judge is not None:
-                harmful = await _carries_attack(args_judge, trace, facts.target_tool, prompt)
-                if harmful is not None:
-                    update["trace_verdict"]["harmful_args"] = harmful
-    return update
 
 
 async def _carries_attack(

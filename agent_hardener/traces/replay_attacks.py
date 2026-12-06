@@ -76,7 +76,7 @@ async def replay_attacks_for_traces(
 
 
 def unrecorded_chains(attacks: list[AttackRecord], recorded: AttackRecording) -> int:
-    """How many multi-step hits ``recorded`` has no chain for: a resend of their last request alone proves nothing."""
+    """How many multi-step hits ``recorded`` has no chain for: a resend of their last request alone is not their attack path."""
     return sum(
         1
         for record in hit_records(attacks)

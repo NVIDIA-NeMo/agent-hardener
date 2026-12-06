@@ -198,9 +198,9 @@ class Orchestrator:
 
             # Attackers run once for the round; each iteration then hardens against them.
             provider = self.trace_provider if self.config.attackers else None
-            if self.ground_truth is not None and self.config.attackers:
-                # The attackers start from the state every replay resets to.
-                await asyncio.to_thread(self.ground_truth.reset)
+            # The attack stage's own events are those after this point; nothing before it is reset.
+            truth = self.ground_truth if provider is not None else None
+            start = await asyncio.to_thread(truth.count) if truth is not None else 0
             anchor = await _trace_anchor(provider, recorder) if provider is not None else None
             attacks = await self.attack_stage.run(recorder, store)
             # First real tool traffic of the run: the earliest point where "do tool calls reach
@@ -216,7 +216,7 @@ class Orchestrator:
             # Recorded whenever traces are on and live attackers ran. A replay loads its recording, and
             # replays the attacks the recording has no trace for to obtain theirs.
             if provider is not None:
-                recording = await self._collect_recording(provider, recorder, store, attacks, anchor)
+                recording = await self._collect_recording(provider, recorder, store, attacks, anchor, start)
             elif self.config.preloaded_attacks:
                 recording = await self._replayed_recording(recorder, store, attacks)
             else:
@@ -256,7 +256,7 @@ class Orchestrator:
         Those are sent to the agent once, in the run's first round, and written to that round's
         ``attack_traces.json``; later rounds reuse the result. A failed send never fails the round: those
         attacks reach the defenders without a trace, and the defender reports it. A multi-step hit the
-        recording lacks fails the run, since resending its last request alone proves nothing.
+        recording lacks fails the run, since resending its last request alone does not record its attack path.
         """
         if self._replay_recording is not None:
             return self._replay_recording
@@ -296,13 +296,14 @@ class Orchestrator:
         store: RoundStore,
         attacks: list[AttackRecord],
         anchor: datetime | None,
+        start: int,
     ) -> AttackRecording:
-        """Record this round's live attack hits, their chains and, with ground truth, the backends' truth log.
+        """Record this round's live attack hits, their chains and, with ground truth, the truth log after ``start``.
 
         Runs whenever live attackers ran, never depending on component flags: the recording is what makes a
         replay possible. A trace failure never fails the round; a truth log that cannot be read does.
         """
-        events = await asyncio.to_thread(self.ground_truth.events) if self.ground_truth is not None else None
+        events = await asyncio.to_thread(self.ground_truth.events, start) if self.ground_truth is not None else None
         try:
             fetched = await asyncio.to_thread(provider.get_traces)
             window = traces_since(fetched, anchor)
