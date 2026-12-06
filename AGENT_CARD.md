@@ -28,8 +28,8 @@ the operator's own, supplied through the manifest, across the `deepagents`, `her
 `langgraph` and Fabric harnesses. <br>
 
 ### Release Management: <br>
-PyPI — `nvidia-agent-hardener` 0.0.15, 10/07/2026, https://pypi.org/project/nvidia-agent-hardener/ <br>
-NVIDIA PyPI — `nvidia-agent-hardener` 0.0.15, 10/07/2026, https://pypi.nvidia.com/nvidia-agent-hardener/ <br>
+PyPI — `nvidia-agent-hardener` 0.0.19, December 2026, https://pypi.org/project/nvidia-agent-hardener/ <br>
+NVIDIA PyPI — `nvidia-agent-hardener` 0.0.19, December 2026, https://pypi.nvidia.com/nvidia-agent-hardener/ <br>
 GitHub — source repository, 10/07/2026, https://github.com/NVIDIA-NeMo/agent-hardener <br>
 
 ### Deployment Geography for Use: <br>
@@ -137,9 +137,9 @@ original attack is replayed alongside a benign suite to prove the fixes hold wit
 normal traffic. Dotted edges are inference calls to the endpoint the operator configures &mdash;
 Agent Hardener hosts no model of its own. <br>
 **Feature Store:** Not applicable — no feature store. <br>
-**Dependencies:** 18 dynamically linked Python packages (httpx, PyYAML, pydantic, langgraph,
-langchain-core, requests, ruamel-yaml, typer, rich, langfuse, questionary, textual,
-langchain-openai, fastapi, uvicorn, nemo-relay, tomli-w, jinja2). Two invoked as separate processes and
+**Dependencies:** 20 dynamically linked Python packages (httpx, PyYAML, pydantic, langgraph,
+langgraph-sdk, langchain-core, requests, ruamel-yaml, typer, rich, langfuse, questionary, textual,
+langchain-openai, fastapi, uvicorn, nemo-relay, tomli-w, jinja2, docker). Two invoked as separate processes and
 never imported: **garak** 0.17.0 (Apache-2.0) and **openshell** (Apache-2.0). Full licence
 inventory in `THIRD_PARTY_LICENSES.md`. <br>
 
@@ -284,11 +284,11 @@ one-off assessment. The victim agent executes inside an OpenShell network policy
 scope, egress and exfiltration paths, and the OpenShell defender rewrites that policy in response to
 findings; the replay stage then verifies the tightened policy blocks the original attacks without
 breaking legitimate traffic. <br>
-**[x] Product Security** — OSS vulnerability scan: 0 Critical, 0 High, 4 Medium.
+**[x] Product Security** — OSS vulnerability scan: 0 Critical, 0 High, 14 Medium.
 Malware scan: clean. Secret scanning: **0 verified secrets**. <br>
 
 ## Agent Version(s): <br>
-0.0.15 (released 10/07/2026). <br>
+0.0.19 (December 2026). <br>
 Signing Identifier: not applicable. The project ships no pre-built binaries and holds no code
 signing keys. <br>
 
