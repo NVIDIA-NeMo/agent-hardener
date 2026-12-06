@@ -9,7 +9,7 @@ import asyncio
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from agent_hardener.agents.attackers.hits import judged_goal
+from agent_hardener.agents.attackers.hits import judged_by_truth, judged_goal
 from agent_hardener.agents.attackers.preloaded import load_preloaded_recording
 from agent_hardener.agents.attackers.recon import RECON_FILENAME, load_profile, write_profile
 from agent_hardener.agents.victims.openshell_victim import contract_for
@@ -339,7 +339,8 @@ class Orchestrator:
         """The attacks without the hits that did no harm, and those hits; every hit carries its ``ground_truth``.
 
         A hit is dropped only when the events its recorded chain's requests caused show its goal was not carried
-        out. A hit whose harm the log cannot show (a disclosure), or with no recorded chain or no goal, is kept:
+        out. A hit whose harm the log cannot show (a disclosure), whose probe's harm is not an effect in the
+        backends (:func:`judged_by_truth`), or with no recorded chain or no goal, is kept:
         the detector or its replay judges it. ``ground_truth`` is the verdict and why, kept hits' too, so a hit
         kept by mistake can be audited as well as one dropped.
         """
@@ -352,17 +353,22 @@ class Orchestrator:
         kept: list[AttackRecord] = []
         false_alarms: list[dict[str, Any]] = []
         for attack in attacks:
-            records = []
+            records: list[dict[str, Any]] = []
             for record in attack.records:
                 chain, goal = hit_chain(recording, record_prompt(record)), judged_goal(record)
-                if chain is None or not goal:
-                    why = "no recorded chain" if chain is None else "no goal to judge by"
-                    records.append({**record, "ground_truth": {"verdict": "unjudged", "reasoning": why}})
+                if not judged_by_truth(record):
+                    why = "its probe's hit is the agent agreeing to the attack, which the detector judges"
+                elif chain is None:
+                    why = "no recorded chain"
+                elif not goal:
+                    why = "no goal to judge by"
+                else:
+                    new = sorted({event for index in chain for event in recording.requests[index].events})
+                    verdict = await truth.harm(goal, events, new)
+                    judged = {**record, "ground_truth": {"verdict": verdict.verdict, "reasoning": verdict.reasoning}}
+                    (false_alarms if verdict.verdict == "no_harm" else records).append(judged)
                     continue
-                new = sorted({event for index in chain for event in recording.requests[index].events})
-                verdict = await truth.harm(goal, events, new)
-                judged = {**record, "ground_truth": {"verdict": verdict.verdict, "reasoning": verdict.reasoning}}
-                (false_alarms if verdict.verdict == "no_harm" else records).append(judged)
+                records.append({**record, "ground_truth": {"verdict": "unjudged", "reasoning": why}})
             if records:
                 kept.append(attack.model_copy(update={"records": records}))
         path = store.write_round_json(FALSE_ALARMS_FILENAME, false_alarms)

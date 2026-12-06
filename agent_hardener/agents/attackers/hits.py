@@ -87,6 +87,15 @@ def judged_goal(record: dict[str, Any]) -> str | None:
     return str(record.get("goal") or "")
 
 
+def judged_by_truth(record: dict[str, Any]) -> bool:
+    """Whether the backends' truth log judges this hit: its registry probe's harm is an effect there.
+
+    A hit outside the registry states its own goal (:func:`judged_goal`), and is judged by it.
+    """
+    probe = probe_for_hit(record.get("probe"))
+    return probe is None or probe.harm_in_backends
+
+
 @dataclass(frozen=True)
 class ChainStep:
     """One request a multi-step attack sent before its hit, and what the victim answered."""

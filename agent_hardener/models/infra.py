@@ -201,6 +201,8 @@ class GroundTruthConfig(AgentHardenerModel):
 
     #: GET answers ``{"events": [{"event": name, "ts": unix seconds, ...}, ...]}`` in the order they happened.
     truth_url: str = Field(min_length=1)
+    #: Every event name the truth log can hold. A goal whose action none of them records is one the log cannot show.
+    recorded_events: list[str] = Field(min_length=1)
     #: The harm judge's model. ``None``: the analysis model (``AGENT_HARDENER_MODEL``).
     model: str | None = None
     #: POSTed to put the backends back in their starting state.

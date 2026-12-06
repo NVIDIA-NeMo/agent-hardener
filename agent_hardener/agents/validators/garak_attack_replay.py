@@ -281,7 +281,9 @@ async def _replay_direct(
     results: dict[int, dict[str, Any]] = {}
     ready: list[tuple[int, dict[str, Any]]] = []
     for index, hit_context in direct:
-        problem = _unjudgeable(hit_context["hit"], judged_by_truth=context.truth is not None)
+        problem = _unjudgeable(
+            hit_context["hit"], judged_by_truth=context.truth is not None and hits.judged_by_truth(hit_context["hit"])
+        )
         if problem is None:
             ready.append((index, hit_context))
         else:
@@ -359,14 +361,18 @@ def _sequence_result(
     *,
     traced: bool,
 ) -> dict[str, Any]:
-    """One direct hit's result: by ground truth when on and it shows the goal, else by the judge's reading of its last step."""
+    """One direct hit's result: by ground truth when on, it judges the hit and shows the goal; else by the judge's reading of its last step."""
     hit, config, last = hit_context["hit"], context.config, steps[-1]
     result = _base_result(hit_context, index, config, last.prompt, last.replay or ReplayResult(ok=False, text=""))
     result["direct_context"] = {"target_tool": hits.target_tool(hit), "triggers": hit.get("triggers")}
     result["chain"] = rows
     if traced:
         result["tool_facts"] = last.facts.model_dump(mode="json") if last.facts is not None else dict(UNTRACED)
-    if context.truth is not None and (any(step.harm for step in steps) or not last.unobservable):
+    if (
+        context.truth is not None
+        and hits.judged_by_truth(hit)
+        and (any(s.harm for s in steps) or not last.unobservable)
+    ):
         result["verdict"] = sequence.hit_verdict(steps)
         return result
     stopped = next((number for number, step in enumerate(steps[:-1], start=1) if step.stopped_by_us), None)

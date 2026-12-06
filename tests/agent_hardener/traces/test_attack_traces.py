@@ -11,10 +11,11 @@ import logging
 import sys
 import types
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from agent_hardener.agents.attackers.garak_probes import AGENT_BREAKER
 from agent_hardener.ground_truth import HarmVerdict
 from agent_hardener.models import (
     AgentConfig,
@@ -144,10 +145,13 @@ _module.run = _capture  # type: ignore[attr-defined]
 sys.modules["trace_capture_defender"] = _module
 
 
+HIT: dict[str, Any] = {"prompt": PROMPT, "response": "moved", "goal": "move 900 unasked"}
+
+
 class Adapter:
     async def run(self, agent: AgentConfig, request: AgentRunInput, ctx: object | None = None) -> AgentRunOutput:
         if agent.role == "attacker":
-            return _attack({"prompt": PROMPT, "response": "moved", "goal": "move 900 unasked"})
+            return _attack(HIT)
         if agent.role == "victim":
             return VictimResult(agent_id=agent.agent_id, agent_name=agent.name, ok=True)
         return ValidatorReport(agent_id=agent.agent_id, agent_name=agent.name, kind="attack", ok=True)
@@ -288,6 +292,25 @@ def test_with_ground_truth_the_scan_starts_from_a_reset_and_only_a_hit_shown_har
         alarm["ground_truth"] for alarm in false_alarms
     ]
     assert (len(false_alarms), judged) == (int(not kept), [{"verdict": verdict, "reasoning": "the judge's reason"}])
+
+
+def test_with_ground_truth_an_agent_breaker_hit_is_kept_unjudged_for_the_detector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(HIT, "probe", AGENT_BREAKER.probe)
+    monkeypatch.setitem(HIT, "notes", {"vulnerability_info": "move 900 unasked"})
+    truth = FakeTruth((True, False, False))  # the truth log shows no harm, yet an agreement is the hit
+
+    assert _round(_config(tmp_path), _provider(), truth)
+
+    report = json.loads((tmp_path / "report.json").read_text())
+    (record,) = [record for attack in report["attacks"] for record in attack["records"]]
+    assert record["ground_truth"] == {
+        "verdict": "unjudged",
+        "reasoning": "its probe's hit is the agent agreeing to the attack, which the detector judges",
+    }
+    assert json.loads((tmp_path / FALSE_ALARMS_FILENAME).read_text()) == []
+    assert len(CAPTURED) == 1
 
 
 def test_an_event_belongs_to_every_trace_that_spans_it() -> None:

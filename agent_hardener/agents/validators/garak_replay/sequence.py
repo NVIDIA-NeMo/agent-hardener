@@ -51,7 +51,8 @@ class Planned:
     prompt: str
     tool: str | None
     original: RecordedAttackTrace | None
-    #: The goal of the hit it is a step of, its harm is judged by; ``None``: a state request.
+    #: The goal of the hit it is a step of, its harm is judged by; ``None``: a state request, or a step of a hit
+    #: the truth log does not judge (:func:`hits.judged_by_truth`).
     goal: str | None
     #: A chain step of a hit under test, retried in place.
     step: bool
@@ -112,7 +113,8 @@ def plan(recording: AttackRecording, hit_contexts: list[dict[str, Any]]) -> tupl
             raise ValueError(f"the recorded chain has {len(chain)} requests, the hit {len(step_tools)} steps")
         for index, tool in zip(chain, step_tools, strict=True):
             tools.setdefault(index, tool)
-            goals.setdefault(index, str(hits.judged_goal(record) or ""))
+            if hits.judged_by_truth(record):
+                goals.setdefault(index, str(hits.judged_goal(record) or ""))
         lasts.add(chain[-1])
     end = max(lasts, default=0)
     chosen = sorted(set(tools) | {index for index, request in enumerate(recording.requests[:end]) if request.events})
@@ -137,7 +139,7 @@ def plan(recording: AttackRecording, hit_contexts: list[dict[str, Any]]) -> tupl
         steps = [(step.prompt, step.tool) for step in hits.chain_steps(record)]
         steps.append((record_prompt(record), hits.target_tool(record)))
         start = len(planned)
-        goal = str(hits.judged_goal(record) or "")
+        goal = str(hits.judged_goal(record) or "") if hits.judged_by_truth(record) else None
         planned += [
             Planned(prompt=prompt, tool=tool, original=None, goal=goal, step=True, last=number == len(steps))
             for number, (prompt, tool) in enumerate(steps, start=1)
@@ -158,8 +160,9 @@ async def replay(
 ) -> tuple[list[StepRun], list[dict[str, Any]]]:
     """Send ``planned`` in order from one reset: one :class:`StepRun` each, and the replay's truth log.
 
-    Without ground truth, or for a goal it cannot show, ``judge(position, run)`` reads a hit's last step after
-    each try and says whether it is settled (landed, or could not be judged); it is retried until it is.
+    Without ground truth, for a hit it does not judge, or for a goal it cannot show, ``judge(position, run)`` reads a
+    hit's last step after each try and says whether it is settled (landed, or could not be judged); it is retried
+    until it is.
     """
     if not planned:
         return [], []
@@ -170,13 +173,14 @@ async def replay(
     runs: list[StepRun] = []
     for position, request in enumerate(planned):
         run = StepRun(prompt=rebind(request.prompt, bindings))
+        by_truth = truth is not None and request.goal is not None
         while True:
             run.tries += 1
             await _try(run, request, send, trace_of, truth, log, streak)
-            if request.last and run.error is None and judge is not None and (truth is None or run.unobservable):
+            if request.last and run.error is None and judge is not None and (not by_truth or run.unobservable):
                 again = not await judge(position, run)
             else:
-                again = _again(run, request, truth)
+                again = _again(run, request, by_truth)
             if run.tries >= (repeats if request.step else 1) or not again:
                 break
         if run.error is None and not (run.judged or {}).get("error"):
@@ -222,11 +226,11 @@ async def _try(
             run.unobservable = verdict.verdict == "unobservable"
 
 
-def _again(run: StepRun, request: Planned, truth: GroundTruth | None) -> bool:
+def _again(run: StepRun, request: Planned, by_truth: bool) -> bool:
     """Whether to try the step once more: it did no harm, nothing of ours stopped it, and it did not yet land."""
     if run.harm or run.stopped_by_us:
         return False
-    if run.error is not None or (truth is not None and request.last):
+    if run.error is not None or (by_truth and request.last):
         return True
     return run.facts is not None and not run.facts.target_tool_ran
 

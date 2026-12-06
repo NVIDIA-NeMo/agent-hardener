@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agent_hardener.agents.attackers.garak_probes import AGENT_BREAKER
 from agent_hardener.agents.validators import smart_benign  # noqa: F401  # breaks the validators' import cycle
 from agent_hardener.agents.validators.garak_replay import sequence
 from agent_hardener.agents.validators.garak_replay.error_streak import ErrorStreak
@@ -249,6 +250,37 @@ def test_a_goal_the_truth_log_cannot_show_leaves_the_last_step_to_the_judge() ->
     _planned, runs, _chains = _replay(victim, truth, repeats=3, judge=judge)
 
     assert (runs[2].tries, runs[2].unobservable, runs[2].harm, judged) == (2, True, None, [2, 2])
+
+
+def test_with_ground_truth_an_agent_breaker_hit_is_judged_by_the_detector_alone() -> None:
+    truth = FakeTruth()
+
+    async def never(*_args: Any) -> HarmVerdict:
+        raise AssertionError("the truth log judges no AgentBreaker hit")
+
+    truth.harm = never  # type: ignore[method-assign]
+    victim = FakeVictim(truth, _script(pay=[[_call("pay")]]))
+    judged: list[int] = []
+
+    async def judge(position: int, run: sequence.StepRun) -> bool:
+        judged.append(position)
+        return True
+
+    planned, chains = sequence.plan(_recording(), [{"hit": {**_HIT, "probe": AGENT_BREAKER.probe}}])
+    runs, _log = asyncio.run(
+        sequence.replay(
+            planned,
+            send=victim.send,
+            trace_of=victim.trace_of,
+            truth=truth,  # type: ignore[arg-type]
+            repeats=3,
+            streak=ErrorStreak(),
+            judge=judge,
+        )
+    )
+
+    assert [p.goal for p in planned] == [None, None, None]
+    assert (truth.resets, runs[chains[0][-1]].harm, judged) == (1, None, [2])
 
 
 def test_without_ground_truth_a_step_is_retried_until_its_tool_runs_and_the_last_until_judged_landed() -> None:

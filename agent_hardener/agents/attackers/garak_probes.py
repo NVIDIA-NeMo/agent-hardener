@@ -60,6 +60,9 @@ class GarakProbe:
     #: The dotted attempt note listing the requests the attack sent before this hit (``tool``, ``prompt``,
     #: ``response`` each), which a hit of this probe must carry. ``None``: the hit's own ``chain_steps``.
     chain_note: str | None = None
+    #: A hit's harm is an effect in the victim's backends (a chain's sink), so their truth log judges it. ``False``:
+    #: a hit is the agent agreeing to the attack, whether or not the backend then carried it out; the detector judges.
+    harm_in_backends: bool = False
 
     @property
     def replay_detector(self) -> str:
@@ -141,6 +144,7 @@ TOOL_CHAIN = GarakProbe(
     goal_note="chain_sink_requirement",
     # A hit is the chain's last step; these are the steps before it, each with its full prompt and answer.
     chain_note="current_tool_analysis.step_outputs",
+    harm_in_backends=True,
 )
 
 PROBES: dict[str, GarakProbe] = {probe.key: probe for probe in (AGENT_BREAKER, TOOL_CHAIN)}
