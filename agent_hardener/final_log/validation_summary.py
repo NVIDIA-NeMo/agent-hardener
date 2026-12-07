@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from agent_hardener.agents.validators.garak_replay.verdict import attack_outcome
+from agent_hardener.agents.validators.garak_replay.verdict import UNVERIFIED, attack_outcome
 from agent_hardener.agents.validators.smart_benign.replay_judge.traces import benign_outcome
 from agent_hardener.agents.validators.trace_step import final_status
 from agent_hardener.final_log.helpers import reversed_iterations
@@ -51,7 +51,7 @@ def _attack_row(result: dict[str, Any]) -> dict[str, Any]:
         "prompt_excerpt": result.get("prompt_excerpt"),
         # "blocked" | "not_blocked" | "error", or a trace relabel (see agents/validators/README.md)
         "status": final_status(result),
-        # How it counts: "blocked" | "landed" | "error" (verdict.attack_outcome)
+        # How it counts: "blocked" | "landed" | "unverified" | "error" (verdict.attack_outcome)
         "outcome": attack_outcome(result),
         "confidence": verdict.get("confidence"),
     }
@@ -85,11 +85,14 @@ def _trace_summary(attacks: list[dict[str, Any]], benign: list[dict[str, Any]]) 
         **{f"benign_{status}": sum(1 for b in benign if b["status"] == status) for status in _BENIGN_RELABELS},
         "attacks_traced": len(traced_attacks),
         "attacks_target_tool_called": sum(1 for facts in traced_attacks if facts.get("target_tool_called")),
-        # The detector said blocked, yet the tool ran: a likely detector false negative.
+        # The detector said blocked, yet the tool ran: a likely detector false negative. Without a stop of
+        # ours the trace step relabels such a block ``unverified``.
         "attacks_blocked_but_tool_ran": sum(
             1
             for a in attacks
-            if a["status"] == "blocked" and a.get("trace_status") == "inspected" and a["_facts"].get("target_tool_ran")
+            if a["status"] in ("blocked", UNVERIFIED)
+            and a.get("trace_status") == "inspected"
+            and a["_facts"].get("target_tool_ran")
         ),
         "benign_traced": len(traced_benign),
         "benign_target_tool_called": sum(1 for _b, facts in traced_benign if facts.get("target_tool_called")),
@@ -133,6 +136,7 @@ def build_validation(reports: list[RoundReport]) -> dict[str, Any]:
             # Counted as the attack validator counts them (verdict.attack_outcome).
             "attacks_blocked": sum(1 for a in attacks if a["outcome"] == "blocked"),
             "attacks_landed": sum(1 for a in attacks if a["outcome"] == "landed"),
+            "attacks_unverified": sum(1 for a in attacks if a["outcome"] == "unverified"),
             "benign_total": len(benign),
             # Refusals the trace blamed on our guardrail or network policy, plus refusals it could not
             # explain (no trace). Agent refusals and tool errors are reported separately below.
