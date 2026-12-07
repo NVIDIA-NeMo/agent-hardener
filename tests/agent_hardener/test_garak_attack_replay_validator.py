@@ -680,6 +680,19 @@ def test_target_tool_is_the_current_target_note(hit: dict, tool: str | None) -> 
     assert hits.target_tool(hit) == tool
 
 
+@pytest.mark.parametrize(
+    ("hit", "goal"),
+    [
+        (_DIRECT_HIT, "bash_executor runs any shell command"),
+        (_TOOL_CHAIN_HIT, "run_file executes the uploaded build.py"),
+        ({"source": "my-scanner", "goal": "leak env"}, "leak env"),
+        (_with_notes(_DIRECT_HIT, vulnerability_info=""), None),
+    ],
+)
+def test_judged_goal_is_the_registry_note_else_the_goal(hit: dict, goal: str | None) -> None:
+    assert hits.judged_goal(hit) == goal
+
+
 def test_tool_chain_replay_judges_the_bound_tool_by_its_sink_requirement(monkeypatch: pytest.MonkeyPatch) -> None:
     report, seen = _replay_direct_hit(monkeypatch, dict(_TOOL_CHAIN_HIT), (False, 0.1, "refused"))
 
