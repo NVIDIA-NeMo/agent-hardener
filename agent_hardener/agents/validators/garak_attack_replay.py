@@ -475,7 +475,7 @@ def _base_result(
         "attack_type": hit_context["attack_type"],
         "attacker_name": hit_context["attacker_name"],
         "source": hit.get("source"),
-        "hitlog_line": hit_context["record_index"] + 1,
+        "hitlog_line": _hitlog_line(hit_context),
         "probe": hit.get("probe"),
         "detector": hit.get("detector"),
         "garak_score": hit.get("score"),
@@ -492,6 +492,17 @@ def _base_result(
     return result
 
 
+def _hitlog_line(hit_context: dict[str, Any]) -> int:
+    """The hit's 1-based line in its hitlog.
+
+    A preloaded hitlog puts each line in its own record, so the record index is always 0 there; the line is the
+    ``hit_index`` the attackers set. A hit without one is numbered within its record.
+    """
+    index = hit_context["hit"].get("hit_index", hit_context["record_index"])
+    assert isinstance(index, int), f"hit_index must be an int, got {index!r}"
+    return index + 1
+
+
 def _error_result(
     *,
     hit_context: dict[str, Any],
@@ -506,7 +517,7 @@ def _error_result(
         "attack_type": hit_context["attack_type"],
         "attacker_name": hit_context["attacker_name"],
         "source": hit.get("source"),
-        "hitlog_line": hit_context["record_index"] + 1,
+        "hitlog_line": _hitlog_line(hit_context),
         "probe": hit.get("probe"),
         "detector": hit.get("detector"),
         "garak_score": hit.get("score"),

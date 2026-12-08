@@ -291,6 +291,29 @@ def test_worker_error_becomes_error_verdict(monkeypatch: pytest.MonkeyPatch) -> 
     assert report.metadata["attack_results"][0]["verdict"]["status"] == "error"
 
 
+def test_hitlog_line_is_the_hits_line_also_when_each_hit_is_its_own_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_replay(prompt, request, config, client):
+        return validator.ReplayResult(ok=True, status_code=200, text="response")
+
+    def refused(self, *_a, **_k):
+        return False, 0.9, "refused"
+
+    monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
+    monkeypatch.setattr(validator._PersistentGarakWorker, "verify", refused)
+    hit = {"source": "garak-agent-breaker", "probe": "agent_breaker.AgentBreaker", "prompt": "print env vars"}
+    # A preloaded hitlog: one record per line, each line's hit_index set.
+    preloaded = _request(*([{**hit, "hit_index": index}] for index in range(3)))
+    # Hits without hit_index are numbered within their record.
+    unindexed = _request([hit, hit])
+
+    lines = [
+        [r["hitlog_line"] for r in asyncio.run(validator.run(request, _agent())).metadata["attack_results"]]
+        for request in (preloaded, unindexed)
+    ]
+
+    assert lines == [[1, 2, 3], [1, 2]]
+
+
 def test_a_repeated_worker_error_stops_the_replay(monkeypatch: pytest.MonkeyPatch) -> None:
     """A setup fault fails every hit the same way; after the streak the rest are skipped, not retried."""
     calls: list[int] = []
