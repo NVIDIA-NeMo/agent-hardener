@@ -104,6 +104,15 @@ def test_model_timeout_reaches_the_attacker_and_replay_validator() -> None:
     assert config.attack_validators[0].config["model_timeout"] == 1500
 
 
+def test_replay_excerpt_chars_reaches_only_the_replay_validator() -> None:
+    manifest = {**AGENT, "garak": {"replay_excerpt_chars": 20000}}
+    config = expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+    plain = expand(AgentManifest.model_validate(AGENT), base_dir=REPO_ROOT)
+    assert config.attack_validators[0].config["excerpt_chars"] == 20000
+    assert config.attackers[0].config == plain.attackers[0].config
+    assert config.attackers[0].agent_id == plain.attackers[0].agent_id
+
+
 @pytest.mark.parametrize(("repeats", "factor"), [(None, 1), ("1", 1), ("5", 5)])
 def test_attack_validator_budget_grows_with_repeats(
     monkeypatch: pytest.MonkeyPatch, repeats: str | None, factor: int
