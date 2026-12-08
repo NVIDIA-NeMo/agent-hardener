@@ -189,13 +189,21 @@ def test_the_attacker_reads_the_profile_from_the_run_context(monkeypatch: pytest
 # --- once per run -------------------------------------------------------------------------
 
 
-def _orchestrator(recon: ReconSettings, *, attackers: bool = True) -> SimpleNamespace:
-    config = SimpleNamespace(garak=GarakSettings(recon=recon), attackers=[object()] if attackers else [], context={})
+def _orchestrator(recon: ReconSettings, *, attackers: bool = True, preloaded: bool = False) -> SimpleNamespace:
+    config = SimpleNamespace(
+        garak=GarakSettings(recon=recon),
+        attackers=[object()] if attackers else [],
+        preloaded_attacks=["hitlog.jsonl"] if preloaded else [],
+        context={},
+    )
     return SimpleNamespace(config=config)
 
 
-def test_recon_runs_once_into_the_context_and_the_run_log(tmp_path: Path) -> None:
-    orchestrator = _orchestrator(ReconSettings(source="static", file=MOCK_PROFILE))
+@pytest.mark.parametrize(("attackers", "preloaded"), [(True, False), (False, True)])
+def test_recon_runs_once_into_the_context_and_the_run_log(tmp_path: Path, attackers: bool, preloaded: bool) -> None:
+    orchestrator = _orchestrator(
+        ReconSettings(source="static", file=MOCK_PROFILE), attackers=attackers, preloaded=preloaded
+    )
     Orchestrator._recon(orchestrator, tmp_path)  # type: ignore[arg-type]
     profile = AgentProfile.model_validate(orchestrator.config.context[RECON_PROFILE_KEY])
     assert [tool.name for tool in profile.tools] == ["bash_executor", "python_executor"]
@@ -207,7 +215,7 @@ def test_recon_runs_once_into_the_context_and_the_run_log(tmp_path: Path) -> Non
     ("recon", "attackers"),
     [(ReconSettings(), True), (ReconSettings(source="static", file=MOCK_PROFILE), False)],
 )
-def test_no_recon_without_a_source_or_attackers(tmp_path: Path, recon: ReconSettings, attackers: bool) -> None:
+def test_no_recon_without_a_source_or_attacks(tmp_path: Path, recon: ReconSettings, attackers: bool) -> None:
     orchestrator = _orchestrator(recon, attackers=attackers)
     Orchestrator._recon(orchestrator, tmp_path)  # type: ignore[arg-type]
     assert RECON_PROFILE_KEY not in orchestrator.config.context

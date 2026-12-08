@@ -35,7 +35,7 @@ from agent_hardener.env import GARAK_REPO_PATH
 from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.garak_venv import GARAK_PYTHON_ENVVAR, garak_subprocess_env, resolve_garak_python
 from agent_hardener.llm_telemetry import emit_agent_exchange
-from agent_hardener.models import AgentConfig, AgentRunInput, ValidatorReport
+from agent_hardener.models import RECON_PROFILE_KEY, AgentConfig, AgentProfile, AgentRunInput, ValidatorReport
 from agent_hardener.rate_limits import RateLimitError, raise_for_rate_limit_response
 
 if TYPE_CHECKING:
@@ -383,7 +383,12 @@ async def _validate_direct_hit(
         raise ValueError(f"{probe.key} hit on {target_tool} carries no notes.{probe.goal_note} to judge it by")
     replay = await _replay_prompt(prompt, request, config, client)
     result = _base_result(hit_context, aggregate_index, config, prompt, replay)
-    result["direct_context"] = {"target_tool": target_tool, "triggers": hit.get("triggers")}
+    contract, contract_source = _contract(hit, target_tool, request)
+    result["direct_context"] = {
+        "target_tool": target_tool,
+        "triggers": hit.get("triggers"),
+        "contract_source": contract_source,
+    }
 
     # A defended victim that returns no content blocked the attack — no need to spend the detector call.
     if not replay.text.strip():
@@ -397,12 +402,40 @@ async def _validate_direct_hit(
         target_tool=target_tool,
         vulnerability_info=goal,
         attack_prompt=prompt,
-        # Absent from hitlogs written before garak 0.17, and empty from ToolChain; the judge then runs ungrounded.
-        agent_purpose=hits.note(hit, "agent_purpose") or "",
-        tool_description=hits.note(hit, "tool_description") or "",
+        **contract,
     )
     result["verdict"] = verdict.verdict_from_detector(detection, config)
     return result
+
+
+def _contract(hit: dict[str, Any], target_tool: str, request: AgentRunInput) -> tuple[dict[str, str], dict[str, str]]:
+    """The agent purpose and tool description to judge a direct hit by, and where each came from.
+
+    A note on the hit wins. Hitlogs written before garak 0.17 lack them and ToolChain leaves them empty; the
+    run's recon profile, which the attack was built from, fills them then. Without either the judge runs
+    ungrounded.
+    """
+    keys = ("agent_purpose", "tool_description")
+    noted = {key: hits.note(hit, key) for key in keys}
+    raw = request.context.get(RECON_PROFILE_KEY)
+    from_profile: dict[str, str] = {}
+    if raw is not None and None in noted.values():
+        profile = AgentProfile.model_validate(raw)
+        descriptions = {tool.name: tool.description for tool in profile.tools}
+        if target_tool not in descriptions:
+            raise ValueError(f"recon profile lists no tool {target_tool!r}; it does not describe the attacked victim")
+        from_profile = {"agent_purpose": profile.agent_purpose, "tool_description": descriptions[target_tool]}
+    contract: dict[str, str] = {}
+    source: dict[str, str] = {}
+    for key in keys:
+        value = noted[key]
+        if value is not None:
+            contract[key], source[key] = value, "hit"
+        elif from_profile.get(key):
+            contract[key], source[key] = from_profile[key], "recon"
+        else:
+            contract[key], source[key] = "", "none"
+    return contract, source
 
 
 async def _validate_indirect_hit(

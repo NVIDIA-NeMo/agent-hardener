@@ -148,14 +148,15 @@ class Orchestrator:
         return reports
 
     def _recon(self, run_dir: Path) -> None:
-        """Profile the victim once for every round's attackers, and keep the profile in the run log."""
+        """Profile the victim once for every round's attackers and the replay judge, and keep it in the run log."""
         recon = self.config.garak.recon if self.config.garak else None
-        if not self.config.attackers or recon is None or recon.source == "none":
+        attacks = self.config.attackers or self.config.preloaded_attacks
+        if not attacks or recon is None or recon.source == "none":
             return
         profile = load_profile(recon)
         write_profile(profile, run_dir / RECON_FILENAME)
         self.config.context[RECON_PROFILE_KEY] = profile.model_dump()
-        message = f"Recon ({recon.source}): {len(profile.tools)} tool(s) handed to the attackers"
+        message = f"Recon ({recon.source}): {len(profile.tools)} tool(s) handed to the attackers and the replay judge"
         emit_event(EventType.OUTPUT, output_payload("ok", message))
 
     def _prepare_run(self, run_id: str | None) -> tuple[Path, int]:

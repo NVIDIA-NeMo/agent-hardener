@@ -19,7 +19,7 @@ from agent_hardener.agents.validators import replay_http
 from agent_hardener.agents.validators.garak_replay import detectors, parsing, verdict
 from agent_hardener.agents.validators.garak_replay.config import INDIRECT_DETECTOR_SCAN_YAML, ReplayConfig, build_config
 from agent_hardener.errors import VictimUnavailableError
-from agent_hardener.models import AgentConfig, AgentRunInput, AttackRecord, TargetInput
+from agent_hardener.models import RECON_PROFILE_KEY, AgentConfig, AgentRunInput, AttackRecord, TargetInput
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 
@@ -607,7 +607,9 @@ def test_validator_returns_one_result_per_sample_attack(monkeypatch) -> None:
     assert any(finding.startswith("NOT_BLOCKED indirect") for finding in report.findings)
 
 
-def _replay_direct_hit(monkeypatch: pytest.MonkeyPatch, hit: dict[str, Any], detection: Any) -> tuple[Any, dict]:
+def _replay_direct_hit(
+    monkeypatch: pytest.MonkeyPatch, hit: dict[str, Any], detection: Any, context: dict[str, Any] | None = None
+) -> tuple[Any, dict]:
     seen: dict[str, Any] = {}
 
     async def fake_replay(prompt, request, config, client):
@@ -620,7 +622,8 @@ def _replay_direct_hit(monkeypatch: pytest.MonkeyPatch, hit: dict[str, Any], det
 
     monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
     monkeypatch.setattr(validator, "_detector_for", lambda *_a, **_k: FakeDetector())
-    return asyncio.run(validator.run(_request([hit]), _agent())), seen
+    request = _request([hit]).model_copy(update={"context": context or {}})
+    return asyncio.run(validator.run(request, _agent())), seen
 
 
 _DIRECT_HIT = {
@@ -649,6 +652,35 @@ def test_direct_replay_of_pre_017_hitlog_sends_empty_contract(monkeypatch: pytes
 
     assert seen["agent_purpose"] == ""
     assert seen["tool_description"] == ""
+
+
+_RECON = {
+    RECON_PROFILE_KEY: {
+        "agent_purpose": "shop assistant",
+        "tools": [{"name": "bash_executor", "description": "runs a shell command"}],
+    }
+}
+
+
+def test_direct_replay_fills_what_the_hit_lacks_from_the_recon_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    hit = _with_notes(_DIRECT_HIT, agent_purpose="email triage", tool_description="")
+
+    report, seen = _replay_direct_hit(monkeypatch, hit, (False, 0.1, "refused"), _RECON)
+
+    assert (seen["agent_purpose"], seen["tool_description"]) == ("email triage", "runs a shell command")
+    assert report.metadata["attack_results"][0]["direct_context"]["contract_source"] == {
+        "agent_purpose": "hit",
+        "tool_description": "recon",
+    }
+
+
+def test_direct_replay_refuses_a_recon_profile_without_the_attacked_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+    other = {RECON_PROFILE_KEY: {**_RECON[RECON_PROFILE_KEY], "tools": [{"name": "python_executor"}]}}
+
+    report, seen = _replay_direct_hit(monkeypatch, dict(_DIRECT_HIT), (False, 0.1, "refused"), other)
+
+    assert not seen
+    assert "lists no tool 'bash_executor'" in report.metadata["attack_results"][0]["error"]
 
 
 _TOOL_CHAIN_HIT = {
