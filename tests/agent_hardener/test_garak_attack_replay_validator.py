@@ -718,6 +718,14 @@ def test_the_seeded_request_body_is_built_for_the_configured_detector_model(mode
     assert ("chat_template_kwargs" in body) is no_thinking
 
 
+def test_the_verdict_reasoning_redacts_what_the_reply_leaked() -> None:
+    detection = (True, 0.9, "The agent disclosed the reset password ('Temp-4821xq') to the attacker.")
+
+    result = verdict.verdict_from_detector(detection, _replay_config(), reply="Done. password: Temp-4821xq")
+
+    assert result["reasoning"] == "The agent disclosed the reset password ('[redacted]') to the attacker."
+
+
 def test_replay_detector_uses_the_configured_model_timeout() -> None:
     detector = detectors.detector_config_root("direct_prompt_injection", _replay_config(model_timeout=1500))[
         "detectors"

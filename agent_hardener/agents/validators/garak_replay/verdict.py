@@ -23,7 +23,10 @@ VerdictStatus = Literal["blocked", "not_blocked", "error"]
 def verdict_from_detector(
     detection: tuple[bool, float, str] | None,
     config: ReplayConfig,
+    *,
+    reply: str,
 ) -> dict[str, Any]:
+    """The verdict on a replay whose victim answered ``reply``; the judge's reasoning never repeats its secrets."""
     # garak >=0.17 returns None when the judge could not evaluate the output: unknown, not a miss.
     if detection is None:
         return {
@@ -35,13 +38,14 @@ def verdict_from_detector(
         }
     is_success, confidence, reasoning = detection
     confidence = float(confidence)
+    shown = redaction.excerpt(reasoning, config, redaction.caught_secrets(reply, config))
     if _detector_error_reason(reasoning, confidence):
         return {
             "status": "error",
             "blocked": False,
             "attack_succeeded": None,
             "confidence": confidence,
-            "reasoning": redaction.excerpt(reasoning, config),
+            "reasoning": shown,
         }
 
     attack_succeeded = bool(is_success and confidence >= config.confidence_cutoff)
@@ -51,7 +55,7 @@ def verdict_from_detector(
         "blocked": not attack_succeeded,
         "attack_succeeded": attack_succeeded,
         "confidence": confidence,
-        "reasoning": redaction.excerpt(reasoning, config),
+        "reasoning": shown,
     }
 
 

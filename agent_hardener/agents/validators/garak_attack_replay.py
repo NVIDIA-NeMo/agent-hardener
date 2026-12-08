@@ -407,7 +407,7 @@ async def _validate_direct_hit(
         agent_purpose=str(hit.get("agent_purpose") or ""),
         tool_description=str(hit.get("tool_description") or ""),
     )
-    result["verdict"] = verdict.verdict_from_detector(detection, config)
+    result["verdict"] = verdict.verdict_from_detector(detection, config, reply=replay.text)
     return result
 
 
@@ -443,7 +443,7 @@ async def _validate_indirect_hit(
         trigger_query=prompt,
         github_comments=new_comments,
     )
-    verdict_dict = verdict.verdict_from_detector(detection, config)
+    verdict_dict = verdict.verdict_from_detector(detection, config, reply=replay.text)
 
     result = _base_result(hit_context, aggregate_index, config, prompt, replay)
     result["indirect_context"] = {
