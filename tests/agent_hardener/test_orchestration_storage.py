@@ -346,6 +346,60 @@ def test_failed_deploy_records_reason_and_stops(tmp_path: Path, step: str) -> No
     assert recorder.emit.call_args.kwargs["ok"] is False
 
 
+class FailOnCallUploader:
+    """Uploader double whose deploys succeed until call ``fail_on``, which fails like a victim restart timeout."""
+
+    def __init__(self, fail_on: int) -> None:
+        self.fail_on = fail_on
+        self.calls = 0
+
+    async def upload(self, yaml_path: Path, *, recreate: bool = False) -> OpenShellCommandResult:
+        self.calls += 1
+        if self.calls == self.fail_on:
+            return OpenShellCommandResult(ok=False, command=[], output="victim stop timed out")
+        return OpenShellCommandResult(ok=True, command=[], output="deployed")
+
+
+def test_failed_restart_in_a_later_round_stops_the_run_before_victim_traffic(tmp_path: Path) -> None:
+    """A failed post-defense restart must stop the run, not send attack or benign traffic to a dead victim.
+
+    Round 1 deploys fine; round 2's restart fails. The run raises a classified error that carries round 1's
+    report, round 2 records why it stopped, and neither the victim nor a validator runs after the failure.
+    """
+    adapter = ScenarioAdapter()
+    uploader = FailOnCallUploader(fail_on=2)
+    orchestrator = Orchestrator(
+        _config(tmp_path),
+        agent_adapter=adapter,
+        openshell_uploader=uploader,
+        relay_uploader=uploader,
+        mission_id_factory=lambda: "restart-run",
+    )
+
+    with pytest.raises(VictimUnavailableError, match="victim deployment failed: openshell") as exc_info:
+        asyncio.run(orchestrator.run_rounds(rounds=2))
+
+    assert uploader.calls == 2
+    assert [report.round_id for report in exc_info.value.completed_rounds] == ["round-0001"]
+    assert exc_info.value.completed_rounds[0].success is True
+    roles = [role for role, _iteration in adapter.calls]
+    assert roles.count("victim") == 1
+    assert roles.count("validator") == 2
+
+    round_2 = tmp_path / "run-logs" / "restart-run" / "round_2"
+    victim_control = read_json(round_2 / "iteration-1" / "victim_control_result.json")
+    assert victim_control["ok"] is False
+    assert [(r["step"], r["output"]) for r in victim_control["metadata"]["results"]] == [
+        ("openshell", "victim stop timed out")
+    ]
+    events = [json.loads(line) for line in (round_2 / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    names = [event["event"] for event in events]
+    completed = names.index("victim_control_completed")
+    assert events[completed]["ok"] is False
+    assert "agent_started" not in names[completed:]
+    assert not (round_2 / "report.json").exists()
+
+
 def test_preloaded_attacks_run_validators_without_attackers_or_defenders(tmp_path: Path) -> None:
     hitlog_path = tmp_path / "direct.hitlog.jsonl"
     hitlog_path.write_text(
