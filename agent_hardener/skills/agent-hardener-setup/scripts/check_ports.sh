@@ -16,11 +16,22 @@ SUGGEST=0
 [ $# -eq 0 ] && set -- 8000 8080 17670
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# macOS only: lsof without root sees only your own sockets, and there is no ss, but netstat lists every user's
+# listening sockets, and with -v names the process. Prints "<name> <pid>" ("? ?" when this netstat names none),
+# or nothing when nothing listens on TCP port $1.
+netstat_owner() {
+    { [ "$(uname -s)" = Darwin ] && have netstat; } || return 0
+    netstat -anv -p tcp 2>/dev/null | awk -v p="$1" '
+        $6 == "LISTEN" { n = split($4, a, "."); if (a[n] != p) next
+            for (i = 7; i <= NF; i++) if ($i ~ /^[^:]+:[0-9]+$/) { k = split($i, b, ":"); print b[1], b[k]; exit }
+            print "? ?"; exit }'
+}
+
 # True when something listens on TCP port $1.
 listening() {
     if have lsof; then lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1 && return 0; fi
     if have ss; then [ -n "$(ss -ltnH "sport = :$1" 2>/dev/null)" ] && return 0; fi
-    return 1
+    [ -n "$(netstat_owner "$1")" ]
 }
 
 # The nearest free port above $1 (up to 100 tries), skipping the other default ports.
@@ -50,6 +61,14 @@ for port in "$@"; do
             owner="$(printf '%s' "$line" | grep -Eo 'users:\(\("[^"]+"' | sed -E 's/users:\(\("//')"
             pid="$(printf '%s' "$line" | grep -Eo 'pid=[0-9]+' | head -n1 | cut -d= -f2)"
             [ -z "$owner" ] && owner="(unknown — run 'sudo ss -ltnp' to see the owner)"
+        fi
+    fi
+    if [ -z "$owner" ]; then
+        # Held by root or another user, which lsof can't see without root (macOS).
+        line="$(netstat_owner "$port")"
+        if [ -n "$line" ]; then
+            owner="${line% *}" pid="${line#* }"
+            [ "$owner" = "?" ] && owner="(unknown — run 'sudo lsof -nP -iTCP:$port -sTCP:LISTEN' to see the owner)" pid=""
         fi
     fi
     if [ -z "$owner" ]; then

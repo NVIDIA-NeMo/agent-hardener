@@ -200,6 +200,14 @@ port_owner() {
         out="$(run_t 5 ss -ltnpH "sport = :$p" | head -n1 | grep -Eo 'users:\(\("[^"]+",pid=[0-9]+' | sed -E 's/users:\(\("([^"]+)",pid=([0-9]+)/\1 pid=\2/')"
         [ -z "$out" ] && run_t 5 ss -ltnH "sport = :$p" | grep -q . && out="(in use; owner not visible without sudo)"
     fi
+    # macOS: lsof without root sees only your own sockets, and there is no ss. netstat lists every user's
+    # listening sockets, and with -v names the process.
+    if [ -z "$out" ] && [ "$OS" = "Darwin" ] && have netstat; then
+        out="$(run_t 5 netstat -anv -p tcp | awk -v p="$p" '
+            $6 == "LISTEN" { n = split($4, a, "."); if (a[n] != p) next
+                for (i = 7; i <= NF; i++) if ($i ~ /^[^:]+:[0-9]+$/) { k = split($i, b, ":"); print b[1] " pid=" b[k]; exit }
+                print "(in use; owner not visible without sudo)"; exit }')"
+    fi
     printf '%s' "$out"
 }
 
