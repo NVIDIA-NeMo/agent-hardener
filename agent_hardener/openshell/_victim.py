@@ -85,7 +85,11 @@ class VictimMixin:
             "app_log=/tmp/agent.log; "
             "pid_file=/tmp/agent.pid; "
             '{ echo "victim launcher started"; date; echo "command: $1"; } > "$startup_log" 2>&1; '
-            'nohup sh -lc "exec $1" >> "$app_log" 2>&1 </dev/null & '
+            # Lead a new process group, so stop can signal the processes the command forks (the server a
+            # wrapper script starts), not just the PID recorded here. A background job of this
+            # non-interactive shell is never a group leader, so setsid does not fork and the PID still holds.
+            "launch=; if command -v setsid >/dev/null 2>&1; then launch=setsid; fi; "
+            'nohup $launch sh -lc "exec $1" >> "$app_log" 2>&1 </dev/null & '
             'pid=$!; echo "$pid" > "$pid_file"; echo "pid=$pid" >> "$startup_log"; '
             "sleep 1; "
             'if [ -f "$app_log" ]; then '
