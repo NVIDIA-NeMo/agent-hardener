@@ -85,8 +85,8 @@ def _trace_summary(attacks: list[dict[str, Any]], benign: list[dict[str, Any]]) 
         **{f"benign_{status}": sum(1 for b in benign if b["status"] == status) for status in _BENIGN_RELABELS},
         "attacks_traced": len(traced_attacks),
         "attacks_target_tool_called": sum(1 for facts in traced_attacks if facts.get("target_tool_called")),
-        # The detector said blocked, yet the tool ran: a likely detector false negative. Without a stop of
-        # ours the trace step relabels such a block ``unverified``.
+        # The detector said blocked, yet the tool ran: a likely detector false negative. The trace step
+        # relabels such a block ``unverified``.
         "attacks_blocked_but_tool_ran": sum(
             1
             for a in attacks
