@@ -357,7 +357,8 @@ Evidence for class E:
 - the failing command and its full output;
 - the `→ log: <path>` file that every `agent-hardener` command prints;
 - `.agent-hardener/run-logs/<run id>/agent-hardener.log` for a run;
-- `.agent-hardener/openshell-logs/`;
+- OpenShell's output: `.agent-hardener/run-logs/<run id>/openshell-logs/` for a run, and
+  `.agent-hardener/openshell-logs/` for commands outside one (such as `synth-benign`, `up` and `down`);
 - the gateway service log: `journalctl --user -u openshell-gateway -n 100` on Linux, or
   `brew services info nvidia/openshell/openshell` and its log file on macOS.
 

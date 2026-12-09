@@ -154,7 +154,7 @@ Every failed command prints an `error.category`. Match it here:
 | `defenders_failed` | E | a defender errored | read the round report's defender section and the run log |
 | `attacks_out_of_scope` | — | no defender applies to the attacks that landed | a result for this agent, not a setup fault |
 | `guardrail_judge_failed` | A/C | the in-agent judge can't reach its model | check the safety group with `check_model.sh`. The judge's key is `AGENT_HARDENER_SAFETY_API_KEY`, else `INFERENCE_API_KEY` |
-| `atof_sync_failed` | E | Relay trace files didn't sync out of the sandbox | evidence from `openshell-logs/`; re-run once |
+| `atof_sync_failed` | E | Relay trace files didn't sync out of the sandbox | evidence from the run's `run-logs/<run id>/openshell-logs/`; re-run once |
 | `benign_suite_failed` / `smart-benign validation requires an explicit benign suite` | A | no benign suite | run `synth-benign` first, then pass `--benign-suite <requests.csv>` |
 | `validation_failed` | — | a **result**: some attacks still landed, or benign requests broke | read the scorecard. A benign *timeout* is a broken agent; a benign *refusal* is over-blocking |
 | `model_unavailable` | A | see section 5 | |

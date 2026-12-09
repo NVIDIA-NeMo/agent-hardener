@@ -74,10 +74,11 @@ Standalone commands read keys from the **process environment first**, then from 
 `--env-file` is `.env` in the *current directory*, so a key in `~/.agent-hardener/.env` is only seen when you
 say so. Pick one, and keep to it:
 
-- **Recommended:** keep keys in `~/.agent-hardener/.env` (SKILL.md step 4e writes it there) and pass
-  `--env-file ~/.agent-hardener/.env` to `init`, `synth-benign` and `run`.
-- Or any single file the user prefers (a project's `.env`): pass it as `--env-file <absolute path>` and set the
-  manifest's `secrets_file` to the same absolute path. One file per key, read by both. In a git project, check
+- **Recommended:** keep keys in `~/.agent-hardener/.env` (SKILL.md step 4e writes it there). Pass
+  `--secrets-file ~/.agent-hardener/.env` to `init` (it sets the manifest's `agent.secrets_file`; `init` has no
+  `--env-file`), and `--env-file ~/.agent-hardener/.env` to `synth-benign` and `run`.
+- Or any single file the user prefers (a project's `.env`): the same two flags with its absolute path
+  (`--secrets-file` at `init`, `--env-file` at `synth-benign` and `run`). One file per key, read by both. In a git project, check
   `git check-ignore <file>` prints it; if not, add it to `.gitignore` after the user's OK. Also check
   `git ls-files --error-unmatch <file>`: if that succeeds, the file is already committed, `.gitignore` won't help,
   and the key is in the history: the user rotates it (and removes the file from the index).
