@@ -192,12 +192,18 @@ def write_hardened_bundle(
         dockerfile_text = f"FROM {image}\n"
         staged_shim = build_root / SHIM_DIR / "sitecustomize.py" if build_root else None
         if staged_shim is not None and staged_shim.is_file():
-            shutil.copyfile(staged_shim, destination / "sitecustomize.py")
-            _strip_sandbox_shim(destination / "sitecustomize.py")
+            shim = destination / "sitecustomize.py"
+            shutil.copyfile(staged_shim, shim)
+            _strip_sandbox_shim(shim)
+            # COPY preserves file modes; a non-root image user must be able to read the shim.
+            shim.chmod(0o644)
             dockerfile_text += _PREBUILT_SHIM_OVERRIDE
         (destination / "Dockerfile").write_text(dockerfile_text, encoding="utf-8")
         source = _PREBUILT_SOURCE.format(image=image)
-    shutil.copyfile(plugins_toml, destination / "plugins.toml")
+    baked_plugins = destination / "plugins.toml"
+    shutil.copyfile(plugins_toml, baked_plugins)
+    # Relay reads this in-process as the image user, who may not be root.
+    baked_plugins.chmod(0o644)
 
     if policy is not None and policy.is_file():
         shutil.copyfile(policy, destination / "openshell-policy.yaml")
