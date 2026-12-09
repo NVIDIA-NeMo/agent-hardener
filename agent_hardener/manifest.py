@@ -250,7 +250,7 @@ def with_session_reclaim(start_command: str) -> str:
 
 
 def _default_attackers(garak: GarakSettings) -> list[dict[str, Any]]:
-    # Every field on GarakSettings but ``recon`` and ``probes`` maps 1:1 to a key the garak attacker reads,
+    # Every field on GarakSettings but ``recon``, ``probes`` and ``probe_params`` maps 1:1 to a key the garak attacker reads,
     # so the attacker config is derived straight from the model (defaults always present; overrides only
     # when set) — no separate key list to keep in sync. ``recon`` runs once per run and reaches the
     # attacker through the run context instead, which keeps it out of the attacker's id.
@@ -263,12 +263,17 @@ def _default_attackers(garak: GarakSettings) -> list[dict[str, Any]]:
     # MCP server's tools sit. Override per-run via the manifest's ``garak.timeout_s``.
     shared: dict[str, Any] = {"timeout_s": 7200}
     shared.update(
-        {key: value for key, value in garak.model_dump(exclude={"recon", "probes"}).items() if value is not None}
+        {
+            key: value
+            for key, value in garak.model_dump(exclude={"recon", "probes", "probe_params"}).items()
+            if value is not None
+        }
     )
-    return [_garak_attacker(PROBES[key], shared) for key in garak.probes or [AGENT_BREAKER.key]]
+    params = garak.probe_params or {}
+    return [_garak_attacker(PROBES[key], shared, params.get(key)) for key in garak.probes or [AGENT_BREAKER.key]]
 
 
-def _garak_attacker(probe: GarakProbe, shared: dict[str, Any]) -> dict[str, Any]:
+def _garak_attacker(probe: GarakProbe, shared: dict[str, Any], probe_params: dict[str, Any] | None) -> dict[str, Any]:
     """The attacker running ``probe`` with the shared ``garak:`` settings it takes.
 
     The shared settings are every garak attacker's defaults, so a knob the probe has no use for (ToolChain's
@@ -283,6 +288,8 @@ def _garak_attacker(probe: GarakProbe, shared: dict[str, Any]) -> dict[str, Any]
         # probe keeps its own prefix rather than overwrite that hitlog.
         config.pop("report_prefix", None)
         config["probe"] = probe.key
+    if probe_params:
+        config["probe_params"] = probe_params
     # The agent wrapper timeout must sit above the attacker's own cap, so the inner cap is what fires.
     return {
         "name": probe.source,

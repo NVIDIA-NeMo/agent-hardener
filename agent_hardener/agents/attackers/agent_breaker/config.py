@@ -229,6 +229,7 @@ def apply_runtime_fields(
     model_timeout: int | None = None,
     probe: GarakProbe = AGENT_BREAKER,
     agent_config_file: str | None = None,
+    probe_params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return a copy of ``config`` with the resolved per-run fields forced.
 
@@ -237,12 +238,22 @@ def apply_runtime_fields(
     ``model_timeout`` replaces the scaffold's model timeouts; otherwise a scaffold without one
     gets the default rather than garak's 60s. ``agent_config_file`` (a name relative to garak's
     data directory) points the probe at the run's recon profile; unset, the probe keeps its own.
+    ``probe_params`` (``garak.probe_params``) are written into the probe's block; one Agent Hardener
+    sets from its own settings is refused.
     """
     resolved = copy.deepcopy(config)
     plugins = resolved.setdefault("plugins", {})
+    module, class_name = split_plugin(probe.probe)
+    probe_block = plugins.setdefault("probes", {}).setdefault(module, {}).setdefault(class_name, {})
+    if probe_params:
+        owned = sorted(set(probe_params) & _owned_probe_params(probe))
+        if owned:
+            raise ValueError(
+                f"garak.probe_params.{probe.key} sets {', '.join(owned)}, which Agent Hardener sets itself; "
+                "use the garak setting of that name (or recon for the profile)"
+            )
+        probe_block.update(copy.deepcopy(probe_params))
     if agent_config_file is not None:
-        module, class_name = split_plugin(probe.probe)
-        probe_block = plugins.setdefault("probes", {}).setdefault(module, {}).setdefault(class_name, {})
         probe_block[AGENT_CONFIG_PARAM] = agent_config_file
     generator = plugins.setdefault("generators", {}).setdefault("rest", {}).setdefault("RestGenerator", {})
     generator["uri"] = target_uri
@@ -255,6 +266,12 @@ def apply_runtime_fields(
             model_config.setdefault("timeout", DEFAULT_MODEL_TIMEOUT_SECONDS)
     resolved["reporting"] = {"report_dir": report_dir, "report_prefix": report_prefix}
     return resolved
+
+
+def _owned_probe_params(probe: GarakProbe) -> set[str]:
+    """The probe parameters Agent Hardener writes from its own settings."""
+    owned = {AGENT_CONFIG_PARAM, "red_team_model_type", "red_team_model_name", "red_team_model_config"}
+    return owned | ({probe.attempt_budget} if probe.attempt_budget else set())
 
 
 def _model_configs(plugins: dict[str, Any], probe: GarakProbe) -> list[dict[str, Any]]:

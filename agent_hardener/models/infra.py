@@ -93,6 +93,8 @@ class ReconTool(AgentHardenerModel):
 
     name: str = Field(min_length=1)
     description: str = ""
+    #: ``false`` keeps the tool out of ToolChain's chains (garak's manifest ``chain`` flag); AgentBreaker ignores it.
+    chain: bool = True
 
 
 class AgentProfile(AgentHardenerModel):
@@ -164,6 +166,20 @@ class GarakSettings(AgentHardenerModel):
     recon: ReconSettings = Field(default_factory=ReconSettings)
     #: Registered garak probes to run, one attacker each, sharing the settings above. Unset: AgentBreaker.
     probes: list[str] | None = None
+    #: garak parameters per registered probe, e.g. ``{"tool_chain": {"max_chain_len": 3}}``: written into that
+    #: probe's garak config as given. Keys garak's probe does not read, and the ones set by the fields above,
+    #: are refused.
+    probe_params: dict[str, dict[str, Any]] | None = None
+
+    @model_validator(mode="after")
+    def _params_for_run_probes(self) -> GarakSettings:
+        from agent_hardener.agents.attackers.garak_probes import AGENT_BREAKER  # noqa: PLC0415
+
+        running = self.probes or [AGENT_BREAKER.key]
+        stray = sorted(set(self.probe_params or {}) - set(running))
+        if stray:
+            raise ValueError(f"garak.probe_params names {', '.join(stray)}, but garak.probes runs {running}")
+        return self
 
     @field_validator("probes")
     @classmethod

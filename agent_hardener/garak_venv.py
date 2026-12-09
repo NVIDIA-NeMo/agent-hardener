@@ -63,6 +63,18 @@ def resolve_garak_python() -> str:
     return override if override else str(default_garak_python())
 
 
+def require_garak_python() -> str:
+    """:func:`resolve_garak_python`, or :class:`~agent_hardener.errors.ConfigError` when it does not exist."""
+    garak_python = resolve_garak_python()
+    if not Path(garak_python).exists():
+        raise ConfigError(
+            f"garak interpreter not found at {garak_python}.",
+            remediation=f"Run `agent-hardener setup` to provision the garak venv, or set ${GARAK_PYTHON_ENVVAR} "
+            "to an existing interpreter that has garak installed.",
+        )
+    return garak_python
+
+
 def resolve_garak_venv_dir() -> Path:
     """The garak venv directory to provision — the parent of ``resolve_garak_python()``'s ``bin/``."""
     return Path(resolve_garak_python()).parent.parent

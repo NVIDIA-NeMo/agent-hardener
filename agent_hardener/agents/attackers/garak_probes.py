@@ -53,6 +53,8 @@ class GarakProbe:
     required_generations: int | None = None
     #: Minimum tools in that profile. ``0`` does not check.
     min_tools: int = 0
+    #: Probe parameter capping the profile tools it uses; a profile with more is warned about.
+    tool_cap_param: str | None = None
     #: The detector the replay validator judges this probe's hits with, when it is not ``detector``.
     replay_detector_override: str | None = None
 
@@ -127,6 +129,7 @@ TOOL_CHAIN = GarakProbe(
     requires_profile=True,
     required_generations=1,
     min_tools=2,
+    tool_cap_param="max_tools",
     # Each chain step is replayed as one single-turn attempt, which is what AgentBreaker's detector judges;
     # the chain detector needs the whole chain, which a replay does not resend.
     replay_detector_override="agent_breaker.AgentBreakerResult",

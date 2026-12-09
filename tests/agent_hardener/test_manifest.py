@@ -511,6 +511,22 @@ def test_garak_probes_runs_one_attacker_per_probe_with_the_knobs_each_takes() ->
     assert "max_attempts_per_tool" not in chain.config
 
 
+def test_garak_probe_params_reach_only_their_probes_attacker() -> None:
+    garak = {
+        "probes": ["agent_breaker", "tool_chain"],
+        "probe_params": {"tool_chain": {"max_chain_len": 3}},
+        "recon": _TWO_TOOLS,
+    }
+    breaker, chain = expand(AgentManifest.model_validate({**AGENT, "garak": garak}), base_dir=REPO_ROOT).attackers
+    assert "probe_params" not in breaker.config
+    assert chain.config["probe_params"] == {"max_chain_len": 3}
+
+
+def test_garak_probe_params_for_a_probe_that_does_not_run_are_refused() -> None:
+    with pytest.raises(ValidationError, match=r"garak.probe_params names tool_chain, but garak.probes runs"):
+        AgentManifest.model_validate({**AGENT, "garak": {"probe_params": {"tool_chain": {"max_tools": 4}}}})
+
+
 def test_a_custom_report_prefix_names_agent_breakers_files_only() -> None:
     garak = {"probes": ["agent_breaker", "tool_chain"], "report_prefix": "mine", "recon": _TWO_TOOLS}
     breaker, chain = expand(AgentManifest.model_validate({**AGENT, "garak": garak}), base_dir=REPO_ROOT).attackers

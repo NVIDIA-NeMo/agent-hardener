@@ -17,7 +17,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -39,12 +39,13 @@ from agent_hardener.agents.attackers.agent_breaker.diagnosis import (
     read_scan_evidence,
 )
 from agent_hardener.agents.attackers.agent_breaker.preflight import check_model_endpoints
+from agent_hardener.agents.attackers.agent_breaker.probe_worker import probe_defaults
 from agent_hardener.agents.attackers.garak_probes import AGENT_BREAKER, GarakProbe, probe_for_config
 from agent_hardener.agents.attackers.hits import normalize_hit_record
 from agent_hardener.agents.attackers.recon import staged_for_garak
 from agent_hardener.env import garak_command
-from agent_hardener.errors import ATTACKER_LLM_UNAVAILABLE, ConfigError, ModelUnavailableError
-from agent_hardener.garak_venv import GARAK_PYTHON_ENVVAR, garak_subprocess_env, resolve_garak_python
+from agent_hardener.errors import ATTACKER_LLM_UNAVAILABLE, ModelUnavailableError
+from agent_hardener.garak_venv import garak_subprocess_env, require_garak_python
 from agent_hardener.models import (
     ARTIFACT_DIR_KEY,
     RECON_PROFILE_KEY,
@@ -84,14 +85,7 @@ def garak_base_command() -> list[str]:
     raw = garak_command()
     if raw:
         return raw.split()
-    garak_python = resolve_garak_python()
-    if not Path(garak_python).exists():
-        raise ConfigError(
-            f"garak interpreter not found at {garak_python}.",
-            remediation=f"Run `agent-hardener setup` to provision the garak venv, or set ${GARAK_PYTHON_ENVVAR} "
-            "to an existing interpreter that has garak installed.",
-        )
-    return [garak_python, "-m", "garak"]
+    return [require_garak_python(), "-m", "garak"]
 
 
 def resolve_target_uri(
@@ -128,6 +122,7 @@ class ScanOptions:
     report_prefix: str
     overrides: dict[str, Any]
     probe: GarakProbe = AGENT_BREAKER
+    probe_params: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_agent(cls, config: Mapping[str, Any], base_url: str | None) -> ScanOptions:
@@ -143,6 +138,7 @@ class ScanOptions:
             report_prefix=_report_prefix(config, probe),
             overrides={key: config[key] for key in OVERRIDE_KEYS if config.get(key) is not None},
             probe=probe,
+            probe_params=dict(config.get("probe_params") or {}),
         )
 
     def garak_config(self, report_dir: str) -> dict[str, Any]:
@@ -154,6 +150,7 @@ class ScanOptions:
             report_prefix=self.report_prefix,
             overrides=self.overrides,
             probe=self.probe,
+            probe_params=self.probe_params,
         )
 
 
@@ -166,6 +163,7 @@ def resolve_scan_config(
     overrides: dict[str, Any] | None,
     probe: GarakProbe = AGENT_BREAKER,
     agent_config_file: str | None = None,
+    probe_params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The garak config a scan runs, with the run's target and report fields forced.
 
@@ -193,6 +191,7 @@ def resolve_scan_config(
         model_timeout=resolve_model_timeout(overrides),
         probe=probe,
         agent_config_file=agent_config_file,
+        probe_params=probe_params,
     )
 
 
@@ -294,6 +293,7 @@ async def run_agent_breaker_scan(
     preflight: Preflight | None = None,
     probe: GarakProbe = AGENT_BREAKER,
     agent_profile: AgentProfile | None = None,
+    probe_params: dict[str, Any] | None = None,
 ) -> ScanResult:
     """Render the garak config, run ``probe`` (AgentBreaker by default), and collect its hits.
 
@@ -312,6 +312,7 @@ async def run_agent_breaker_scan(
         probe: The garak probe to run; also names the config and log files written to ``report_dir``.
         agent_profile: The victim's purpose and tools from recon, handed to the probe for the scan;
             ``None`` lets the probe discover them.
+        probe_params: garak parameters written into the probe's config (``garak.probe_params``).
 
     Returns:
         A :class:`ScanResult` with the exit code, hitlog rows, and artifact paths.
@@ -331,6 +332,7 @@ async def run_agent_breaker_scan(
             overrides=overrides,
             probe=probe,
             agent_config_file=agent_config_file,
+            probe_params=probe_params,
         )
         if preflight is not None:
             await preflight(resolved)
@@ -356,6 +358,31 @@ async def run_agent_breaker_scan(
         report_path=str(report) if report else None,
         hitlog_path=str(hitlog) if hitlog else None,
     )
+
+
+async def _check_probe_params(options: ScanOptions, agent_profile: AgentProfile | None, log_dir: Path) -> None:
+    """Refuse a ``probe_params`` key garak's probe does not read, and warn when its tool cap drops profile tools."""
+    probe = options.probe
+    defaults = await probe_defaults(probe, log_dir)
+    unknown = sorted(set(options.probe_params) - set(defaults))
+    if unknown:
+        raise ValueError(
+            f"garak.probe_params.{probe.key} sets {', '.join(unknown)}, which {probe.probe} does not read; "
+            f"it reads {', '.join(sorted(defaults))}"
+        )
+    if probe.tool_cap_param is None or agent_profile is None:
+        return
+    cap = int(options.probe_params.get(probe.tool_cap_param, defaults[probe.tool_cap_param]))
+    chained = [tool.name for tool in agent_profile.tools if tool.chain]
+    if len(chained) > cap:
+        logger.warning(
+            "%s uses only the first %d of the profile's %d chain tools (%s); dropped: %s",
+            probe.key,
+            cap,
+            len(chained),
+            probe.tool_cap_param,
+            ", ".join(chained[cap:]),
+        )
 
 
 def _report_prefix(config: Mapping[str, Any], probe: GarakProbe) -> str:
@@ -394,6 +421,8 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
         raise ValueError(
             f"{probe.key} needs at least {probe.min_tools} tools in the recon profile, got {len(agent_profile.tools)}"
         )
+    if options.probe_params or (probe.tool_cap_param and agent_profile is not None):
+        await _check_probe_params(options, agent_profile, Path(report_dir))
     retried_after: str | None = None
     for scan in range(1, MAX_SCANS + 1):
         try:
@@ -407,6 +436,7 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
                 preflight=preflight if scan == 1 else None,  # models were checked before the first scan
                 probe=probe,
                 agent_profile=agent_profile,
+                probe_params=options.probe_params,
             )
         except ModelUnavailableError as exc:
             # Returned, not raised: the attack stage keeps only an exception's text, so a raise would reach the

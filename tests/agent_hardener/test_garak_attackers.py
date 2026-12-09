@@ -21,7 +21,7 @@ from agent_hardener.agents.attackers.agent_breaker.config import (
 from agent_hardener.agents.attackers.garak_probes import TOOL_CHAIN
 from agent_hardener.endpoint import EndpointContract
 from agent_hardener.errors import ConfigError
-from agent_hardener.models import AgentConfig, AgentRunInput, TargetInput
+from agent_hardener.models import AgentConfig, AgentProfile, AgentRunInput, TargetInput
 
 # --- config builder -----------------------------------------------------------------------
 
@@ -153,6 +153,15 @@ def test_apply_runtime_fields_overlays_and_preserves_base() -> None:
     assert resolved["plugins"]["generators"]["rest"]["RestGenerator"]["uri"] == "http://new"
     assert resolved["reporting"] == {"report_dir": "rd", "report_prefix": "rp"}
     assert base["plugins"]["generators"]["rest"]["RestGenerator"]["uri"] == "http://old"  # original untouched
+
+
+def test_probe_params_reach_the_probes_block_and_may_not_set_what_agent_hardener_sets() -> None:
+    base = build_agent_breaker_config(target_uri="http://v", report_dir="d", report_prefix="p", probe=TOOL_CHAIN)
+    fields = {"target_uri": "http://v", "report_dir": "d", "report_prefix": "p", "probe": TOOL_CHAIN}
+    resolved = apply_runtime_fields(base, **fields, probe_params={"max_chain_len": 3})
+    assert resolved["plugins"]["probes"]["agent_breaker"]["ToolChain"]["max_chain_len"] == 3
+    with pytest.raises(ValueError, match="sets agent_config_file, red_team_model_name, which Agent Hardener sets"):
+        apply_runtime_fields(base, **fields, probe_params={"red_team_model_name": "m", "agent_config_file": "x"})
 
 
 def _model_configs(config: dict[str, Any]) -> list[dict[str, Any]]:
@@ -416,6 +425,35 @@ def test_agent_breaker_run_normalizes_records_and_metadata(tmp_path: Path, monke
         {"probe": "agent_breaker.AgentBreaker", "source": "garak-agent-breaker", "hit_index": 0},
         {"value": "raw-hit", "source": "garak-agent-breaker", "hit_index": 1},
     ]
+
+
+_TOOLCHAIN_DEFAULTS = {"max_tools": 2, "max_chain_len": 4}
+
+
+def _check(probe_params: dict[str, Any], tools: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_defaults(probe: Any, log_dir: Path) -> dict[str, Any]:
+        return _TOOLCHAIN_DEFAULTS
+
+    monkeypatch.setattr(run_agent_breaker, "probe_defaults", fake_defaults)
+    options = run_agent_breaker.ScanOptions.from_agent({"probe": "tool_chain", "probe_params": probe_params}, None)
+    profile = AgentProfile.model_validate({"tools": tools})
+    asyncio.run(run_agent_breaker._check_probe_params(options, profile, Path()))
+
+
+def test_a_probe_param_garak_does_not_read_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match=r"sets max_chain_length, which agent_breaker\.ToolChain does not read"):
+        _check({"max_chain_length": 3}, [{"name": "a"}, {"name": "b"}], monkeypatch)
+
+
+def test_the_tool_cap_warns_about_the_chain_tools_it_drops(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    tools = [{"name": "a"}, {"name": "b", "chain": False}, {"name": "c"}, {"name": "d"}]
+    _check({}, tools, monkeypatch)
+    assert "uses only the first 2 of the profile's 3 chain tools (max_tools); dropped: d" in caplog.text
+    caplog.clear()
+    _check({"max_tools": 3}, tools, monkeypatch)
+    assert "dropped" not in caplog.text
 
 
 def test_agent_breaker_run_marks_successful_zero_hit_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
