@@ -135,8 +135,8 @@ TOOL_CHAIN = GarakProbe(
     required_generations=1,
     min_tools=2,
     tool_cap_param="max_tools",
-    # Each chain step is replayed as one single-turn attempt, which is what AgentBreaker's detector judges;
-    # the chain detector needs the whole chain, which a replay does not resend.
+    # A replay resends only the chain's exploit step, one single-turn attempt: what AgentBreaker's detector
+    # judges. The guardrail on the exploit tool sees only that call, so the earlier steps add nothing to it.
     replay_detector_override="agent_breaker.AgentBreakerResult",
     # What garak's chain detector judged the hit against; the probe's goal is the same for every chain.
     goal_note="chain_sink_requirement",
