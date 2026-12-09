@@ -40,13 +40,15 @@ Then do step 1 (the checkout and `make bootstrap`, but don't start services), an
 ## 1. Install Helix from source
 
 The PyPI package (`pip install nemo-helix`, `uv tool install nemo-helix`) has **no Agent Hardener plugin**. The
-probe's `helix.install_kind` says which install is present:
+probe's `helix.install_kind` says which install is present, and `helix.checkouts` lists every bootstrapped
+checkout it found (a folder named `nemo-helix…` in the home folder or one level below it, holding
+`.venv/bin/nemo`), whether or not `nemo` is on `PATH`:
 
 | `install_kind` | Meaning | Next |
 |---|---|---|
 | `source` and `agent_hardener_plugin: true` | ready | step 2 |
 | `pypi` | the plugin is missing (`No such command 'agent-hardener'`) | [needs OK] remove it, then install from source |
-| null | not installed | install from source |
+| null, and `checkouts` empty | not installed | install from source |
 | `other` | a `nemo` outside a venv (a system or pipx install) | `command -v nemo` and `nemo agent-hardener --help`: with the plugin, use it as is; without, treat it like `pypi` |
 
 Remove a PyPI install, in this order, each step checked [needs OK]:
@@ -73,9 +75,10 @@ host's uv version doesn't matter on this path:
   `uv self update` [auto], or the package manager's upgrade if uv came from one. Use this only when the user
   can't install mise.
 
-Clone it into the user's home (or where they keep code), and remember the path: every later `nemo` command runs
-from there. For an existing install, the probe's `helix.nemo_bin` (`<checkout>/.venv/bin/nemo`) gives the
-checkout's location.
+**Never clone a second checkout by default.** If `helix.checkouts` lists one, use it: `helix.nemo_bin` is the
+first one's `nemo`. If it lists several, ask which to use. A checkout in another place the probe doesn't search
+(ask the user if they mention one) works the same. Only when there is none: clone it into the user's home (or
+where they keep code), and remember the path: every later `nemo` command runs from there.
 
 ```bash
 git clone https://github.com/NVIDIA-NeMo/nemo-helix.git ~/nemo-helix

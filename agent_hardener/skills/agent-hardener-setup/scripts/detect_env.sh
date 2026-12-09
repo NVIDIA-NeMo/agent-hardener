@@ -164,11 +164,20 @@ SUDO="none"; if [ "$(id -u)" = "0" ]; then SUDO="root"; elif have sudo; then
     if sudo -n true 2>/dev/null; then SUDO="passwordless"; else SUDO="password"; fi; fi
 PY_VER=""; have python3 && PY_VER="$(run_t 5 python3 --version | first_version)"
 MISE=0; have mise && MISE=1
-NEMO_BIN=""; NEMO_KIND=""; NEMO_PLUGIN=0
+NEMO_BIN=""; NEMO_KIND=""; NEMO_PLUGIN=0; HELIX_CHECKOUTS=""
+# Bootstrapped Helix checkouts in the usual places. With mise, `nemo` is on PATH only in a shell that activated
+# it, so a checkout off PATH still counts: missing it here means cloning a second one.
+for d in "$HOME"/nemo-helix "$HOME"/nemo-helix-* "$HOME"/*/nemo-helix "$HOME"/*/nemo-helix-*; do
+    [ -x "$d/.venv/bin/nemo" ] && HELIX_CHECKOUTS="${HELIX_CHECKOUTS:+$HELIX_CHECKOUTS }$d"
+done
 if have nemo; then
     NEMO_BIN="$(command -v nemo)"
+elif [ -n "$HELIX_CHECKOUTS" ]; then
+    NEMO_BIN="${HELIX_CHECKOUTS%% *}/.venv/bin/nemo"
+fi
+if [ -n "$NEMO_BIN" ]; then
     case "$NEMO_BIN" in */.venv/bin/nemo) NEMO_KIND="source" ;; *) NEMO_KIND="other" ;; esac
-    run_t 30 nemo agent-hardener --help | grep -q doctor && NEMO_PLUGIN=1
+    run_t 30 "$NEMO_BIN" agent-hardener --help | grep -q doctor && NEMO_PLUGIN=1
     [ "$NEMO_KIND" = "other" ] && [ "$NEMO_PLUGIN" = "0" ] && NEMO_KIND="pypi"
 fi
 HELIX_READY=""
@@ -249,8 +258,9 @@ printf '  "linux_services": {"systemd_user": %s, "xdg_runtime_dir_missing": %s, 
 printf '  "tools": {"uv": %s, "python3": %s, "mise": %s, "curl": %s, "git": %s, "sudo": %s},\n' \
     "$(str "$UV_VER")" "$(str "$PY_VER")" "$(bool $MISE)" "$(have curl && echo true || echo false)" "$(have git && echo true || echo false)" \
     "$(str "$SUDO")"
-printf '  "helix": {"nemo_bin": %s, "install_kind": %s, "agent_hardener_plugin": %s, "health_ready_http": %s},\n' \
-    "$(str "$NEMO_BIN")" "$(str "$NEMO_KIND")" "$(bool $NEMO_PLUGIN)" "$(str "$HELIX_READY")"
+printf '  "helix": {"nemo_bin": %s, "install_kind": %s, "agent_hardener_plugin": %s, "checkouts": [%s], "health_ready_http": %s},\n' \
+    "$(str "$NEMO_BIN")" "$(str "$NEMO_KIND")" "$(bool $NEMO_PLUGIN)" \
+    "$(sep=""; for d in $HELIX_CHECKOUTS; do printf '%s%s' "$sep" "$(str "$d")"; sep=", "; done)" "$(str "$HELIX_READY")"
 printf '  "agent_hardener": {"bin": %s, "version": %s, "openshell_pin": %s, "garak_venv": %s, "env_file": %s, "env_file_keys": %s, "env_file_empty_keys": %s, "shell_exports": %s, "state_owned_by_root": %s},\n' \
     "$(str "$AH_BIN")" "$(str "$AH_VER")" "$(str "$AH_OPENSHELL_PIN")" "$(bool $GARAK_VENV)" "$(str "$ENV_FILE")" \
     "$(str "$ENV_KEYS")" "$(str "$ENV_EMPTY_KEYS")" "$(str "$SHELL_MODEL_VARS")" "$(bool $STATE_ROOT)"
