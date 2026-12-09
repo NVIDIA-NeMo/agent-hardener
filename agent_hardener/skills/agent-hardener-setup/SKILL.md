@@ -134,8 +134,10 @@ Ask in one round (your question tool, such as AskUserQuestion in Claude Code; ot
 and offer a recommended option for each. Leave out what the request or the
 probe already answered:
 
-1. **Path:** NeMo Helix or standalone. If they don't know: Helix if they want Studio or a team platform,
-   standalone for one person on one machine.
+1. **Path:** NeMo Helix (recommended) or standalone. Always offer NeMo Helix as the recommended option, first in
+   the list, even when its services aren't running yet or there is no checkout: setup bootstraps it and starts
+   the services. Offer standalone as the lighter alternative: the `agent-hardener` CLI alone, with no Studio or
+   jobs, for one person on one machine.
    **Helix version** (Helix path only, asked right after the path): `main` (recommended), a pull request (its
    number, e.g. 4388), a branch, a tag, or a commit. An existing checkout's current version is the default offered
    when the probe found one. helix.md, "Which Helix version", sets it up.
