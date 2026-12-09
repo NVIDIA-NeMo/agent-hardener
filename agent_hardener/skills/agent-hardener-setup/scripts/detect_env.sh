@@ -29,6 +29,21 @@ num() { case "$1" in ''|*[!0-9]*) printf 'null' ;; *) printf '%s' "$1" ;; esac; 
 
 first_version() { grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n1; }
 
+# gateway_status [openshell status args]: the value of the "Status:" row, lowercased ("connected",
+# "not connected", …), or nothing when the command fails. The whole field, as gateway.py reads it: a substring
+# search would take "Not Connected" or a "Last Connected:" row for connected.
+ESC="$(printf '\033')"
+gateway_status() {
+    local out
+    out="$(run_t 15 openshell status "$@")" || return 0
+    printf '%s\n' "$out" | sed "s/${ESC}\[[0-9;]*m//g" | awk '
+        { line = $0; i = index(line, ":"); if (!i) next
+          name = tolower(substr(line, 1, i - 1)); gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
+          if (name != "status") next
+          value = tolower(substr(line, i + 1)); gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+          print value; exit }'
+}
+
 # ── host ─────────────────────────────────────────────────────────────────────────────────────────────
 OS="$(uname -s)"; ARCH="$(uname -m)"
 MEM_GB=""; DISK_GB=""
@@ -105,10 +120,8 @@ if have openshell; then
     real="$(readlink "$OS_BIN" 2>/dev/null || true)"
     case "$OS_BIN $real" in *uv/tools*) OS_UVTOOL=1 ;; esac
     OS_VER="$(run_t 10 openshell --version | first_version)"
-    run_t 15 openshell status --gateway auto-defender | grep -qi 'connected' \
-        && ! run_t 15 openshell status --gateway auto-defender | grep -qi 'disconnected' && OS_GW_CONNECTED=1
-    run_t 15 openshell status | grep -qi 'connected' \
-        && ! run_t 15 openshell status | grep -qi 'disconnected' && OS_GW_DEFAULT_CONNECTED=1
+    [ "$(gateway_status --gateway auto-defender)" = "connected" ] && OS_GW_CONNECTED=1
+    [ "$(gateway_status)" = "connected" ] && OS_GW_DEFAULT_CONNECTED=1
     # Rows look like "* auto-defender  https://…" — the "*" marks the active gateway.
     OS_SANDBOXES="$(run_t 15 openshell sandbox list --gateway auto-defender | grep -cE '^[[:space:]]*ah-|Ready|Provisioning')"
     OS_GATEWAYS="$(run_t 15 openshell gateway list | awk 'NR>1 { if ($1 == "*") print $2"(active)"; else print $1 }' | tr '\n' ' ' | sed 's/ *$//')"
