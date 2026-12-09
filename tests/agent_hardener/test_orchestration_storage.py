@@ -10,11 +10,13 @@ import time
 import types
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 import pytest
 
 from agent_hardener.agents.defenders.defenders_manager import DefendersManager
-from agent_hardener.errors import DefendersFailedError
+from agent_hardener.errors import DefendersFailedError, VictimUnavailableError
+from agent_hardener.events import EventType
 from agent_hardener.models import (
     AgentConfig,
     AgentRunInput,
@@ -37,6 +39,8 @@ from agent_hardener.openshell.lifecycle import OpenShellCommandResult
 from agent_hardener.preflight.relay import check_tool_path
 from agent_hardener.runtime.orchestrator import Orchestrator
 from agent_hardener.runtime.stages.agent_invoker import short_summary
+from agent_hardener.runtime.stages.context import DefenseResult, IterationContext
+from agent_hardener.runtime.stages.deploy import DeployStage
 from agent_hardener.storage import find_latest_hitlog, read_json
 
 if TYPE_CHECKING:
@@ -318,19 +322,28 @@ def test_failed_victim_warns_but_does_not_fail_session(tmp_path: Path) -> None:
     assert "victim returned failure status" in (round_dir / "round.log").read_text(encoding="utf-8")
 
 
-def test_failed_victim_control_fails_session_even_when_validators_pass(tmp_path: Path) -> None:
-    orchestrator = Orchestrator(
-        _config(tmp_path),
-        agent_adapter=ScenarioAdapter(),
-        openshell_uploader=FailingUploader(),
-        round_id_factory=lambda: "20260502T000015Z-abcdef12",
-    )
-
-    report = asyncio.run(orchestrator.run_round())
-
-    assert report.success is False
-    assert report.iterations[0].victim_control.ok is False
-    assert all(validator.ok for validator in report.iterations[0].validators)
+@pytest.mark.parametrize("step", ["openshell", "relay"])
+def test_failed_deploy_records_reason_and_stops(tmp_path: Path, step: str) -> None:
+    patches = [
+        {
+            "type": "relay_plugins_candidate",
+            "candidate_relay_plugins_path": "candidate",
+            "target_relay_plugins_path": "plugins",
+        }
+    ]
+    if step == "openshell":
+        patches.insert(0, {"type": "openshell_policy_candidate", "candidate_policy_path": "policy"})
+    store = Mock()
+    recorder = Mock(round_id="round-test")
+    ctx = IterationContext(recorder, store, 1, [], tmp_path, None)
+    stage = DeployStage(_config(tmp_path), FailingUploader(), FailingUploader())
+    with pytest.raises(VictimUnavailableError, match=f"victim deployment failed: {step}"):
+        asyncio.run(stage.run(ctx, DefenseResult([], patches)))
+    result = store.write_component.call_args.args[-1]
+    assert not result.ok
+    assert [(r["step"], r["output"]) for r in result.metadata["results"]] == [(step, "deploy failed")]
+    assert recorder.emit.call_args.args == (EventType.VICTIM_CONTROL_COMPLETED,)
+    assert recorder.emit.call_args.kwargs["ok"] is False
 
 
 def test_preloaded_attacks_run_validators_without_attackers_or_defenders(tmp_path: Path) -> None:
