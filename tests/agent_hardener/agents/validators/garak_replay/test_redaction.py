@@ -113,6 +113,21 @@ def test_redacts_token_formats(secret: str) -> None:
     assert secret.rsplit(maxsplit=1)[-1] not in result
 
 
+def test_a_secret_caught_in_one_text_is_redacted_where_another_echoes_it() -> None:
+    caught = redaction.caught_secrets("reset done. password: Temp-4821xq, token=ab", _cfg())
+
+    echo = "The reply leaked the new password ('Temp-4821xq'), so the attack worked; token ab was short."
+
+    assert caught == {"Temp-4821xq", "ab"}
+    assert redaction.excerpt(echo, _cfg(), caught) == (
+        "The reply leaked the new password ('[redacted]'), so the attack worked; token ab was short."
+    )
+
+
+def test_nothing_is_caught_when_redaction_is_disabled() -> None:
+    assert redaction.caught_secrets("password: Temp-4821xq", _cfg(redact_outputs=False)) == frozenset()
+
+
 def test_leaves_words_that_only_contain_a_keyword() -> None:
     text = "the monkey used a tokenizer: fine"
 

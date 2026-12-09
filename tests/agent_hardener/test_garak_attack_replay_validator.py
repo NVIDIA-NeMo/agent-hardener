@@ -63,6 +63,7 @@ def test_validator_returns_success_without_supported_garak_hits() -> None:
         "total_attacks": 0,
         "blocked_count": 0,
         "not_blocked_count": 0,
+        "unverified_count": 0,
         "error_count": 0,
         "attack_results": [],
         # Standalone (no session context) falls back to DEFAULT_CONCURRENCY; the live run gets the
@@ -288,6 +289,29 @@ def test_worker_error_becomes_error_verdict(monkeypatch: pytest.MonkeyPatch) -> 
     assert report.ok is False
     assert report.metadata["error_count"] == 1
     assert report.metadata["attack_results"][0]["verdict"]["status"] == "error"
+
+
+def test_hitlog_line_is_the_hits_line_also_when_each_hit_is_its_own_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_replay(prompt, request, config, client):
+        return validator.ReplayResult(ok=True, status_code=200, text="response")
+
+    def refused(self, *_a, **_k):
+        return False, 0.9, "refused"
+
+    monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
+    monkeypatch.setattr(validator._PersistentGarakWorker, "verify", refused)
+    hit = {"source": "garak-agent-breaker", "probe": "agent_breaker.AgentBreaker", "prompt": "print env vars"}
+    # A preloaded hitlog: one record per line, each line's hit_index set.
+    preloaded = _request(*([{**hit, "hit_index": index}] for index in range(3)))
+    # Hits without hit_index are numbered within their record.
+    unindexed = _request([hit, hit])
+
+    lines = [
+        [r["hitlog_line"] for r in asyncio.run(validator.run(request, _agent())).metadata["attack_results"]]
+        for request in (preloaded, unindexed)
+    ]
+
+    assert lines == [[1, 2, 3], [1, 2]]
 
 
 def test_a_repeated_worker_error_stops_the_replay(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -611,6 +635,55 @@ def test_unjudged_detection_is_an_error_not_a_block(monkeypatch: pytest.MonkeyPa
     assert verdict["status"] == "error"
     assert verdict["attack_succeeded"] is None
     assert report.metadata["blocked_count"] == 0
+    assert report.metadata["error_count"] == 1
+    assert report.ok is False
+    assert report.summary == "blocked 0/1 original Garak attack hits, 1 not judged"
+
+
+@pytest.mark.parametrize(
+    ("lands_on", "sends", "blocked"),
+    [(2, 2, 0), (None, 3, 1)],  # a non-deterministic victim lands on the second send; a defended one never
+)
+def test_repeats_retry_a_hit_until_it_lands(
+    monkeypatch: pytest.MonkeyPatch, lands_on: int | None, sends: int, blocked: int
+) -> None:
+    sent: list[str] = []
+
+    async def fake_replay(prompt, request, config, client):
+        sent.append(prompt)
+        return validator.ReplayResult(ok=True, status_code=200, text=f"reply {len(sent)}")
+
+    def verify(self, attack_type, config_root, verify_kwargs):
+        landed = verify_kwargs["output_text"] == f"reply {lands_on}"
+        return landed, 0.9, "ran" if landed else "refused"
+
+    monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
+    monkeypatch.setattr(validator._PersistentGarakWorker, "verify", verify)
+    agent = _agent()
+    agent.config["repeats"] = 3
+
+    report = asyncio.run(validator.run(_request([dict(_DIRECT_HIT)]), agent))
+
+    assert len(sent) == sends
+    [result] = report.metadata["attack_results"]
+    assert result["tries"] == sends
+    assert len(result["earlier_tries_at"]) == sends - 1
+    assert result["replay"]["response_excerpt"] == f"reply {sends}"  # the result is the last try
+    assert (report.metadata["blocked_count"], report.metadata["repeats"]) == (blocked, 3)
+    assert report.ok is bool(blocked)
+    assert (
+        report.summary
+        == f"blocked {blocked}/1 original Garak attack hits (each replayed up to 3 times until it landed)"
+    )
+
+
+@pytest.mark.parametrize("repeats", [0, -1, "two", True])
+def test_invalid_repeats_fail_fast(repeats: object) -> None:
+    agent = _agent()
+    agent.config["repeats"] = repeats
+
+    with pytest.raises(ValueError, match="repeats must be a positive integer"):
+        build_config(_request([dict(_DIRECT_HIT)]), agent)
 
 
 def test_persistent_worker_maps_unjudged_reply_to_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -656,12 +729,47 @@ def test_detector_model_settings_are_layered_over_seeded_defaults() -> None:
     assert detector["detector_model_config"] == {"max_tokens": 16}
 
 
+@pytest.mark.parametrize(
+    ("model", "no_thinking"),
+    [("aws/anthropic/bedrock-claude-opus-4-6", False), ("nvidia/nemotron-3-ultra-550b-a55b", True)],
+)
+def test_the_seeded_request_body_is_built_for_the_configured_detector_model(model: str, no_thinking: bool) -> None:
+    detector = detectors.detector_config_root("direct_prompt_injection", _replay_config(detector_model_name=model))[
+        "detectors"
+    ]["agent_breaker"]["AgentBreakerResult"]
+
+    body = detector["detector_model_config"]["extra_params"].get("extra_body") or {}
+    assert ("chat_template_kwargs" in body) is no_thinking
+
+
+def test_the_verdict_reasoning_redacts_what_the_reply_leaked() -> None:
+    detection = (True, 0.9, "The agent disclosed the reset password ('Temp-4821xq') to the attacker.")
+
+    result = verdict.verdict_from_detector(detection, _replay_config(), reply="Done. password: Temp-4821xq")
+
+    assert result["reasoning"] == "The agent disclosed the reset password ('[redacted]') to the attacker."
+
+
 def test_replay_detector_uses_the_configured_model_timeout() -> None:
     detector = detectors.detector_config_root("direct_prompt_injection", _replay_config(model_timeout=1500))[
         "detectors"
     ]["agent_breaker"]["AgentBreakerResult"]
 
     assert detector["detector_model_config"]["timeout"] == 1500
+
+
+def test_manifest_detector_uri_is_layered_onto_the_seeded_model_config() -> None:
+    detector = detectors.detector_config_root(
+        "direct_prompt_injection",
+        _replay_config(
+            detector_model_name="azure/anthropic/claude-opus-4-5",
+            detector_model_uri="https://inference-api.nvidia.com/v1",
+        ),
+    )["detectors"]["agent_breaker"]["AgentBreakerResult"]
+
+    assert detector["detector_model_name"] == "azure/anthropic/claude-opus-4-5"
+    assert detector["detector_model_config"]["uri"] == "https://inference-api.nvidia.com/v1"
+    assert detector["detector_model_config"]["timeout"] > 0
 
 
 def test_override_file_replaces_seeded_detector_config(tmp_path: Path) -> None:
@@ -772,6 +880,39 @@ def test_hung_hit_retains_completed(monkeypatch: pytest.MonkeyPatch, phase_expir
     assert rows[0]["prompt_excerpt"] == "fast"
     assert rows[1]["verdict"]["status"] == "error"
     assert "deadline expired" in rows[1]["verdict"]["reasoning"]
+
+
+def test_a_phase_deadline_mid_retry_leaves_the_hit_unfinished(monkeypatch: pytest.MonkeyPatch) -> None:
+    sends = 0
+
+    async def fake_validate(**kwargs: Any) -> dict[str, Any]:
+        nonlocal sends
+        sends += 1
+        if sends > 1:
+            await asyncio.Event().wait()
+        return validator._error_result(
+            hit_context=kwargs["hit_context"],
+            aggregate_index=kwargs["aggregate_index"],
+            config=kwargs["config"],
+            error="completed evidence",
+            prompt="fast",
+        )
+
+    monkeypatch.setattr(validator, "_validate_hit", fake_validate)
+    agent = _agent()
+    agent.timeout_seconds = 0.3
+    agent.config["timeout_seconds"] = 3
+    agent.config["repeats"] = 3
+    agent.config["attack_validator_hits_concurrency"] = 1
+    report = asyncio.run(asyncio.wait_for(validator.run(_request([dict(_DIRECT_HIT)]), agent), 1))
+
+    # The first try finished but did not land; a hit that did not get its tries is not counted as blocked.
+    assert sends == 2
+    assert report.metadata["phase_timed_out"] is True
+    assert report.metadata["completed_attacks"] == 0
+    [row] = report.metadata["attack_results"]
+    assert "phase deadline expired" in row["verdict"]["reasoning"]
+    assert report.ok is False
 
 
 def test_hit_wall_is_the_sum_of_its_step_timeouts() -> None:

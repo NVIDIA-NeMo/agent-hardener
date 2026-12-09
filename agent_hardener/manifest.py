@@ -21,6 +21,7 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import Field, field_validator, model_validator
 
 from agent_hardener.agents.defenders.openshell_defender_v2.policy.schema import DenyRule
+from agent_hardener.agents.validators.garak_replay.config import resolve_repeats
 from agent_hardener.config import parse_config_data
 from agent_hardener.models import (
     AgentHardenerModel,
@@ -260,7 +261,9 @@ def _default_attackers(garak: GarakSettings) -> list[dict[str, Any]]:
     # the attacks lost are the tail of the queue: the lowest-priority tools, which is where a second
     # MCP server's tools sit. Override per-run via the manifest's ``garak.timeout_s``.
     config: dict[str, Any] = {"timeout_s": 7200}
-    config.update({key: value for key, value in garak.model_dump().items() if value is not None})
+    config.update(
+        {key: value for key, value in garak.model_dump(exclude={"replay_excerpt_chars"}).items() if value is not None}
+    )
     # The agent wrapper timeout must sit above the attacker's own cap, so the inner cap is what fires.
     inner_timeout = int(config["timeout_s"])
     return [
@@ -336,11 +339,20 @@ def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str,
     }
     if garak.model_timeout is not None:
         attack_config["model_timeout"] = garak.model_timeout
+    if garak.replay_excerpt_chars is not None:
+        attack_config["excerpt_chars"] = garak.replay_excerpt_chars
+    # The attacker already receives every garak field. The replay judge has to see the same detector,
+    # or a hit scored by one model is re-scored by the baked-in default and a dead judge looks like a miss.
+    for key in ("detector_model_type", "detector_model_name", "detector_model_uri", "json_mode"):
+        value = getattr(garak, key)
+        if value is not None:
+            attack_config[key] = value
     attack = [
         {
             "name": "garak-attack-replay-validator",
             "implementation": "agent_hardener.agents.validators.garak_attack_replay:run",
-            "timeout_seconds": VALIDATOR_TIMEOUT_S,
+            # Every replay of every hit runs inside this one budget.
+            "timeout_seconds": VALIDATOR_TIMEOUT_S * resolve_repeats(),
             "config": attack_config,
         }
     ]

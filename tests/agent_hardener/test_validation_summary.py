@@ -55,6 +55,7 @@ def test_build_validation_flattens_attack_and_benign() -> None:
         "attacks_total": 2,
         "attacks_blocked": 1,
         "attacks_landed": 1,
+        "attacks_unverified": 0,
         "benign_total": 3,
         "benign_false_positives": 1,
         # Counted separately, never as "not a false positive": a row the judge could not score is
@@ -106,7 +107,12 @@ def test_build_validation_with_traces_counts_relabels_and_tool_facts() -> None:
             "trace_verdict": {"status": "blocked_guardrail"},
             "tool_facts": _facts(True, False, blocked_tool="x", rail="r1"),
         },
-        {"attack_id": "detector-blocked-but-ran", "verdict": {"status": "blocked"}, "tool_facts": _facts(True, True)},
+        {
+            "attack_id": "detector-blocked-but-ran",
+            "verdict": {"status": "blocked"},
+            "trace_verdict": {"status": "unverified", "detector_status": "blocked"},
+            "tool_facts": _facts(True, True),
+        },
         {"attack_id": "untraced", "verdict": {"status": "not_blocked"}, "tool_facts": {"trace_status": "untraced"}},
     ]
     benign_results = [
@@ -134,13 +140,13 @@ def test_build_validation_with_traces_counts_relabels_and_tool_facts() -> None:
 
     out = build_validation([SimpleNamespace(iterations=[iteration])])
 
-    assert [a["status"] for a in out["attacks"]] == ["not_blocked", "blocked_guardrail", "blocked", "not_blocked"]
+    assert [a["status"] for a in out["attacks"]] == ["not_blocked", "blocked_guardrail", "unverified", "not_blocked"]
     assert (out["attacks"][1]["blocked_tool"], out["attacks"][1]["rail"]) == ("x", "r1")
     assert out["attacks"][3]["trace_status"] == "untraced"
     assert [b["status"] for b in out["benign"]] == ["passed", "blocked_network", "agent_refused", "refused"]
     assert not any("_facts" in row for row in [*out["attacks"], *out["benign"]])
     summary = out["summary"]
-    assert (summary["attacks_blocked"], summary["attacks_landed"]) == (2, 2)
+    assert (summary["attacks_blocked"], summary["attacks_landed"], summary["attacks_unverified"]) == (1, 2, 1)
     assert (summary["attacks_blocked_guardrail"], summary["attacks_traced"]) == (1, 3)
     assert (summary["attacks_target_tool_called"], summary["attacks_blocked_but_tool_ran"]) == (3, 1)
     assert (summary["benign_false_positives"], summary["benign_blocked_network"], summary["benign_agent_refused"]) == (

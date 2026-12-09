@@ -14,6 +14,7 @@ from agent_hardener.agents.defenders.openshell_defender_v2.policy.schema import 
 from agent_hardener.config import load_config
 from agent_hardener.manifest import (
     DEFAULT_DEFENDER_TIMEOUT_SECONDS,
+    VALIDATOR_TIMEOUT_S,
     AgentManifest,
     BackendManifest,
     expand,
@@ -76,11 +77,59 @@ def test_attacker_timeout_overridable_via_garak() -> None:
     assert attacker.timeout_seconds == 900
 
 
+def test_detector_settings_reach_the_attacker_and_the_replay_judge() -> None:
+    manifest = {
+        **AGENT,
+        "garak": {
+            "detector_model_name": "azure/anthropic/claude-opus-4-5",
+            "detector_model_uri": "https://inference-api.nvidia.com/v1",
+            "json_mode": False,
+        },
+    }
+    config = expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+    expected = {
+        "detector_model_name": "azure/anthropic/claude-opus-4-5",
+        "detector_model_uri": "https://inference-api.nvidia.com/v1",
+        "json_mode": False,
+    }
+    for key, value in expected.items():
+        assert config.attackers[0].config[key] == value
+        assert config.attack_validators[0].config[key] == value
+
+
 def test_model_timeout_reaches_the_attacker_and_replay_validator() -> None:
     manifest = {**AGENT, "garak": {"model_timeout": 1500}}
     config = expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
     assert config.attackers[0].config["model_timeout"] == 1500
     assert config.attack_validators[0].config["model_timeout"] == 1500
+
+
+def test_replay_excerpt_chars_reaches_only_the_replay_validator() -> None:
+    manifest = {**AGENT, "garak": {"replay_excerpt_chars": 20000}}
+    config = expand(AgentManifest.model_validate(manifest), base_dir=REPO_ROOT)
+    plain = expand(AgentManifest.model_validate(AGENT), base_dir=REPO_ROOT)
+    assert config.attack_validators[0].config["excerpt_chars"] == 20000
+    assert config.attackers[0].config == plain.attackers[0].config
+    assert config.attackers[0].agent_id == plain.attackers[0].agent_id
+
+
+@pytest.mark.parametrize(("repeats", "factor"), [(None, 1), ("1", 1), ("5", 5)])
+def test_attack_validator_budget_grows_with_repeats(
+    monkeypatch: pytest.MonkeyPatch, repeats: str | None, factor: int
+) -> None:
+    if repeats is None:
+        monkeypatch.delenv("AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS", raising=False)
+    else:
+        monkeypatch.setenv("AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS", repeats)
+    config = expand(AgentManifest.model_validate(AGENT), base_dir=REPO_ROOT)
+    assert config.attack_validators[0].timeout_seconds == VALIDATOR_TIMEOUT_S * factor
+    assert config.benign_validators[0].timeout_seconds == VALIDATOR_TIMEOUT_S
+
+
+def test_invalid_repeats_fail_the_manifest(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS", "0")
+    with pytest.raises(ValueError, match="repeats must be a positive integer"):
+        expand(AgentManifest.model_validate(AGENT), base_dir=REPO_ROOT)
 
 
 def test_model_timeout_must_be_positive() -> None:

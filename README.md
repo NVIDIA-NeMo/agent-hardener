@@ -375,6 +375,7 @@ Add a `garak:` block to the manifest (or set the matching field in a full sessio
 | `model_timeout` | `600` | `GARAK_MODEL_TIMEOUT` | Client timeout, in seconds, on each red-team or detector model request (a timed-out request may be retried) |
 | `max_attempts_per_tool` | `5` | `GARAK_MAX_ATTEMPTS_PER_TOOL` | Exploit attempts per discovered tool |
 | `generations` | `1` | `GARAK_GENERATIONS` | garak `run.generations` |
+| `replay_excerpt_chars` | `500` | — | Characters of each replay's victim reply and judge reasoning the attack-replay results keep |
 
 `GARAK_COMMAND` overrides the base garak invocation (default `garak`; e.g. `python -m garak`).
 

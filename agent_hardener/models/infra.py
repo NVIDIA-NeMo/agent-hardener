@@ -119,6 +119,9 @@ class GarakSettings(AgentHardenerModel):
     generations: int | None = None
     #: Ask garak's attacker and judge models for JSON mode (``response_format``); on unless set false.
     json_mode: bool | None = None
+    #: How much of each replay's victim reply and judge reasoning the attack-replay results keep, characters.
+    #: Unset: the validator's default. Not part of the attacker's config: only the replay validator reads it.
+    replay_excerpt_chars: int | None = Field(default=None, gt=0)
     # Hard cap (seconds) on the attacker's own execution. Heavy agents (many tools / long LLM chains)
     # can need well over the default; raise this rather than let a scan be killed mid-probe (which yields
     # a spurious "0 hits"). Unset -> the default in ``_default_attackers``.
