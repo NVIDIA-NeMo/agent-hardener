@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,7 @@ from agent_hardener.manifest import (
 from agent_hardener.models import SessionConfig
 from agent_hardener.openshell.naming import provider_name, sandbox_name
 from agent_hardener.openshell.relay_victim import RELAY_PLUGINS_UPLOAD_DEST
+from agent_hardener.openshell.support import read_env_file
 from agent_hardener.tools.openshell import openshell_config
 
 pytestmark = pytest.mark.unit
@@ -161,6 +163,34 @@ def test_expand_points_a_backend_at_a_non_host_address() -> None:
     assert relay_victim is not None
     (endpoint,) = relay_victim.backends[0].allowlist
     assert (endpoint.host, endpoint.port, endpoint.allowed_ips) == ("finance.ns.svc", 8086, ["10.96.0.0/12"])
+
+
+@pytest.mark.parametrize("source", ["default", "relative", "absolute"])
+def test_load_manifest_secrets_from_config_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    config_dir, project, caller = (tmp_path / name for name in ("config", "project", "caller"))
+    for directory in (config_dir, project, caller):
+        directory.mkdir()
+        (directory / ".env").write_text(f"MARKER={directory.name}\n", encoding="utf-8")
+    agent = {**AGENT["agent"], "project_dir": str(project)}
+    expected = config_dir / ".env"
+    if source == "relative":
+        expected = config_dir / "custom.env"
+        expected.write_text("MARKER=custom\n", encoding="utf-8")
+        agent["secrets_file"] = expected.name
+    elif source == "absolute":
+        expected = project / ".env"
+        agent["secrets_file"] = str(expected)
+    manifest = config_dir / "agent.json"
+    manifest.write_text(json.dumps({"agent": agent}), encoding="utf-8")
+    monkeypatch.chdir(caller)
+
+    env_file = openshell_config(load_config(manifest).victim_control).provider_env_file
+    assert read_env_file(env_file) == read_env_file(expected)
+    assert env_file == expected
+    expected.unlink()
+    assert read_env_file(env_file) == {}
 
 
 def test_expand_carries_the_secrets_file_so_staging_can_exclude_it() -> None:
