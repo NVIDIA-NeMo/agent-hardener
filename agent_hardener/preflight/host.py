@@ -133,7 +133,7 @@ def _require_secrets_file(config: OpenShellConfig) -> None:
     if path is not None and not path.is_file():
         raise ConfigError(
             f"The victim's secrets file was not found: {path}",
-            remediation="Fix secrets_file in the manifest (a relative path is taken from cwd), or create the file.",
+            remediation="Fix agent.secrets_file (relative to the manifest), or create the file at the reported path.",
         )
 
 

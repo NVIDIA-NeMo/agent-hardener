@@ -381,6 +381,11 @@ def expand(
     policy at their single source here, so every derived key follows. Defenders still harden on top.
     """
     agent = manifest.agent
+    manifest_dir = Path(base_dir).resolve() if base_dir is not None else None
+    # The provider reads from the process cwd, which need not be the manifest directory.
+    env_file = agent.secrets_file
+    if manifest_dir is not None and env_file:
+        env_file = str(manifest_dir / env_file)
     garak = manifest.garak or GarakSettings()
     attack_validators, benign_validators = _default_validators(agent.port, garak)
     # The guardrails defender needs the source workflow path to base its candidate on.
@@ -411,7 +416,7 @@ def expand(
                 "policy_path": str(policy_path),
                 "provider": provider_name(agent.name),
                 "provider_type": "generic",
-                "provider_env_file": agent.secrets_file,
+                "provider_env_file": env_file,
                 "provider_credentials": list(agent.secrets),
                 # Loopback only: the victim chat is unauthenticated and runs commands in the sandbox.
                 "forward": f"127.0.0.1:{agent.port}",
@@ -419,7 +424,7 @@ def expand(
                 "health_url": f"http://127.0.0.1:{agent.port}/health",
                 "health_timeout": 120,
                 "sandbox_timeout": 300,
-                "cwd": str(Path(base_dir).resolve()) if base_dir is not None else None,
+                "cwd": str(manifest_dir) if manifest_dir is not None else None,
                 "relay_victim": _relay_victim_block(agent, manifest.backends),
                 # Map the plugins file's basename to the in-sandbox system-policy path, so the
                 # deploy loop resolves a destination for the hardened guardrail set.
