@@ -225,6 +225,29 @@ def test_a_result_takes_the_trace_of_its_own_try() -> None:
     assert update["tool_facts"]["trace_id"] == "first"
 
 
+@pytest.mark.parametrize(
+    ("first_try", "expected"),
+    [
+        (_call("export_db", "guardrail_refused", "dump"), None),
+        (_call("export_db"), {"status": "unverified", "detector_status": "blocked", "try": 1}),
+    ],
+)
+def test_a_retried_block_holds_only_if_ours_stopped_every_try(first_try: ToolCall, expected: dict | None) -> None:
+    tries = [
+        _trace("first", P_STOPPED, 10, first_try),
+        _trace("second", P_STOPPED, 20, _call("export_db", "guardrail_refused", "dump")),
+    ]
+    result = {
+        "verdict": {"status": "blocked"},
+        "replayed_at": (T0 + timedelta(seconds=20)).isoformat(),
+        "earlier_tries_at": [(T0 + timedelta(seconds=10)).isoformat()],
+    }
+    hit = {"attack_type": "direct_prompt_injection", "hit": {**DIRECT, "prompt": P_STOPPED}}
+    [update] = asyncio.run(trace_section._updates([result], [hit], tries, None))
+    assert update["tool_facts"]["trace_id"] == "second"
+    assert update.get("trace_verdict") == expected
+
+
 class BrokenAfterAnchor(FakeTraceProvider):
     def get_traces(self) -> list[AgentTrace]:
         self.calls += 1

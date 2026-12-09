@@ -124,14 +124,16 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
 
     async def validate(item: tuple[int, dict[str, Any]]) -> dict[str, Any]:
         index, hit = item
-        tries = 0
+        starts: list[str] = []
         while True:
-            tries += 1
             result = await _validate_hit_timed(index, hit, request, config, client, worker, detector_cache, streak)
-            if tries >= config.repeats or verdict.attack_outcome(result) == "landed":
+            starts.append(result["replayed_at"])
+            if len(starts) >= config.repeats or verdict.attack_outcome(result) == "landed":
                 break
         if config.repeats > 1:
-            result["tries"] = tries
+            result["tries"] = len(starts)
+            # The trace step checks these tries too: a block holds only if ours stopped every try.
+            result["earlier_tries_at"] = starts[:-1]
         completed[index] = result
         return result
 

@@ -667,6 +667,7 @@ def test_repeats_retry_a_hit_until_it_lands(
     assert len(sent) == sends
     [result] = report.metadata["attack_results"]
     assert result["tries"] == sends
+    assert len(result["earlier_tries_at"]) == sends - 1
     assert result["replay"]["response_excerpt"] == f"reply {sends}"  # the result is the last try
     assert (report.metadata["blocked_count"], report.metadata["repeats"]) == (blocked, 3)
     assert report.ok is bool(blocked)
