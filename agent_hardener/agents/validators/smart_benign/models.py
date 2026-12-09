@@ -111,3 +111,5 @@ class GeneratedRequest(AgentHardenerModel):
     label: RequestLabel
     rationale: str = ""
     persona: str | None = None
+    #: The benign chain this row is a step of: rows sharing it run in file order, one after another.
+    chain: str | None = None

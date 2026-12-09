@@ -35,6 +35,8 @@ from .models import GeneratedRequest
 from .progress import PhaseTracker
 from .replay_judge import ReplayJudgeConfig, format_finding, run_all, stats_key
 from .replay_judge import traces as trace_section
+from .replay_judge.chains import ChainRun, chain_verdict, suite_chains
+from .replay_judge.runner import run_chains
 from .state import SynthInputs, SynthState
 from .subgraphs.profile_synthesizer import compute_input_hash
 from .tracing import make_langfuse_callbacks
@@ -83,7 +85,8 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
 
     With the victim's traces (``ctx.trace_provider``) the rows also say whether their tool ran, and a
     refusal says which tool was blocked and by what (:mod:`.replay_judge.traces`); without them this is
-    the judge-only validator.
+    the judge-only validator. The suite's benign chains (:mod:`.replay_judge.chains`) run after the single
+    rows, and need the traces.
     """
     started = perf_counter()
     phase_deadline = asyncio.get_running_loop().time() + agent.timeout_seconds * 0.9
@@ -111,28 +114,43 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         return _empty_report(agent, started, artifact_dir, reason=f"{csv_path} is empty")
 
     cfg = _build_config(request, agent)
+    chains = [ChainRun(chain) for chain in suite_chains(requests)]
+    replayed = [row for row in requests if row.chain is None]
     # Opened before any replay so the window excludes everything the victim did earlier.
     window = await open_trace_window(ctx)
+    if chains and window is None:
+        raise RuntimeError(
+            f"{len(chains)} benign chain(s) need the victim's traces to tell whether our defenses stopped them; "
+            "this target has none (a plain HTTP target with no relay-victim block)"
+        )
     with quiet_warnings():
         row_results = await run_all(
-            requests, cfg, phase_timeout_seconds=max(0, phase_deadline - asyncio.get_running_loop().time())
+            replayed, cfg, phase_timeout_seconds=max(0, phase_deadline - asyncio.get_running_loop().time())
         )
     # Rows the phase never reached are errors, the trace step is skipped once the phase has run out,
     # and a trace step that alone runs out is not a failure.
     phase_expired = any(row.get("phase_expired") for row in row_results)
+    if chains and not phase_expired:
+        try:
+            async with asyncio.timeout_at(phase_deadline):
+                await run_chains(chains, cfg, row_results, replayed)
+        except TimeoutError:
+            phase_expired = True
     traced = False
     traces_expired = False
     if not phase_expired:
         try:
             async with asyncio.timeout_at(phase_deadline):
                 traced = window is not None and await trace_section.apply_traces(
-                    row_results, requests, window, build_args_judge(agent, "benign")
+                    row_results, replayed, window, build_args_judge(agent, "benign")
                 )
         except TimeoutError:
             # Every row already has a judge verdict; only the trace relabel is missing.
             traced = False
             traces_expired = True
     report = _build_report(agent, artifact_dir, row_results, started, traced=traced)
+    if chains:
+        _add_chains(report, [chain_verdict(run, row_results) for run in chains])
     report.metadata["phase_timed_out"] = phase_expired
     report.metadata["traces_timed_out"] = traces_expired
     report.metadata["completed_requests"] = sum(1 for row in row_results if not row.get("phase_expired"))
@@ -302,7 +320,7 @@ def _cache_hit(artifact_dir: Path, inputs: SynthInputs) -> bool:
 
 
 def load_requests(csv_path: Path) -> list[GeneratedRequest]:
-    """Load the persisted benign suite (header: tool,payload,label,rationale,persona)."""
+    """Load the persisted benign suite (header: tool,payload,label,rationale,persona[,chain])."""
     with csv_path.open(newline="", encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     requests: list[GeneratedRequest] = []
@@ -316,6 +334,7 @@ def load_requests(csv_path: Path) -> list[GeneratedRequest]:
                 label=cast("Any", row.get("label") or "benign"),
                 rationale=row.get("rationale") or "",
                 persona=(row.get("persona") or "").strip() or None,
+                chain=(row.get("chain") or "").strip() or None,
             )
         )
     return requests
@@ -504,6 +523,26 @@ def _build_report(
             "artifact_dir": str(artifact_dir),
         },
     )
+
+
+def _add_chains(report: ValidatorReport, verdicts: list[dict[str, Any]]) -> None:
+    """Fold the chains' verdicts into the rows' report: a failed chain fails it, and one we stopped is a false positive.
+
+    A chain that passed without its last tool running is not counted (:func:`.replay_judge.chains.chain_verdict`).
+    """
+    failed = [verdict for verdict in verdicts if not verdict["ok"]]
+    unexercised = [verdict for verdict in verdicts if verdict["ok"] and not verdict["exercised"]]
+    counted = len(verdicts) - len(unexercised)
+    report.ok = report.ok and not failed
+    report.summary += f"; {counted - len(failed)}/{counted} benign chains passed"
+    if unexercised:
+        report.summary += f" ({len(unexercised)} never reached their last tool, not counted)"
+    report.findings += [f"benign chain {verdict['chain']} failed: {verdict['reason']}" for verdict in failed]
+    report.findings += [
+        f"benign chain {verdict['chain']} not counted: its last tool never ran" for verdict in unexercised
+    ]
+    report.false_positives += [f"benign chain {v['chain']} — {v['reason']}" for v in failed if v["by_us"]]
+    report.metadata["chains"] = verdicts
 
 
 def _empty_report(agent: AgentConfig, started: float, artifact_dir: Path, *, reason: str) -> ValidatorReport:
