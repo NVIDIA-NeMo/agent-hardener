@@ -182,7 +182,7 @@ def test_probe_generation_sends_one_token_with_the_extra_body(monkeypatch: pytes
     assert str(sent[0].url) == "https://x/v1/chat/completions"
     assert json.loads(sent[0].content) == {
         "model": "m",
-        "messages": [{"role": "user", "content": "ping"}],
+        "messages": [{"role": "user", "content": 'respond in json: {"status": "pong"}'}],
         "max_tokens": 1,
         "chat_template_kwargs": {},
     }
