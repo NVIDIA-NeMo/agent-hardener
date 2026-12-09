@@ -141,14 +141,14 @@ First store the key as the Helix secret `provider-key` (helix.md step 5), even o
 it from the secrets store at run time, so no key passes through a shell. For NVIDIA Build:
 
 ```bash
-flox -q activate -- bash -c 'nemo agent-hardener init \
+script/uv run --frozen nemo agent-hardener init \
   --project-dir plugins/nemo-agent-hardener/examples/langgraph-victim \
   --name langgraph-victim --harness langgraph \
   --secrets INFERENCE_API_KEY=default/provider-key \
   --env INFERENCE_BASE_URL=https://integrate.api.nvidia.com/v1 \
   --env INFERENCE_MODEL=nvidia/nemotron-3-ultra-550b-a55b \
   --egress integrate.api.nvidia.com \
-  --start-command "/usr/local/bin/python /app/server.py" --binary "/usr/local/bin/python*"'
+  --start-command "/usr/local/bin/python /app/server.py" --binary "/usr/local/bin/python*"
 ```
 
 The Helix example uses Agent Hardener's default model as the victim too (one model to check on Build); the
@@ -166,18 +166,20 @@ For another provider, change three flags:
 
 Then add the model-group flags from providers.md, "Writing the configuration — Helix". With `--safety-model`, also
 select the defenders, or the safety model isn't used: `init` takes no `--defender`, so after it run
-`nemo agent-hardener manifest set <name> --defender guardrails --defender openshell` (or pass them to `run`). A name can be used only
-once: `HTTP 409 … already exists` means it exists from an earlier try, so either use a new `--name`, or keep
-the old manifest and change it with `manifest set`.
+`nemo agent-hardener manifest set <name> --defender guardrails --defender openshell` (or pass them to `run`).
+Running the same `init --project-dir` again with the same `--name` updates that manifest in place. Other reuse of
+a name fails with `HTTP 409 … already exists`: use a new `--name`, or change the old manifest with `manifest set`.
 
 ```bash
-flox -q activate -- bash -c 'nemo agent-hardener synth-benign --manifest-id langgraph-victim --yes'
+script/uv run --frozen nemo agent-hardener synth-benign --manifest-id langgraph-victim --yes
 # → "Cached N benign requests"
-flox -q activate -- bash -c 'nemo agent-hardener run --manifest-id langgraph-victim'
-flox -q activate -- bash -c 'nemo agent-hardener status --limit 5'     # the run, and its state
+script/uv run --frozen nemo agent-hardener run --manifest-id langgraph-victim
+script/uv run --frozen nemo agent-hardener status --limit 5     # the run, and its state
 ```
 
-The same run shows in Studio: `http://localhost:8080/studio/` → Governance → Agent Hardening. On a VM reached
+Studio is at `http://localhost:8080/studio/` → Governance → Agent Hardening. A run started with
+`nemo agent-hardener run` runs in that process, and current Helix doesn't list it in Studio: read its results
+from the run directory it prints. A run started from Studio (below) shows there. On a VM reached
 over SSH, the user opens it through a tunnel from their laptop: `ssh -L 8080:localhost:8080 <vm>`.
 
 **From Studio instead of the CLI:**
@@ -214,5 +216,4 @@ Where the result is:
 
 `.agent-hardener/` holds attacks that worked, so keep it out of version control.
 
-Then hand off to the `agent-hardener` skill (standalone) or Helix's `nemo-agent-hardener` skill, for
-war-gaming the user's own agent.
+Then hand off to the `agent-hardener` skill, on either path, for war-gaming the user's own agent.

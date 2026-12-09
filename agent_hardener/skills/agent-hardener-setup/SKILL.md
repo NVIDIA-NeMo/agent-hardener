@@ -85,8 +85,8 @@ didn't touch. Don't offer the example run unless the user asks.
 - **When something fails**, classify it (see "When something fails") and act on the class. Don't improvise
   around a failure you can't explain. A half-working sandbox produces results that look real and aren't.
 
-Every `nemo` command in this skill runs from the Helix checkout inside Flox (`cd ~/nemo-helix && flox -q activate --
-bash -c '…'`, helix.md); bare `nemo` in your shell gives `command not found`.
+Every `nemo` command in this skill runs from the Helix checkout as `script/uv run --frozen nemo …`
+(`cd ~/nemo-helix` first; helix.md, "Running `nemo`"); bare `nemo` in your shell gives `command not found`.
 
 The helper scripts are in this skill's scripts folder. Run them with `bash`, giving the full path to this skill's
 directory (`<skill-dir>` below: the folder this SKILL.md is in, usually `.claude/skills/agent-hardener-setup` (Claude
@@ -126,7 +126,7 @@ macOS with Docker Desktop, Colima or OrbStack; Linux with Docker Engine or rootl
 containers; WSL2; and a remote Docker context. The minimums:
 - 16 GB memory, 50 GB free disk, and at least 8 GB for the Docker VM on macOS;
 - standalone: Python 3.11–3.13 (uv downloads one, so the system Python doesn't matter);
-- Helix: Python 3.12–3.14; Flox supplies the uv it needs.
+- Helix: Python 3.12–3.14; mise supplies the uv it needs.
 
 ## 2. Interview
 
@@ -301,8 +301,8 @@ checked" (a repair's hand-off too):
   `agent-hardener init --project-dir <agent> --secrets-file ~/.agent-hardener/.env …` and later runs with
   `--env-file ~/.agent-hardener/.env` (or the user's own key file, in both places), so both readers use the one
   key file. The agent itself needs an HTTP
-  endpoint, NeMo Relay wiring and a Dockerfile; the `agent-hardener` skill (or Helix's `nemo-agent-hardener`)
-  takes it from there. A request like "setup is done, now my own agent" belongs to that skill.
+  endpoint, NeMo Relay wiring and a Dockerfile (or, on Helix, a registered Fabric agent); the `agent-hardener`
+  skill takes it from there, on both paths. A request like "setup is done, now my own agent" belongs to that skill.
 
 ## 7. Offer the example war-game
 
@@ -313,8 +313,8 @@ minutes and spends model tokens on your key." Then follow their answer:
 - **Yes:** follow [references/example-run.md](references/example-run.md) for their path. It checks disk, the
   example agent's model and the supervisor image, builds the example LangGraph agent, generates a benign suite,
   runs one round, and reads the scorecard.
-- **No:** finish with the next steps for their own agent. Point at the `agent-hardener` skill (standalone,
-  installed with `agent-hardener skills install`, `--target agents` for Codex or Cursor) or Helix's `nemo-agent-hardener` skill.
+- **No:** finish with the next steps for their own agent. Point at the `agent-hardener` skill, for both paths
+  (installed with `agent-hardener skills install`, `--target agents` for Codex or Cursor).
 
 ## When something fails
 

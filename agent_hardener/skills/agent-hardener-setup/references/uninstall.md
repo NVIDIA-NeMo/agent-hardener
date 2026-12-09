@@ -36,7 +36,7 @@ Remove in this order. Each later step depends on the earlier ones.
    - the supervisor images: `docker image ls --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep -i openshell`
      (catches untagged ones too), then `docker image rm <id>` for those (not a prune);
    - the Docker network the Linux driver created: `docker network rm openshell-docker`.
-5. **Leave Docker, uv, Flox and lingering alone** unless the user asks. Other tools use them.
+5. **Leave Docker, uv, mise and lingering alone** unless the user asks. Other tools use them.
 
 Check: `which openshell nemo agent-hardener` prints nothing for what was removed, `check_ports.sh 8000 8080 17670`
 shows them free (17670 only if OpenShell was removed), `ls -d ~/.agent-hardener ~/.local/state/openshell ~/.config/openshell` finds nothing, and the

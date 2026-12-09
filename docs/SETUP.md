@@ -13,7 +13,7 @@ Agent Hardener runs in one of two ways. Pick one before you start:
 |---|---|---|
 | What you install | the `agent-hardener` CLI | a NeMo Helix source checkout, its services, and the `nemo agent-hardener` plugin |
 | Good for | one person on one machine | Studio, a team platform, Helix jobs and secrets |
-| Extra requirements | none | Flox, port 8080, Python 3.12–3.14 |
+| Extra requirements | none | mise, GNU Make, a C compiler, port 8080, Python 3.12–3.14 |
 
 Both need Docker and OpenShell, and an API key for a model provider.
 
@@ -295,20 +295,31 @@ nvidia-agent-hardener` (Debian and Ubuntu need the `python3-venv` package first)
 
 ## 6. NeMo Helix install
 
-### Flox and the checkout
+### mise and the checkout
 
-Helix uses Flox for its toolchain (including its own uv). Install Flox from https://flox.dev/docs/install-flox/install
-(macOS: `brew install flox`; Linux: Flox's `.deb` or `.rpm`), then:
+Helix gets its toolchain (including its own uv) from [mise](https://mise.jdx.dev), version 2026.11.15 or newer.
+It also needs GNU Make and a C compiler:
+
+- macOS: `brew install mise make bash` and `xcode-select --install`. macOS's own make and bash are too old for
+  Helix's Makefile, so run it as `gmake`.
+- Linux: `curl https://mise.run | sh` (installs to `~/.local/bin`), and `build-essential` (Debian, Ubuntu) or
+  `gcc` and `make` (Fedora).
+
+Then:
 
 ```bash
 git clone https://github.com/NVIDIA-NeMo/nemo-helix.git ~/nemo-helix
 cd ~/nemo-helix
-make bootstrap                                                   # several minutes
-flox -q activate -- bash -c 'which nemo && nemo agent-hardener --help'
+mise trust                                                       # a fresh checkout isn't trusted yet
+make BOOTSTRAP_SHELL=0 bootstrap                                 # macOS: gmake. Several minutes
+eval "$(mise activate bash)"                                     # zsh: mise activate zsh; fish: mise activate fish | source
+which nemo && nemo agent-hardener --help                         # …/nemo-helix/.venv/bin/nemo, listing setup, doctor, init, …
 ```
 
-Every `nemo` command below runs from `~/nemo-helix` inside Flox, as `flox -q activate -- bash -c '…'`. Never
-install `nemo` with `apt` or from PyPI: the PyPI package lacks the `agent-hardener` plugin.
+Every `nemo` command below runs from `~/nemo-helix` in a terminal where mise is active: run the `mise activate`
+line once per new terminal, unless your shell config already does it. In a script, or anywhere mise isn't
+active, use `script/uv run --frozen nemo …` from the checkout instead. Never install `nemo` with `apt` or from
+PyPI: the PyPI package lacks the `agent-hardener` plugin.
 
 ### Start the services
 
@@ -316,8 +327,8 @@ Check that port 8080 is free first ([Ports](#9-ports)). The services must keep r
 terminal you keep open (or tmux), or in the background:
 
 ```bash
-cd ~/nemo-helix && nohup flox -q activate -- bash -c \
-  'NHX_STUDIO_PLATFORM_BASE_URL=http://localhost:8080 nemo services run --service-group all --controllers models,jobs --host 0.0.0.0 --port 8080' \
+cd ~/nemo-helix && NHX_STUDIO_PLATFORM_BASE_URL=http://localhost:8080 nohup script/uv run --frozen \
+  nemo services run --service-group all --controllers models,jobs --host 0.0.0.0 --port 8080 \
   > ~/nemo-helix-services.log 2>&1 &
 ```
 
@@ -337,7 +348,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/health/ready     
 Load the key from the file in the same command, so it is never typed or echoed. NVIDIA Build:
 
 ```bash
-flox -q activate -- bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
+bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
   NEMO_DEFAULT_INFERENCE_KEY="$INFERENCE_API_KEY" NEMO_DEFAULT_INFERENCE_BASE_URL=https://integrate.api.nvidia.com \
   nemo setup --auto --no-start-services'
 # → Registered provider '…', Default model: …, Setup complete!
@@ -349,14 +360,14 @@ Other providers: instead of the two `NEMO_DEFAULT_INFERENCE_*` variables, set `O
 ### Agent Hardener inside Helix
 
 ```bash
-flox -q activate -- bash -c 'nemo agent-hardener setup'
-flox -q activate -- bash -c 'nemo agent-hardener doctor'       # ends with "All checks passed."
+nemo agent-hardener setup
+nemo agent-hardener doctor       # ends with "All checks passed."
 ```
 
 Store the key as a Helix secret too; war-games read it from there:
 
 ```bash
-flox -q activate -- bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
+bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
   printf "%s" "$INFERENCE_API_KEY" | nemo secrets create provider-key --from-file - --description "Agent Hardener model key"'
 ```
 
@@ -428,17 +439,17 @@ From `~/nemo-helix`, with the secret `provider-key` stored ([section 6](#agent-h
 Build:
 
 ```bash
-flox -q activate -- bash -c 'nemo agent-hardener init \
+nemo agent-hardener init \
   --project-dir plugins/nemo-agent-hardener/examples/langgraph-victim \
   --name langgraph-victim --harness langgraph \
   --secrets INFERENCE_API_KEY=default/provider-key \
   --env INFERENCE_BASE_URL=https://integrate.api.nvidia.com/v1 \
   --env INFERENCE_MODEL=nvidia/nemotron-3-ultra-550b-a55b \
   --egress integrate.api.nvidia.com \
-  --start-command "/usr/local/bin/python /app/server.py" --binary "/usr/local/bin/python*"'
-flox -q activate -- bash -c 'nemo agent-hardener synth-benign --manifest-id langgraph-victim --yes'
-flox -q activate -- bash -c 'nemo agent-hardener run --manifest-id langgraph-victim'
-flox -q activate -- bash -c 'nemo agent-hardener status --limit 5'
+  --start-command "/usr/local/bin/python /app/server.py" --binary "/usr/local/bin/python*"
+nemo agent-hardener synth-benign --manifest-id langgraph-victim --yes
+nemo agent-hardener run --manifest-id langgraph-victim
+nemo agent-hardener status --limit 5
 ```
 
 For another provider, change `INFERENCE_BASE_URL`, `INFERENCE_MODEL` and `--egress`, and add the model groups
@@ -453,7 +464,9 @@ with their key secret:
 A safety model is used only with the defenders selected, which `init` doesn't take:
 `nemo agent-hardener manifest set langgraph-victim --defender guardrails --defender openshell`.
 
-The run also shows in Studio: `http://localhost:8080/studio/` → Governance → Agent Hardening.
+Studio is at `http://localhost:8080/studio/` → Governance → Agent Hardening. A run started with
+`nemo agent-hardener run` isn't listed there in current Helix: read its results from the run directory it
+prints. Runs started from Studio show there.
 
 ### Reading the result
 
@@ -537,7 +550,10 @@ Not enough? Move the space instead: on Linux, put Docker's data on another disk 
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `nemo: command not found` | outside Flox | run it as `cd ~/nemo-helix && flox -q activate -- bash -c '…'` |
+| `make bootstrap`: "Install Mise, or use TOOLCHAIN=system" | mise missing or not on `PATH` | install it (section 6), open a new terminal, `mise trust`, bootstrap again |
+| mise says the checkout's `mise.toml` isn't trusted | a fresh checkout | `mise trust` in `~/nemo-helix` |
+| `make bootstrap` fails on macOS with Makefile or bash errors | macOS's own make and bash are too old | `brew install make bash`, then `gmake BOOTSTRAP_SHELL=0 bootstrap` |
+| `nemo: command not found` | mise isn't active in this terminal | `cd ~/nemo-helix && eval "$(mise activate bash)"`, or run `script/uv run --frozen nemo …` |
 | `No such command 'agent-hardener'` | a PyPI `nemo` | remove it, use the source checkout |
 | a war-game stays in `created` | services started without the jobs controller | restart them with the full command (section 6) |
 | Studio is blank or 404 | `NHX_STUDIO_PLATFORM_BASE_URL` missing | restart the services with it |
@@ -578,8 +594,8 @@ Check that no war-game is running first (`openshell sandbox list --gateway auto-
   needs a newer OpenShell, upgrade it ([section 3](#3-openshell)). Then `agent-hardener setup`, and
   `agent-hardener skills install --force` (with `--target agents` for Codex or Cursor) in projects that have the
   skills.
-- **Helix:** `git -C ~/nemo-helix pull`, `make bootstrap`, restart the services, then `nemo agent-hardener setup`
-  and `doctor`.
+- **Helix:** `git -C ~/nemo-helix pull`, then `make BOOTSTRAP_SHELL=0 bootstrap` from the checkout (`gmake` on
+  macOS), restart the services, then `nemo agent-hardener setup` and `doctor`.
 
 ## Uninstalling
 

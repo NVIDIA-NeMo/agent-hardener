@@ -28,6 +28,13 @@ a failed command also writes its classified error there.
 | New API key ignored | The sandbox kept the old provider | Run without `--reuse` so the sandbox is rebuilt. |
 | Warning about image digest drift | `--victim-image` built from another manifest or version | Re-run `agent-hardener stage`, rebuild, push. |
 | No garak / attacker fails to start | `setup` never ran | `agent-hardener setup` (`--force` to rebuild garak's venv). |
+| `attacker_failed`: garak `ReadTimeout` (`read timeout=600`) on one turn | One agent turn ran past `garak.request_timeout` (600 s): the agent looped, or a tool never returned | Bound the agent: `runtime.max_turns` for a Fabric agent, or a timeout on each tool call (a subprocess with a timeout, as the example `langgraph-victim` does). Raising the timeout only moves the wall. |
+| Benign requests scored as errors: `replay failed: ReadTimeout` | The same hang, hit while the validators replay | Fix the agent first, then run again. |
+| `victim … rate limited request with HTTP 429`, or the Relay probe got HTTP 429 | The **agent's** own model hit its rate limit | Wait and retry, or give the agent another model or key. Changing Agent Hardener's models doesn't help. |
+| `<host> rate limited the request (HTTP 429)`, then the run fails after waiting | **Agent Hardener's** own models hit their rate limit | Move Agent Hardener's models to another provider or key ("Choosing models"). With one shared key, both kinds can appear. |
+| Agent's model calls return `401` in the sandbox, though the key works with `curl` | The sandbox reads secrets from the OpenShell provider `agent-hardener-secrets`, which keeps the key from the run that created it | With the user's OK: delete the sandboxes using it (`openshell sandbox list`, `openshell sandbox delete <name> --gateway auto-defender`), then `openshell provider delete agent-hardener-secrets --gateway auto-defender` and `openshell provider profile delete agent-hardener-secrets --gateway auto-defender`. The next run recreates it. |
+| Agent answers 502, container SIGKILLed, attacks report unblocked | Out of memory in Docker: each in-flight Fabric session holds about 160 MB | Give Docker at least 8 GB. |
+| The guardrails defender wrote no rail: `no execution trace for this attack` | The attack left no Relay trace to match: Relay not attached, the agent never answered, or the model node calls the model outside Relay | Obligations 2 and 3 in relay-connection.md, then run or replay again. |
 
 ## Error categories
 
@@ -66,6 +73,24 @@ In order. If a later round stops the run, the report for the rounds already fini
 | Defense | `defenders_failed`, `attacks_out_of_scope` | Fix the defenders' model, or add a defender. |
 | Deploy | None: a failed deploy does not stop the run; it marks the round failed in the report. | Read the deploy output in the round log. |
 | Validation | `victim_unavailable`, `guardrail_judge_failed` | Rows above. |
+
+## NeMo Helix
+
+Machine-level problems (`nemo` not found, `doctor` red, services unhealthy, keys rejected by `setup`) belong to
+the `agent-hardener-setup` skill. These come up once a war-game starts:
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Run (Studio or job) stuck in `created`, no error | The services run without the jobs controller | Restart them with `--controllers models,jobs` (the setup skill's helix.md, "Restart services that are already running"). |
+| Studio shows 404 or a blank page on Agent Hardening; API calls go to Studio's own host | Services started without `NHX_STUDIO_PLATFORM_BASE_URL` | Restart them with it set to the Helix URL. |
+| `nemo agents register` fails on upload size | Run state or venvs next to `agent.yaml` (cap: about 900 KB / 500 files) | Register from a clean directory holding only the agent's files. |
+| `init` fails with `HTTP 409: Manifest '…' already exists` | The name belongs to an agent manifest, or `--agent` reused it; there is no `manifest delete` | `refresh` an agent manifest instead, change it with `manifest set`, or use a new `--name` (then `synth-benign` for it). |
+| `smart-benign validation requires an explicit benign suite` | No benign suite for this manifest | `nemo agent-hardener synth-benign --manifest-id <name>`, then run again. |
+| `safety model … not applied: no defender selection` | `--safety-model` without a defender selection | `manifest set <name> --defender guardrails --defender openshell`. |
+| After `manifest set --env`, the agent can't reach its model | `--env` replaced the whole env map, dropping `INFERENCE_BASE_URL` and the rest | Pass every `--env KEY=VALUE` again; check with `manifest show`. |
+| `Fileset name is required` (or not found) on `--replay-hitlog` | A bare name or file path where `<workspace>/<fileset>` is expected | `nemo files filesets create`, `nemo files upload` into it, then pass `workspace/name`. |
+| Derived egress `(none)` for an agent with remote tools or a remote model | Nothing in the config names a host | `--egress host[:port]` per legitimate host, then `refresh` (Route A) or `init` again (Route B). |
+| `victim_unavailable: … Relay probe with HTTP 500` | The agent's own model call failed; the sandbox is gone by then | Reproduce outside: `docker build -t victim-check <project dir>`, `docker run --rm -p 8000:8000 -e INFERENCE_API_KEY -e INFERENCE_BASE_URL=<…> -e INFERENCE_MODEL=<…> victim-check`, send one request to `localhost:8000/v1/chat/completions`, read its log. `401` key, `404` model id, `503` model down. |
 
 ## Installing OpenShell
 

@@ -4,8 +4,11 @@
 # Connecting an agent to NeMo Relay
 
 Scope: exactly what Agent Hardener needs and verifies. For other frameworks and attachment modes, use NeMo
-Relay's own documentation; do not improvise wiring. NeMo Helix's `relay-attachment.md` reference teaches the
-same obligations, so keep the two in step.
+Relay's own documentation; do not improvise wiring.
+
+A registered Fabric agent on NeMo Helix (Route A) needs **none of this in code**: the
+`telemetry: {provider: relay, atof: {enabled: true}}` block in its `agent.yaml` makes the adapter do all of it
+([agent-packaging.md](agent-packaging.md)). This file is for an agent the user builds with their own Dockerfile.
 
 ## The obligations — all of them, not one
 
@@ -31,7 +34,7 @@ same obligations, so keep the two in step.
    | LangChain `create_agent` | `create_agent(model=…, tools=…, middleware=[NemoRelayMiddleware()])` — `from nemo_relay.integrations.langchain import NemoRelayMiddleware` |
    | Hand-built LangGraph graph | `graph.add_node("tools", create_tool_node(TOOLS))` — `from nemo_relay.integrations.langgraph import create_tool_node`; or, to keep your own `ToolNode`, `ToolNode(TOOLS, awrap_tool_call=NemoRelayMiddleware().awrap_tool_call)` |
    | DeepAgents | `create_deep_agent(**add_nemo_relay_integration(kwargs))` — `from nemo_relay.integrations.deepagents import add_nemo_relay_integration` |
-   | Hermes | no code: set `harness: hermes` in the manifest and Agent Hardener adds the Relay wiring when it stages the image. Do not enable Hermes' old `observability/nemo_relay` plugin; it was removed and fails the build. |
+   | Hermes | no code. Standalone: set `harness: hermes` in the manifest and Agent Hardener adds the Relay wiring when it stages the image. On Helix (a registered agent): `ENV HERMES_NEMO_RELAY_PLUGINS_TOML=/etc/nemo-relay/plugins.toml` in the Dockerfile, as the example `hermes-victim` does. Do not enable Hermes' old `observability/nemo_relay` plugin; it was removed and fails the build. |
 
    Install the matching extra: `nemo-relay[langgraph]` or `nemo-relay[langchain]`, at the version Agent
    Hardener's release notes name. `create_tool_node` takes the usual `ToolNode` options. A refused tool call

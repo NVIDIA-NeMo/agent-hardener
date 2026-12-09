@@ -150,7 +150,7 @@ UV_VER=""; have uv && UV_VER="$(run_t 10 uv --version | first_version)"
 SUDO="none"; if [ "$(id -u)" = "0" ]; then SUDO="root"; elif have sudo; then
     if sudo -n true 2>/dev/null; then SUDO="passwordless"; else SUDO="password"; fi; fi
 PY_VER=""; have python3 && PY_VER="$(run_t 5 python3 --version | first_version)"
-FLOX=0; have flox && FLOX=1
+MISE=0; have mise && MISE=1
 NEMO_BIN=""; NEMO_KIND=""; NEMO_PLUGIN=0
 if have nemo; then
     NEMO_BIN="$(command -v nemo)"
@@ -225,8 +225,8 @@ printf '  "openshell": {"bin": %s, "version": %s, "installed_by_uv_tool": %s, "g
     "$(str "$SUPERVISOR_IMAGE")" "$(num "$OS_SANDBOXES")"
 printf '  "linux_services": {"systemd_user": %s, "xdg_runtime_dir_missing": %s, "linger": %s},\n' \
     "$(bool $SYSTEMD_USER)" "$(bool $XDG_MISSING)" "$(str "$LINGER")"
-printf '  "tools": {"uv": %s, "python3": %s, "flox": %s, "curl": %s, "git": %s, "sudo": %s},\n' \
-    "$(str "$UV_VER")" "$(str "$PY_VER")" "$(bool $FLOX)" "$(have curl && echo true || echo false)" "$(have git && echo true || echo false)" \
+printf '  "tools": {"uv": %s, "python3": %s, "mise": %s, "curl": %s, "git": %s, "sudo": %s},\n' \
+    "$(str "$UV_VER")" "$(str "$PY_VER")" "$(bool $MISE)" "$(have curl && echo true || echo false)" "$(have git && echo true || echo false)" \
     "$(str "$SUDO")"
 printf '  "helix": {"nemo_bin": %s, "install_kind": %s, "agent_hardener_plugin": %s, "health_ready_http": %s},\n' \
     "$(str "$NEMO_BIN")" "$(str "$NEMO_KIND")" "$(bool $NEMO_PLUGIN)" "$(str "$HELIX_READY")"

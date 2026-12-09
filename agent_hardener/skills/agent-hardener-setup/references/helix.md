@@ -5,12 +5,15 @@
 
 Through Helix, Agent Hardener is a plugin: `nemo agent-hardener …` commands, war-games as Helix jobs, results
 in Studio, and keys in the Helix secrets store. This file takes the machine from Docker and OpenShell already
-green to a green `nemo agent-hardener doctor`. Helix's own `nemo-agent-hardener` skill covers the war-game
-after that. Its `references/setup.md` is the upstream version of this file, so if the two disagree on a Helix
-detail, Helix's copy wins.
+green to a green `nemo agent-hardener doctor`. The `agent-hardener` skill covers the war-game after that
+(its references/helix.md).
 
-Every `flox -q activate …` command in this file runs from the checkout (`cd ~/nemo-helix` first): Flox finds its
-environment from the current directory.
+Helix `main` gets its toolchain (uv, node and the rest, pinned in its `mise.toml`) from
+[mise](https://mise.jdx.dev). Older Helix versions used Flox: if the checked-out `Makefile` has no
+`TOOLCHAIN ?= mise` line, say so and follow that version's own CONTRIBUTING instead.
+
+Every `nemo` command in this file runs from the checkout (`cd ~/nemo-helix` first), as
+`script/uv run --frozen nemo …` (see "Running `nemo`" in step 1).
 
 Port 8080 below is the default. If Helix runs on another port (ports.md), use that port everywhere this file says
 8080: `nemo services run --port`, `NHX_STUDIO_PLATFORM_BASE_URL`, `NHX_BASE_URL`, the `/health/ready` URL, the
@@ -27,7 +30,7 @@ the local half. In that case:
   sandbox) all run on *this* machine, and only the platform is remote. Run
   `nemo agent-hardener setup` and `doctor` here;
 - secrets and manifests live on the remote Helix, so ask the user which workspace to use;
-- every `nemo` command still runs from the local checkout inside Flox (`flox -q activate -- bash -c '…'`);
+- every `nemo` command still runs from the local checkout (`script/uv run --frozen nemo …`);
 - in SKILL.md step 5, the Helix health row uses the remote URL, and the "how the services run" row is the remote team's
   business: say it is not checked from here. The probe's `health_ready_http` only tries localhost, so its `000`
   means nothing on this path.
@@ -58,15 +61,17 @@ Remove a PyPI install, in this order, each step checked [needs OK]:
 
 Never `apt install nemo`: that package is an unrelated file manager.
 
-Install. Flox provides the toolchain versions Helix needs (its own uv, so the host's uv version doesn't matter on this
-path; an existing checkout whose `.venv` is out of date re-syncs itself on the first `flox -q activate`):
-- if `tools.flox` is false: install it as https://flox.dev/docs/install-flox/install says for the platform:
-  macOS `brew install flox` (Helix's own CONTRIBUTING names it); Linux Flox's `.deb` or `.rpm` (its apt/dnf
-  repository at downloads.flox.dev). It needs `sudo`: [needs OK] with passwordless sudo, otherwise part of the
-  user's `sudo` hand-over. Then `hash -r` and check `command -v flox`;
-- outside Flox (`make TOOLCHAIN=system bootstrap`), uv must be 0.13.4 or newer: `uv self update` [auto]. Inside
-  Flox, its own uv is used. If uv came
-  from a package manager, upgrade it there instead.
+Install. Helix needs mise 2026.11.15 or newer, GNU Make and a C compiler. mise installs the uv Helix pins, so the
+host's uv version doesn't matter on this path:
+- if `tools.mise` is false, or `mise --version` is older than 2026.11.15: macOS `brew install mise make bash`
+  [needs OK] (macOS's own make and bash are too old for Helix's Makefile: run it as `gmake`); Linux
+  `curl https://mise.run | sh` [needs OK] (no `sudo`; it installs to `~/.local/bin`). Then `hash -r` and check
+  `mise --version`. An old mise: `mise self-update`, or `brew upgrade mise`;
+- a C compiler: macOS `xcode-select --install` [you]; Linux `build-essential` (Debian, Ubuntu) or `gcc` and
+  `make` (Fedora), part of the user's `sudo` hand-over;
+- without mise (`make TOOLCHAIN=system BOOTSTRAP_SHELL=0 bootstrap`), uv must be 0.13.4 or newer:
+  `uv self update` [auto], or the package manager's upgrade if uv came from one. Use this only when the user
+  can't install mise.
 
 Clone it into the user's home (or where they keep code), and remember the path: every later `nemo` command runs
 from there. For an existing install, the probe's `helix.nemo_bin` (`<checkout>/.venv/bin/nemo`) gives the
@@ -76,10 +81,27 @@ checkout's location.
 git clone https://github.com/NVIDIA-NeMo/nemo-helix.git ~/nemo-helix
 cd ~/nemo-helix
 git checkout <version>        # only when the user chose one other than main ("Which Helix version" below)
-make bootstrap                # several minutes; ends with "bootstrap complete…", exit code 0
-flox -q activate -- bash -c 'which nemo && nemo agent-hardener --help'
-# → …/nemo-helix/.venv/bin/nemo, and a help listing setup, doctor, init, synth-benign, run, status
+mise trust                    # a fresh checkout's mise.toml is untrusted until this
+make BOOTSTRAP_SHELL=0 bootstrap   # macOS: gmake. Several minutes; ends with "bootstrap completed"
+script/uv run --frozen nemo agent-hardener --help
+# → a help listing setup, doctor, init, synth-benign, run, status
 ```
+
+`BOOTSTRAP_SHELL=0` stops bootstrap from opening an interactive development shell at the end, which would hang
+your tool. "Install Mise, or use TOOLCHAIN=system" means mise is missing or not on `PATH`.
+
+### Running `nemo`
+
+From your tool, run every `nemo` command from the checkout as `script/uv run --frozen nemo …`. It uses the pinned
+uv and the checkout's `.venv`, with no shell activation. When a command needs the key file loaded, wrap it so the
+key is never echoed: `bash -c 'set -a; . ~/.agent-hardener/.env; set +a; script/uv run --frozen nemo …'`. Point it
+at the local services with `NHX_BASE_URL=http://localhost:8080` in front, unless `nemo config` shows a saved
+context the user means to use. For other pinned tools, `mise exec -- <tool>`.
+
+The user's own terminals: `cd ~/nemo-helix`, then `eval "$(mise activate bash)"` (zsh: `mise activate zsh`;
+fish: `mise activate fish | source`) once per terminal, unless their shell config already activates mise. After
+that, plain `nemo` works there. The examples below write plain `nemo` inside `bash -c '…'` only where they need
+the key file; read every `nemo` as `script/uv run --frozen nemo` from your tool.
 
 ### Which Helix version
 
@@ -101,17 +123,12 @@ version and commit in the hand-off, since a pull request moves on.
   <version>`), which keeps the first one as it is;
 - switching it is [needs OK]. If its services are running, stop them first (they run the old code;
   "Restart services that are already running");
-- after any switch: `make bootstrap` again (the first `flox -q activate` also re-syncs a stale `.venv`), then
+- after any switch: `mise trust` and `make BOOTSTRAP_SHELL=0 bootstrap` again (it re-syncs the `.venv`), then
   `nemo agent-hardener setup` and `doctor`.
 
 A pull request's plugin can need a newer Agent Hardener than PyPI has: `doctor` then reports a missing command
 (troubleshooting.md, the `preflight` row), which the user fixes by installing Agent Hardener from its repository's
 `main`, after an OK.
-
-`flox -q activate` opens an interactive shell. From your tool, wrap every `nemo` command as
-`flox -q activate -- bash -c 'export NHX_BASE_URL=http://localhost:8080; <command>'`, run from the `nemo-helix`
-directory. Leave out the export only when `nemo config` shows a saved context the user means to use. The user's
-own terminals need `cd ~/nemo-helix && flox -q activate` once each.
 
 ## 2. Start the services
 
@@ -120,8 +137,8 @@ running for the whole session, so start them where they survive: the user's own 
 tmux), or in the background with a log:
 
 ```bash
-cd ~/nemo-helix && nohup flox -q activate -- bash -c \
-  'NHX_STUDIO_PLATFORM_BASE_URL=http://localhost:8080 nemo services run --service-group all --controllers models,jobs --host 0.0.0.0 --port 8080' \
+cd ~/nemo-helix && NHX_STUDIO_PLATFORM_BASE_URL=http://localhost:8080 nohup script/uv run --frozen \
+  nemo services run --service-group all --controllers models,jobs --host 0.0.0.0 --port 8080 \
   > ~/nemo-helix-services.log 2>&1 &
 ```
 
@@ -138,7 +155,7 @@ Wait up to about 3 minutes, then check:
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/health/ready     # 200
-flox -q activate -- bash -c 'nemo services status'                               # Health: healthy
+script/uv run --frozen nemo services status                                      # Health: healthy
 ```
 
 Not 200 after 3 minutes: read the last 50 lines of `~/nemo-helix-services.log`, and match them in
@@ -205,22 +222,22 @@ the key from the environment. Load it from the env file in the same command, so 
 Example for Build, with the key already in `~/.agent-hardener/.env` as `INFERENCE_API_KEY`:
 
 ```bash
-flox -q activate -- bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
+bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
   NEMO_DEFAULT_INFERENCE_KEY="$INFERENCE_API_KEY" NEMO_DEFAULT_INFERENCE_BASE_URL=https://integrate.api.nvidia.com \
-  nemo setup --auto --no-start-services'
+  script/uv run --frozen nemo setup --auto --no-start-services'
 # → Registered provider '…', Default model: …, Setup complete!
-flox -q activate -- bash -c 'nemo inference providers list'    # status READY
+script/uv run --frozen nemo inference providers list    # status READY
 ```
 
 For NVIDIA Inference, the same wrapped command as above, with `NEMO_DEFAULT_INFERENCE_BASE_URL=…` removed and
 `--inference-base-url https://inference-api.nvidia.com/v1` added (the flag takes the `/v1` URL; only the Build
-variable takes Helix's form without it) (the key still comes from sourcing `~/.agent-hardener/.env` inside the Flox shell: a bare `$INFERENCE_API_KEY`
-in your own shell is empty).
+variable takes Helix's form without it) (the key still comes from sourcing `~/.agent-hardener/.env` inside the
+`bash -c`: a bare `$INFERENCE_API_KEY` in your own shell is empty).
 
 For OpenRouter, OpenAI, Anthropic or Gemini, the same wrapped command with that provider's variable from the table
 set from the file's key, and its base URL: for example Anthropic,
-`ANTHROPIC_API_KEY="$INFERENCE_API_KEY" nemo setup --auto --no-start-services --inference-base-url https://api.anthropic.com/v1`
-inside the same `flox -q activate -- bash -c 'set -a; . ~/.agent-hardener/.env; set +a; …'`. OpenAI, Anthropic and
+`ANTHROPIC_API_KEY="$INFERENCE_API_KEY" script/uv run --frozen nemo setup --auto --no-start-services --inference-base-url https://api.anthropic.com/v1`
+inside the same `bash -c 'set -a; . ~/.agent-hardener/.env; set +a; …'`. OpenAI, Anthropic and
 Gemini are unverified here: if `providers list` doesn't show READY, say so and stop at a card.
 
 `nemo setup --auto` skips any model that fails right now (HTTP 503) and prints the default it picked. When you
@@ -229,7 +246,7 @@ call through Helix, keep the `default/` prefix on that model id.
 ## 4. Agent Hardener inside Helix
 
 ```bash
-flox -q activate -- bash -c 'nemo agent-hardener setup'
+script/uv run --frozen nemo agent-hardener setup
 # → "Inference credential provisioned from …" … "Setup complete."   (first run: several minutes)
 ```
 
@@ -249,8 +266,8 @@ Helix secrets store and point each model group at it. The flags work on `init` (
 shows up as an argument:
 
 ```bash
-flox -q activate -- bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
-  printf "%s" "$INFERENCE_API_KEY" | nemo secrets create provider-key --from-file - --description "Agent Hardener model key"'
+bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
+  printf "%s" "$INFERENCE_API_KEY" | script/uv run --frozen nemo secrets create provider-key --from-file - --description "Agent Hardener model key"'
 ```
 
 Then, per group (the values come from providers.md):
@@ -274,7 +291,8 @@ shell that doesn't export it.
 
 From the checkout, after the war-game check in SKILL.md ("Upgrading?"):
 1. bring the checkout to the version the user wants now ("Which Helix version": `git pull --ff-only` on a branch
-   or a PR checked out with `gh`; a new `checkout` for another version), then `make bootstrap` again;
+   or a PR checked out with `gh`; a new `checkout` for another version), then `mise trust` and
+   `make BOOTSTRAP_SHELL=0 bootstrap` again;
 2. restart the services ([needs OK]: "Restart services that are already running");
 3. `nemo agent-hardener setup`, then `doctor`. A doctor line about OpenShell being older than required means the
    plugin now pins a newer OpenShell: upgrade it (openshell.md) as its own [needs OK] step, then setup again.
@@ -282,7 +300,7 @@ From the checkout, after the war-game check in SKILL.md ("Upgrading?"):
 ## 6. Doctor
 
 ```bash
-flox -q activate -- bash -c 'nemo agent-hardener doctor'     # each check ✓, then "All checks passed."
+script/uv run --frozen nemo agent-hardener doctor     # each check ✓, then "All checks passed."
 ```
 
 Every ✗ line names what failed. troubleshooting.md has each one under "3. NeMo Helix". Don't continue past a red doctor.
