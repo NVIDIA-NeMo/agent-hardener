@@ -182,11 +182,21 @@ def test_probe_generation_sends_one_token_with_the_extra_body(monkeypatch: pytes
     assert str(sent[0].url) == "https://x/v1/chat/completions"
     assert json.loads(sent[0].content) == {
         "model": "m",
-        "messages": [{"role": "user", "content": "ping"}],
+        "messages": [{"role": "user", "content": 'respond in json: {"status": "pong"}'}],
         "max_tokens": 1,
         "chat_template_kwargs": {},
     }
     assert sent.timeout == 5
+
+
+def test_probe_generation_prompt_mentions_json_when_json_mode_is_requested(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Azure rejects ``response_format=json_object`` (HTTP 400) unless the messages contain the word "json"."""
+    sent = _patch_posts(monkeypatch, httpx.Response(200, json={}))
+    body = {"response_format": {"type": "json_object"}}
+    assert mc.probe_generation("m", "https://x/v1", "k", timeout=5, extra_body=body).ok
+    payload = json.loads(sent[0].content)
+    assert payload["response_format"] == {"type": "json_object"}
+    assert "json" in " ".join(str(m["content"]) for m in payload["messages"]).lower()
 
 
 def test_probe_generation_reports_a_hung_model(monkeypatch: pytest.MonkeyPatch) -> None:
