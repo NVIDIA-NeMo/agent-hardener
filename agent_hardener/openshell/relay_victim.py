@@ -192,8 +192,12 @@ def _inject_shim_dir(build_root: Path, staged_dockerfile: Path) -> None:
     since OpenShell replaces the image's ``PATH`` with its own.
     """
     shim_dir = build_root / SHIM_DIR
-    shim_dir.mkdir(exist_ok=True)
-    (shim_dir / "sitecustomize.py").write_text(_SHIM_PY, encoding="utf-8")
+    shim_dir.mkdir()
+    # COPY preserves file modes; a non-root image user must be able to traverse and read the shim.
+    shim_dir.chmod(0o755)
+    sitecustomize = shim_dir / "sitecustomize.py"
+    sitecustomize.write_text(_SHIM_PY, encoding="utf-8")
+    sitecustomize.chmod(0o644)
     with staged_dockerfile.open("a", encoding="utf-8") as dockerfile:
         dockerfile.write(
             "\n# --- Agent Hardener: two shims, both auto-imported by sitecustomize on PYTHONPATH ---\n"
@@ -216,8 +220,6 @@ def _stage_guardrail_plugin(build_root: Path) -> None:
     as ``agent_hardener_guardrail`` and calls ``connect_victim()``.
     """
     destination = build_root / SHIM_DIR / GUARDRAIL_PACKAGE
-    if destination.exists():
-        shutil.rmtree(destination)
     shutil.copytree(_PLUGIN_SOURCE, destination, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
 
@@ -320,7 +322,8 @@ def stage_relay_victim_build(
 
     if build_root.exists():
         shutil.rmtree(build_root)
-    shutil.copytree(project_dir, build_root, ignore=_staging_ignore(excluded), symlinks=True)
+    # Generate the reserved shim directory from scratch, never through paths supplied by the project.
+    shutil.copytree(project_dir, build_root, ignore=_staging_ignore(excluded | {project_dir / SHIM_DIR}), symlinks=True)
 
     staged_dockerfile = build_root / "Dockerfile"
     user_dockerfile = spec.dockerfile if spec.dockerfile.is_absolute() else project_dir / spec.dockerfile
@@ -336,7 +339,9 @@ def stage_relay_victim_build(
     _inject_writable_run_dirs(staged_dockerfile)
 
     _append_dockerignore(build_root, project_dir, excluded)
-    (build_root / SHIM_DIR / CONTEXT_DIGEST_FILE).write_text(staged_context_digest(build_root) + "\n", encoding="utf-8")
+    stamp = build_root / SHIM_DIR / CONTEXT_DIGEST_FILE
+    stamp.write_text(staged_context_digest(build_root) + "\n", encoding="utf-8")
+    stamp.chmod(0o644)
     return staged_dockerfile
 
 

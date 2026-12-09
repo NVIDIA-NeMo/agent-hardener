@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 import subprocess
 from pathlib import Path
 
@@ -128,6 +130,29 @@ def test_stage_copies_project_dockerfile_and_injects_shim(tmp_path: Path) -> Non
     assert "COPY openshell-shims/ /app/openshell-shims/" in staged_text
     shim = (build / "openshell-shims" / "sitecustomize.py").read_text(encoding="utf-8")
     assert 'kw.setdefault("trust_env", True)' in shim
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_stage_public_shims_under_private_umask(tmp_path: Path) -> None:
+    previous = os.umask(0o077)
+    try:
+        project = _make_project(tmp_path)
+        original = project / "openshell-shims"
+        original.mkdir()
+        (original / "private.txt").write_text("placeholder", encoding="utf-8")
+        spec = RelayVictimSpec(project_dir=project, dockerfile="Dockerfile.byo", victim_binaries=["/app/**"])
+        build = tmp_path / "build"
+        stage_relay_victim_build(spec, tmp_path, build)
+    finally:
+        os.umask(previous)
+
+    shim = build / "openshell-shims"
+    assert stat.S_IMODE(shim.stat().st_mode) == 0o755
+    for name in ("sitecustomize.py", "context_digest"):
+        assert stat.S_IMODE((shim / name).stat().st_mode) == 0o644
+    assert not (shim / "private.txt").exists()
+    assert stat.S_IMODE(original.stat().st_mode) == stat.S_IMODE(build.stat().st_mode) == 0o700
+    assert stat.S_IMODE((build / "pyproject.toml").stat().st_mode) == 0o600
 
 
 def _stage_with_dockerfile(tmp_path: Path, dockerfile: str) -> str:
