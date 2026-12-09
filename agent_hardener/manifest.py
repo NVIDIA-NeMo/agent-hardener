@@ -367,6 +367,22 @@ def _default_validators(port: int, garak: GarakSettings) -> tuple[list[dict[str,
     return attack, benign
 
 
+def _secrets_file_path(agent: AgentSpec, manifest_dir: Path | None) -> str:
+    """Anchor a relative ``secrets_file`` so it does not depend on the process cwd.
+
+    The file beside the manifest wins. When it is absent and the agent's project has one, use that:
+    an exported or hand-edited manifest often lives apart from the project whose ``.env`` it means.
+    """
+    env_file = agent.secrets_file
+    if manifest_dir is None or not env_file or Path(env_file).is_absolute():
+        return env_file
+    beside_manifest = manifest_dir / env_file
+    in_project = manifest_dir / agent.project_dir / env_file
+    if not beside_manifest.is_file() and in_project.is_file():
+        return str(in_project.resolve())
+    return str(beside_manifest)
+
+
 def expand(
     manifest: AgentManifest,
     base_dir: str | Path | None = None,
@@ -382,10 +398,7 @@ def expand(
     """
     agent = manifest.agent
     manifest_dir = Path(base_dir).resolve() if base_dir is not None else None
-    # The provider reads from the process cwd, which need not be the manifest directory.
-    env_file = agent.secrets_file
-    if manifest_dir is not None and env_file:
-        env_file = str(manifest_dir / env_file)
+    env_file = _secrets_file_path(agent, manifest_dir)
     garak = manifest.garak or GarakSettings()
     attack_validators, benign_validators = _default_validators(agent.port, garak)
     # The guardrails defender needs the source workflow path to base its candidate on.
