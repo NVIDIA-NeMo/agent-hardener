@@ -180,7 +180,8 @@ nemo agent-hardener status --limit 5        # the run, and its state
 ```
 
 A run takes about 20 to 40 minutes for the bundled examples: it builds the image, starts the agent in the
-sandbox, then attacks, defends and validates. Run it in the background and keep the user posted. Don't start the
+sandbox, then attacks, defends and validates. Run it in the background and keep the user informed as
+[during-the-run.md](during-the-run.md) describes. Don't start the
 agent yourself: Agent Hardener runs its own sandboxed copy and forwards it to port 8000, which must be free. One
 war-game per host: every agent binds 8000, so wait, or pass `--port`.
 

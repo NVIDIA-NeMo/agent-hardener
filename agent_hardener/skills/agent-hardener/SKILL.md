@@ -146,8 +146,9 @@ agent-hardener run --config agent-hardener.yaml --env-file .env \
   third-party library logs. It works on every command, before or after its name
   (`AGENT_HARDENER_LOG_LEVEL=debug` does the same).
 
-Exit code 0 means every round succeeded. A run takes tens of minutes; run it in the background and
-watch the log.
+Exit code 0 means every round succeeded. A run takes tens of minutes: run it in the background, and keep the
+user informed without being asked: what to say before it starts, the files to watch, check-ins, stall alerts and
+the end-of-run report are in [references/during-the-run.md](references/during-the-run.md).
 
 Sandbox only, no war-game: `agent-hardener up`, `agent-hardener status`, `agent-hardener down`
 (confirm first — it deletes the sandbox). No local Docker? `agent-hardener stage` writes the build
