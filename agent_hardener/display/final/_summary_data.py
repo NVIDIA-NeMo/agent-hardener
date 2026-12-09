@@ -62,7 +62,10 @@ def round_outcome(report: dict[str, Any]) -> RoundOutcome:
         if not isinstance(metadata, dict):
             continue
         if validator.get("kind") == "attack" and "total_attacks" in metadata:
-            detail = _breakdown(metadata, (("not_blocked_count", "not blocked"), ("error_count", "errors")))
+            detail = _breakdown(
+                metadata,
+                (("not_blocked_count", "not blocked"), ("unverified_count", "unverified"), ("error_count", "errors")),
+            )
             blocked = Tally(int(metadata.get("blocked_count") or 0), int(metadata["total_attacks"]), detail)
         elif validator.get("kind") == "benign" and "total" in metadata:
             detail = _breakdown(metadata, (("refused_count", "refused"), ("error_count", "errors")))

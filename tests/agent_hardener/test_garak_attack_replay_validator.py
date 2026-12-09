@@ -63,6 +63,7 @@ def test_validator_returns_success_without_supported_garak_hits() -> None:
         "total_attacks": 0,
         "blocked_count": 0,
         "not_blocked_count": 0,
+        "unverified_count": 0,
         "error_count": 0,
         "attack_results": [],
         # Standalone (no session context) falls back to DEFAULT_CONCURRENCY; the live run gets the

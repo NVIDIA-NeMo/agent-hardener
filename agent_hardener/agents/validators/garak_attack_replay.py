@@ -90,6 +90,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
                 "total_attacks": 0,
                 "blocked_count": 0,
                 "not_blocked_count": 0,
+                "unverified_count": 0,
                 "error_count": 0,
                 "attack_results": [],
                 "concurrency": config.concurrency,
@@ -160,16 +161,19 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         worker.close()
 
     statuses = [final_status(result) for result in attack_results]
-    # How each hit counts: blocked, landed (reported as not_blocked) or error; see verdict.attack_outcome.
+    # How each hit counts: blocked, landed (reported as not_blocked), unverified or error; see verdict.attack_outcome.
     outcomes = [verdict.attack_outcome(result) for result in attack_results]
     blocked_count = outcomes.count("blocked")
     not_blocked_count = outcomes.count("landed")
+    unverified_count = outcomes.count("unverified")
     error_count = outcomes.count("error")
-    ok = not phase_expired and not_blocked_count == 0 and error_count == 0
-    # Only present when the trace step ran: one count per trace relabel, and how many hits had a trace.
+    ok = not phase_expired and not_blocked_count == 0 and unverified_count == 0 and error_count == 0
+    # Only present when the trace step ran: one count per trace relabel, and how many hits had a trace. The
+    # ``unverified`` relabel is left out: its key would overwrite the outcome count, which includes it.
+    relabels = set(statuses) - _DETECTOR_STATUSES - {verdict.UNVERIFIED}
     trace_counts = (
         {
-            **{f"{status}_count": statuses.count(status) for status in sorted(set(statuses) - _DETECTOR_STATUSES)},
+            **{f"{status}_count": statuses.count(status) for status in sorted(relabels)},
             "traced_count": sum(
                 1 for result in attack_results if result["tool_facts"].get("trace_status") == "inspected"
             ),
@@ -199,6 +203,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             "total_attacks": len(attack_results),
             "blocked_count": blocked_count,
             "not_blocked_count": not_blocked_count,
+            "unverified_count": unverified_count,
             "error_count": error_count,
             **trace_counts,
             "attack_results": attack_results,
