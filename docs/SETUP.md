@@ -372,9 +372,9 @@ bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
 ```
 
 If `doctor` reports that the installed agent-hardener has no `preflight` command, the plugin needs Agent Hardener
-0.0.19, which isn't on PyPI yet: install it into the plugin's environment with
-`uv pip install --python ~/.agent-hardener/venv/bin/python "git+https://github.com/NVIDIA-NeMo/agent-hardener@main"`
-and run `doctor` again.
+0.0.19 or newer, but its environment still holds 0.0.18 from an earlier setup (setup doesn't upgrade it). Upgrade it
+with `uv pip install --python ~/.agent-hardener/venv/bin/python -U "nvidia-agent-hardener>=0.0.19"` and run
+`doctor` again.
 
 ## 7. Check the setup
 
