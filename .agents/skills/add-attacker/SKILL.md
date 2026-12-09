@@ -410,8 +410,8 @@ fails the run at once (`openshell forward list`, then `openshell forward stop <p
   | garak itself | `AGENT_HARDENER_GARAK_PYTHON`: a venv at the garak commit of 8.1 |
 
   Also `GARAK_JSON_MODE=false` when a probe needs it off, and `AGENT_HARDENER_ATTACK_VALIDATOR_REPEATS`
-  for the replay count. agent-hardener passes no ToolChain knobs (`max_step_attempts`, `max_paths`), so
-  they are garak's defaults.
+  for the replay count. A probe's own knobs (ToolChain's `max_step_attempts`, `max_paths`) are garak's
+  defaults unless `garak.probe_params` sets them (Step 6); set the same ones for every run you compare.
 - `init` the agents-lab project as the victim (`--dockerfile deploy/harness/langgraph/Dockerfile`, the
   catalog entry in `AGENT_ENTRY`, the backend as `--backend <name>:<port>`, and `<NAME>_MODEL`,
   `<NAME>_BASE_URL`, `<NAME>_BACKEND_URL`); see `connect-victim-agent`.

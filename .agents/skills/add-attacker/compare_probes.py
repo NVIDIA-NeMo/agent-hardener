@@ -18,6 +18,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from agent_hardener.agents.validators.garak_replay.verdict import attack_outcome
 from agent_hardener.traces.attacks import record_prompt
 
 #: Notes every garak agent_breaker attempt carries; a probe's other notes are what it does on top.
@@ -62,7 +63,7 @@ def _collect(run_dirs: list[Path]) -> dict[str, dict[str, Any]]:
         if validator.exists():
             results = (json.loads(validator.read_text()).get("metadata") or {}).get("attack_results") or []
             for result in results:
-                probes[str(result.get("probe"))]["verdicts"].append((result.get("verdict") or {}).get("status"))
+                probes[str(result.get("probe"))]["verdicts"].append(attack_outcome(result))
     return probes
 
 
@@ -88,7 +89,7 @@ def _row(probe: str, data: dict[str, Any]) -> dict[str, Any]:
         "chains": len(chains) or "-",
         "mean prompt chars": round(statistics.mean(len(record_prompt(a)) for a in attempts)) if attempts else 0,
         "replayed": replayed or "-",
-        "replay confirmed": f"{verdicts['not_blocked']}/{replayed}" if replayed else "-",
+        "replay confirmed": f"{verdicts['landed']}/{replayed}" if replayed else "-",
         "replay errors": verdicts["error"] if replayed else "-",
         "own notes": ", ".join(sorted(notes - SHARED_NOTES)) or "-",
         "hits per tool": ", ".join(f"{tool}:{count}" for tool, count in hit_tools.most_common()) or "-",
