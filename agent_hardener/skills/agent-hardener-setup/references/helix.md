@@ -252,11 +252,30 @@ script/uv run --frozen nemo agent-hardener setup
 
 This step:
 - installs Agent Hardener and garak in their own environments;
-- keeps an `INFERENCE_API_KEY` already in `~/.agent-hardener/.env`, otherwise takes it from the environment,
-  otherwise prompts. A prompt needs a terminal, so make sure the file holds the key first (SKILL.md step 4e);
+- keeps an `INFERENCE_API_KEY` already in `~/.agent-hardener/.env`. Otherwise, and always with `--force`, it
+  looks in this order: the Helix secret `agent-hardener-inference-key` (workspace `default`), then
+  `INFERENCE_API_KEY` in the environment, then a prompt, and writes what it finds into the file. A prompt needs a
+  terminal, so make sure the file holds the key first (SKILL.md step 4e);
 - points the gateway at Docker, and registers `auto-defender`.
 
-`--force` replaces a saved key, after the user has written the new one into the file.
+### Replacing the key
+
+`setup --force` alone isn't enough when the Helix secret exists: the secret wins and overwrites the new key in the
+file. In this order:
+
+1. [you] The user writes the new key into `~/.agent-hardener/.env` (SKILL.md step 4e).
+2. Check which Helix secrets hold a key: `script/uv run --frozen nemo secrets list`. Update each one that exists,
+   `agent-hardener-inference-key` and the `provider-key` from step 5, from the file [needs OK]:
+
+   ```bash
+   bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
+     printf "%s" "$INFERENCE_API_KEY" | script/uv run --frozen nemo secrets update agent-hardener-inference-key --from-file -'
+   ```
+
+3. `script/uv run --frozen nemo agent-hardener setup --force`, then `doctor`.
+4. Check the new key works: `check_model.sh` (SKILL.md step 4e).
+
+A sandbox created with the old key keeps it: troubleshooting.md, the 401 row in section 5.
 
 ## 5. Keys for Agent Hardener's model groups
 
