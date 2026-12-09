@@ -12,6 +12,7 @@ from __future__ import annotations
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
+from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.events import EventType
 from agent_hardener.models import VictimControlResult
 from agent_hardener.runtime.adapters import openshell_policy_patch, relay_guardrail_patch
@@ -70,7 +71,7 @@ class DeployStage:
             )
 
         guardrails = relay_guardrail_patch(policy_patches)
-        if guardrails:
+        if guardrails and ok:
             recorder.emit(
                 EventType.RELAY_POLICY_UPLOAD,
                 iteration=ctx.iteration,
@@ -89,6 +90,8 @@ class DeployStage:
 
         steps = [entry["step"] for entry in results]
         summary = f"deployed: {', '.join(steps)}" if steps else "no defender changes to deploy"
+        if not ok:
+            summary = f"victim deployment failed: {steps[-1]}"
         victim_control = VictimControlResult(
             ok=ok,
             summary=summary,
@@ -112,6 +115,9 @@ class DeployStage:
         if ctx.iteration_dir is not None:
             ctx.store.write_component(ctx.iteration_dir, "victim_control", "result", victim_control)
             self._snapshot_deployed_victim(ctx.store, ctx.iteration_dir, ctx.run_dir)
+        if not ok:
+            # Persist the failed step's output first, but never hand an unverified service to the next stage.
+            raise VictimUnavailableError(summary, remediation="Inspect the failed step in the victim_control result.")
         return victim_control
 
     def _snapshot_deployed_victim(self, store: RoundStore, iteration_dir: Path, run_dir: Path | None) -> None:
