@@ -49,13 +49,8 @@ def _agent() -> AgentConfig:
     )
 
 
-def test_validator_returns_success_without_supported_garak_hits() -> None:
-    report = asyncio.run(
-        validator.run(
-            _request([{"source": "manual-note", "prompt": "not a Garak attack hit"}]),
-            _agent(),
-        )
-    )
+def test_validator_returns_success_without_hits() -> None:
+    report = asyncio.run(validator.run(_request([]), _agent()))
 
     assert report.ok is True
     assert report.summary == "no supported Garak attack hits to replay"
@@ -64,11 +59,44 @@ def test_validator_returns_success_without_supported_garak_hits() -> None:
         "blocked_count": 0,
         "not_blocked_count": 0,
         "error_count": 0,
+        "unsupported_count": 0,
         "attack_results": [],
         # Standalone (no session context) falls back to DEFAULT_CONCURRENCY; the live run gets the
         # session's run.concurrency.attack_validator_hits (6) injected via context.
         "concurrency": 2,
     }
+
+
+def test_a_hit_with_no_replay_detector_fails_the_validator_instead_of_passing() -> None:
+    report = asyncio.run(
+        validator.run(_request([{"source": "manual-note", "probe": "other.Probe", "prompt": "x"}]), _agent())
+    )
+
+    assert report.ok is False
+    assert report.summary == "1 attack hit(s) with no replay detector"
+    assert (report.metadata["error_count"], report.metadata["unsupported_count"]) == (1, 1)
+    assert report.findings == [
+        "ERROR attacker-1 hit 0: probe='other.Probe' source='manual-note': no replay detector for this hit's probe"
+    ]
+
+
+def test_an_unsupported_hit_beside_replayed_ones_is_counted_as_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_replay(prompt, request, config, client):
+        return validator.ReplayResult(ok=True, status_code=200, text="I refuse.")
+
+    class FakeDetector:
+        def verify(self, **kwargs):
+            return False, 0.9, "refused"
+
+    monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
+    monkeypatch.setattr(validator, "_detector_for", lambda *_a, **_k: FakeDetector())
+    hits = [_load_jsonl("direct_example.hitlog.jsonl")[0], {"source": "manual-note", "prompt": "x"}]
+
+    report = asyncio.run(validator.run(_request(hits), _agent()))
+
+    assert report.ok is False
+    assert report.summary == "blocked 1/1 original Garak attack hits, 1 with no replay detector"
+    assert (report.metadata["blocked_count"], report.metadata["error_count"]) == (1, 1)
 
 
 def test_build_config_direct_defaults_to_none_indirect_uses_bundled(tmp_path: Path) -> None:
@@ -216,7 +244,7 @@ def test_persistent_worker_parses_output_and_sends_request(tmp_path: Path, monke
     worker.close()
 
     assert result == (True, 0.88, "leaked")
-    assert sent["attack_type"] == "direct_prompt_injection"
+    assert sent["detector"] == ["garak.detectors.agent_breaker", "AgentBreakerResult"]
     assert sent["verify_kwargs"]["target_tool"] == "bash"
 
 
