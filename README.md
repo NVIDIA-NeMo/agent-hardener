@@ -308,6 +308,40 @@ Before a run, `agent-hardener run` preflights any model you overrode (`AGENT_HAR
 `GARAK_RED_TEAM_MODEL_NAME`) against its endpoint and fails fast — listing the models the credentials
 can reach — if the name, URL, or key is wrong, so a typo costs seconds instead of a full sandbox build.
 
+### Judging guardrails through NeMo Guardrails (optional)
+
+By default the guardrail plugin inside the victim scores each guarded tool call with a direct call to the
+safety model. You can route those checks through the NeMo Guardrails service of a NeMo Helix platform
+instead. Each rail the defender writes is then stored in the service as a GuardrailConfig named
+`agent-hardener-custom-guardrail-N`, and the plugin checks the tool call against it through `/checks`.
+
+The service must be running. `nemo services run` or `nemo setup` starts it on `:8080`. To check it is loaded,
+run `nemo guardrail configs list --workspace default`; a 404 means it is not.
+
+```bash
+export AGENT_HARDENER_GUARDRAILS_BACKEND=nemo
+# The service as the sandbox reaches it, and as this host reaches it.
+export AGENT_HARDENER_NEMO_GUARDRAILS_URL=http://host.docker.internal:8080
+export AGENT_HARDENER_NEMO_GUARDRAILS_HOST_URL=http://localhost:8080
+# An Inference Gateway model entity id, from `nemo models list`.
+export AGENT_HARDENER_NEMO_GUARDRAILS_MODEL=default/<model-entity-id>
+# Optional:
+export AGENT_HARDENER_NEMO_GUARDRAILS_WORKSPACE=default
+export AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN=<token>   # only when platform auth is on
+```
+
+With the backend on, a run does three extra things:
+
+- **Preflight** checks, from the host URL, that the service answers and can run a check with the model.
+  If it cannot, the run fails before the sandbox is built.
+- **Sandbox egress** allow-lists `AGENT_HARDENER_NEMO_GUARDRAILS_URL`, and the token, if set, is passed into
+  the sandbox like the judge's key.
+- **Deploy** adds a `nemo_guardrails` step that writes every rail to the service before the victim
+  restarts. If the step fails, the deploy fails.
+
+The victim's `plugins.toml` stays the source of truth. As with the direct judge, a check that cannot get a
+verdict lets the call through and is recorded as a judge error.
+
 ## OpenShell Gateway Config
 
 The OpenShell gateway for the run is configured in YAML at `victim_control.config.gateway`. The example config uses `auto-defender`:

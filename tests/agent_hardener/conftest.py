@@ -55,6 +55,12 @@ def _offline_model_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _direct_guardrail_judge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep a shell's ``AGENT_HARDENER_GUARDRAILS_BACKEND=nemo`` from sending tests to a guardrails service."""
+    monkeypatch.delenv("AGENT_HARDENER_GUARDRAILS_BACKEND", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _offline_host_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the pre-run host check off this machine: CLI tests would otherwise need openshell, Docker and garak."""
     monkeypatch.setattr(preflight_run, "preflight_host", lambda _session, **_options: None)

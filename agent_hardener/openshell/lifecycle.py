@@ -498,13 +498,13 @@ class OpenShellLifecycle(PollingMixin, VictimMixin, ForwardMixin):
             return exported
         profile = yaml.safe_load(exported.output) or {}
         declared = {name for entry in profile.get("credentials", []) for name in entry.get("env_vars", [])}
-        if not set(judge_credentials()).issubset(declared):
+        if missing := sorted(set(judge_credentials()) - declared):
             return OpenShellCommandResult(
                 ok=False,
                 command=exported.command,
                 output=(
                     f"Provider profile {self.config.provider_type!r} cannot carry the safety judge credential. "
-                    "Declare AGENT_HARDENER_SAFETY_API_KEY in the profile, or use the generic provider "
+                    f"Declare {', '.join(missing)} in the profile, or use the generic provider "
                     "with explicit victim credential names or an env file."
                 ),
             )

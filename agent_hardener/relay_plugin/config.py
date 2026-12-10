@@ -58,7 +58,7 @@ def judge_endpoint() -> str:
 
 def judge_api_key_env() -> str:
     """Keep the judge's resolved key separate from the victim's own inference credential."""
-    return SAFETY_API_KEY_ENV if judge_credentials() else DEFAULT_JUDGE_API_KEY_ENV
+    return SAFETY_API_KEY_ENV if judge_api_key() else DEFAULT_JUDGE_API_KEY_ENV
 
 
 def judge_api_key() -> str | None:
@@ -67,9 +67,15 @@ def judge_api_key() -> str | None:
 
 
 def judge_credentials() -> dict[str, str]:
-    """Forward the explicit or inherited judge key under its own sandbox credential name."""
-    value = judge_api_key()
-    return {SAFETY_API_KEY_ENV: value} if value else {}
+    """The judge's credentials for the sandbox, each under its own name.
+
+    The explicit or inherited judge key, plus, with the NeMo Guardrails backend on, the service's bearer
+    token: the plugin checks tool calls from inside the victim, so a platform with auth on needs it there.
+    """
+    credentials = {SAFETY_API_KEY_ENV: value} if (value := judge_api_key()) else {}
+    if nemo_guardrails_enabled() and (token := os.environ.get(NEMO_GUARDRAILS_TOKEN_ENV)):
+        credentials[NEMO_GUARDRAILS_TOKEN_ENV] = token
+    return credentials
 
 
 #: Judge scores at or above this refuse. One value for the rail the defender deploys and for the
