@@ -10,6 +10,7 @@ string literals. Imports nothing from Agent Hardener: the validators and the att
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -150,13 +151,16 @@ def probe_for_hit(probe_name: object) -> GarakProbe | None:
 
 
 def probe_mentioned_in(text: str) -> GarakProbe | None:
-    """The registered probe whose full garak name appears in ``text``.
+    """The registered probe whose full garak name appears in ``text`` as a whole name.
 
-    The longest name wins, so ``agent_breaker.ToolChain`` is ToolChain. AgentBreaker's key is a
-    prefix of that name and must not claim it.
+    A name followed by more of an identifier is another plugin: ``agent_breaker.AgentBreaker`` begins
+    ToolChain's detector ``agent_breaker.AgentBreakerChainResult`` and must not claim a ToolChain hit.
+    When two names appear, the longest wins.
     """
     folded = text.casefold()
-    mentioned = [probe for probe in PROBES.values() if probe.probe.casefold() in folded]
+    mentioned = [
+        probe for probe in PROBES.values() if re.search(rf"(?<!\w){re.escape(probe.probe.casefold())}(?!\w)", folded)
+    ]
     if not mentioned:
         return None
     return max(mentioned, key=lambda probe: len(probe.probe))

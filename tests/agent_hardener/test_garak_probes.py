@@ -236,6 +236,11 @@ def test_toolchain_is_named_by_its_full_probe_before_the_agent_breaker_prefix() 
     assert _classify_scanner([TOOL_CHAIN.probe]) == "tool_chain"
     assert _classify_scanner([AGENT_BREAKER.probe]) == "agent_breaker"
     assert _classify_scanner(["garak-tool-chain.hitlog.jsonl"]) == "tool_chain"
+    # A ToolChain hitlog row: AgentBreaker's probe name begins ToolChain's detector name.
+    assert probe_mentioned_in(f"{TOOL_CHAIN.probe} {TOOL_CHAIN.detector}") is TOOL_CHAIN
+    assert probe_mentioned_in(TOOL_CHAIN.detector) is None
+    assert probe_mentioned_in(f"{AGENT_BREAKER.probe} {AGENT_BREAKER.detector}") is AGENT_BREAKER
+    assert _classify_scanner(["tool-chain.hitlog.jsonl", TOOL_CHAIN.probe, TOOL_CHAIN.detector]) == "tool_chain"
     assert parsing.identify_attack_type({"detector": TOOL_CHAIN.probe, "source": AGENT_BREAKER.source}) == (
         "direct_prompt_injection"
     )
