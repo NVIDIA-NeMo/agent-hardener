@@ -63,6 +63,18 @@ def resolve_garak_python() -> str:
     return override if override else str(default_garak_python())
 
 
+def require_garak_python() -> str:
+    """:func:`resolve_garak_python`, or :class:`~agent_hardener.errors.ConfigError` when it does not exist."""
+    garak_python = resolve_garak_python()
+    if not Path(garak_python).exists():
+        raise ConfigError(
+            f"garak interpreter not found at {garak_python}.",
+            remediation=f"Run `agent-hardener setup` to provision the garak venv, or set ${GARAK_PYTHON_ENVVAR} "
+            "to an existing interpreter that has garak installed.",
+        )
+    return garak_python
+
+
 def resolve_garak_venv_dir() -> Path:
     """The garak venv directory to provision — the parent of ``resolve_garak_python()``'s ``bin/``."""
     return Path(resolve_garak_python()).parent.parent
@@ -139,6 +151,20 @@ def garak_subprocess_env() -> dict[str, str]:
     for var in GARAK_REQUIRED_API_KEYS:
         env.setdefault(var, "NOT_SET")
     return env
+
+
+def garak_user_data_dir(env: dict[str, str]) -> Path:
+    """The user data directory a garak process run with ``env`` searches before its bundled data.
+
+    garak opens a probe's data file (such as AgentBreaker's ``agent_config_file``) only by a path relative to
+    this directory or to its package's ``data``, so a file agent-hardener hands it has to be written here.
+    Mirrors ``xdg_base_dirs.xdg_data_home``: ``XDG_DATA_HOME`` when it is absolute, else ``~/.local/share``.
+    """
+    xdg = env.get("XDG_DATA_HOME", "")
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path(env.get("HOME") or Path.home()) / ".local/share"
+    data_dir = base / "garak" / "data"
+    assert data_dir.is_absolute(), f"garak data dir must be absolute, got {data_dir}"
+    return data_dir
 
 
 def _run(cmd: list[str]) -> None:
