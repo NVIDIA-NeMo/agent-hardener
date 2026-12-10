@@ -45,7 +45,7 @@ from agent_hardener.openshell.policy_egress import (
 )
 from agent_hardener.openshell.relay_victim import IMAGE_SHIM_PATH, dockerfile_env, stage_relay_victim_build
 from agent_hardener.preflight.relay import RELAY_PROBE_PROMPT, RELAY_PROBE_TIMEOUT_SECONDS, check_relay_instrumentation
-from agent_hardener.relay_plugin.config import judge_endpoint
+from agent_hardener.relay_plugin.config import NEMO_GUARDRAILS_URL_ENV, judge_endpoint, nemo_guardrails_enabled
 from agent_hardener.relay_plugin.victim import ARTIFACTS_ENV, SANDBOX_ARTIFACTS_DIR
 
 logger = logging.getLogger(__name__)
@@ -219,8 +219,10 @@ def prepare_relay_victim(config: OpenShellConfig) -> OpenShellConfig:
     # uses. Discovery cannot find it — it is in no file the user wrote — and the sandbox is
     # default-deny, so without this the judge's call is dropped, the guardrail fails open, and the
     # run reports an attack landing against a guardrail that was installed and never consulted.
+    # The NeMo Guardrails backend moves the judge's call to the guardrails service, so that is allow-listed too.
+    guardrails_service = os.environ.get(NEMO_GUARDRAILS_URL_ENV) if nemo_guardrails_enabled() else None
     sources: list[EgressSource] = [
-        ManualEgressSource([*spec.egress, judge_endpoint()]),
+        ManualEgressSource([*spec.egress, judge_endpoint(), *([guardrails_service] if guardrails_service else [])]),
         # The composed Dockerfile carries the author's ENV plus the manifest's agent.env, so it is
         # where a backend URL the agent was configured with actually appears.
         DockerfileEnvEgressSource(staged_dockerfile),

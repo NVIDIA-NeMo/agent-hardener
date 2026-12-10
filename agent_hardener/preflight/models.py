@@ -6,7 +6,7 @@
 Each model is resolved by the code the run itself uses to pick it, so a model, endpoint or key set by env,
 by a manifest or by Helix's flags is checked as the run will use it: the analysis model from the env, the
 guardrail judge as the guardrails defender will write it, and garak's models from the attacker's resolved
-garak config.
+garak config. With the NeMo Guardrails backend on, the guardrails service is checked too.
 """
 
 from __future__ import annotations
@@ -17,10 +17,19 @@ from typing import TYPE_CHECKING
 from agent_hardener.agents.attackers.agent_breaker.preflight import model_uses
 from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import DEFAULT_REPORT_DIR, ScanOptions
 from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer import planned_judge
+from agent_hardener.errors import ConfigError, ModelUnavailableError
 from agent_hardener.manifest import AGENT_BREAKER_IMPLEMENTATION, GUARDRAILS_DEFENDER_IMPLEMENTATION
 from agent_hardener.model_check import ModelUse, analysis_model_use, require_answers, require_inference_key
 from agent_hardener.openshell.lifecycle import sandbox_credentials
-from agent_hardener.relay_plugin.config import judge_credentials, judge_endpoint, no_reasoning_body
+from agent_hardener.relay_plugin import nemo_guardrails
+from agent_hardener.relay_plugin.config import (
+    NEMO_GUARDRAILS_HOST_URL_ENV,
+    judge_credentials,
+    judge_endpoint,
+    nemo_guardrails_backend_from_env,
+    nemo_guardrails_host_url,
+    no_reasoning_body,
+)
 from agent_hardener.tools.openshell import openshell_config
 
 if TYPE_CHECKING:
@@ -33,6 +42,32 @@ def preflight_run_models(session: SessionConfig) -> None:
     """Raise :class:`~agent_hardener.errors.ModelUnavailableError` for every model of the run that won't answer."""
     require_inference_key()
     require_answers([analysis_model_use(), *_judge_uses(session), *_attacker_uses(session)])
+    _require_guardrails_service()
+
+
+def _require_guardrails_service() -> None:
+    """With the NeMo Guardrails backend on, fail now unless the service answers a check from the host.
+
+    Probed from the host URL: the sandbox URL (``host.docker.internal``) usually does not resolve here.
+    Without this, a service that is down shows up only as every guardrail failing open, mid-run.
+    """
+    try:
+        backend = nemo_guardrails_backend_from_env()
+    except ValueError as error:
+        raise ConfigError(str(error), remediation="Set the NeMo Guardrails variables, or unset the backend.") from error
+    if backend is None:
+        return
+    host_url = nemo_guardrails_host_url() or backend.base_url
+    try:
+        nemo_guardrails.probe(backend, host_url)
+    except (nemo_guardrails.NemoGuardrailsError, OSError) as error:
+        raise ModelUnavailableError(
+            f"the NeMo Guardrails backend is not usable: {error}",
+            remediation=(
+                "Start the service (`nemo services run`), check the model id with `nemo models list`, "
+                f"and set {NEMO_GUARDRAILS_HOST_URL_ENV} to the URL this host reaches it at."
+            ),
+        ) from error
 
 
 def _judge_uses(session: SessionConfig) -> list[ModelUse]:
