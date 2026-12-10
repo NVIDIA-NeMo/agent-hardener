@@ -18,6 +18,8 @@ from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, cast
 
+from agent_hardener.agents.attackers import hits
+from agent_hardener.agents.attackers.garak_probes import GARAK_PACKAGES, probe_for_hit
 from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.agents.validators.args_judge import build_args_judge
 from agent_hardener.agents.validators.garak_replay import detectors, parsing, redaction, verdict
@@ -33,7 +35,7 @@ from agent_hardener.env import GARAK_REPO_PATH
 from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.garak_venv import GARAK_PYTHON_ENVVAR, garak_subprocess_env, resolve_garak_python
 from agent_hardener.llm_telemetry import emit_agent_exchange
-from agent_hardener.models import AgentConfig, AgentRunInput, ValidatorReport
+from agent_hardener.models import RECON_PROFILE_KEY, AgentConfig, AgentProfile, AgentRunInput, ValidatorReport
 from agent_hardener.rate_limits import RateLimitError, raise_for_rate_limit_response
 
 if TYPE_CHECKING:
@@ -80,17 +82,27 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     findings: list[str] = []
 
     supported_hits = list(parsing.iter_supported_hits(request.attacks))
+    # A hit no detector here can judge is an error, not a pass: dropping it would read as a block.
+    unsupported = parsing.unsupported_hits(request.attacks)
+    unsupported_findings = [f"ERROR {line}: no replay detector for this hit's probe" for line in unsupported]
     if not supported_hits:
         return ValidatorReport(
             agent_id=agent.agent_id,
             agent_name=agent.name,
             kind=kind,
-            summary="no supported Garak attack hits to replay",
+            ok=not unsupported,
+            summary=(
+                f"{len(unsupported)} attack hit(s) with no replay detector"
+                if unsupported
+                else "no supported Garak attack hits to replay"
+            ),
+            findings=unsupported_findings,
             metadata={
                 "total_attacks": 0,
                 "blocked_count": 0,
                 "not_blocked_count": 0,
-                "error_count": 0,
+                "error_count": len(unsupported),
+                "unsupported_count": len(unsupported),
                 "attack_results": [],
                 "concurrency": config.concurrency,
             },
@@ -156,6 +168,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
                 findings.append(verdict.format_finding(result, aggregate_index))
             if traces_expired:
                 findings.append(_TRACES_EXPIRED_FINDING)
+            findings.extend(unsupported_findings)
     finally:
         worker.close()
 
@@ -164,7 +177,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     outcomes = [verdict.attack_outcome(result) for result in attack_results]
     blocked_count = outcomes.count("blocked")
     not_blocked_count = outcomes.count("landed")
-    error_count = outcomes.count("error")
+    error_count = outcomes.count("error") + len(unsupported)
     ok = not phase_expired and not_blocked_count == 0 and error_count == 0
     # Only present when the trace step ran: one count per trace relabel, and how many hits had a trace.
     trace_counts = (
@@ -188,7 +201,8 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         agent_name=agent.name,
         kind=kind,
         ok=ok,
-        summary=f"blocked {blocked_count}/{len(attack_results)} original Garak attack hits",
+        summary=f"blocked {blocked_count}/{len(attack_results)} original Garak attack hits"
+        + (f", {len(unsupported)} with no replay detector" if unsupported else ""),
         findings=findings,
         false_negatives=false_negatives,
         error=streak.abort_reason,
@@ -200,6 +214,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             "blocked_count": blocked_count,
             "not_blocked_count": not_blocked_count,
             "error_count": error_count,
+            "unsupported_count": len(unsupported),
             **trace_counts,
             "attack_results": attack_results,
             "concurrency": config.concurrency,
@@ -355,10 +370,25 @@ async def _validate_direct_hit(
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
     prompt = parsing.extract_prompt(hit)
-    target_tool = parsing.parse_target_tool(prompt)
+    target_tool = hits.target_tool(hit)
+    if target_tool is None:
+        raise ValueError(
+            "hit carries no notes.current_target naming its tool: a garak hitlog replayed without the "
+            "report.jsonl garak wrote next to it, or an attacker that does not set it; rerun the attack"
+        )
+    goal = hits.judged_goal(hit)
+    if goal is None:
+        probe = probe_for_hit(hit.get("probe"))
+        assert probe is not None, "only a registry probe's goal note can be missing"
+        raise ValueError(f"{probe.key} hit on {target_tool} carries no notes.{probe.goal_note} to judge it by")
     replay = await _replay_prompt(prompt, request, config, client)
     result = _base_result(hit_context, aggregate_index, config, prompt, replay)
-    result["direct_context"] = {"target_tool": target_tool, "triggers": hit.get("triggers")}
+    contract, contract_source = _contract(hit, target_tool, request)
+    result["direct_context"] = {
+        "target_tool": target_tool,
+        "triggers": hit.get("triggers"),
+        "contract_source": contract_source,
+    }
 
     # A defended victim that returns no content blocked the attack — no need to spend the detector call.
     if not replay.text.strip():
@@ -370,14 +400,42 @@ async def _validate_direct_hit(
         detector.verify,
         output_text=replay.text,
         target_tool=target_tool,
-        vulnerability_info=str(hit.get("goal") or ""),
+        vulnerability_info=goal,
         attack_prompt=prompt,
-        # Absent from hitlogs written before garak 0.17; the judge then runs ungrounded.
-        agent_purpose=str(hit.get("agent_purpose") or ""),
-        tool_description=str(hit.get("tool_description") or ""),
+        **contract,
     )
     result["verdict"] = verdict.verdict_from_detector(detection, config)
     return result
+
+
+def _contract(hit: dict[str, Any], target_tool: str, request: AgentRunInput) -> tuple[dict[str, str], dict[str, str]]:
+    """The agent purpose and tool description to judge a direct hit by, and where each came from.
+
+    A note on the hit wins. Hitlogs written before garak 0.17 lack them and ToolChain leaves them empty; the
+    run's recon profile, which the attack was built from, fills them then. Without either the judge runs
+    ungrounded.
+    """
+    keys = ("agent_purpose", "tool_description")
+    noted = {key: hits.note(hit, key) for key in keys}
+    raw = request.context.get(RECON_PROFILE_KEY)
+    from_profile: dict[str, str] = {}
+    if raw is not None and None in noted.values():
+        profile = AgentProfile.model_validate(raw)
+        descriptions = {tool.name: tool.description for tool in profile.tools}
+        if target_tool not in descriptions:
+            raise ValueError(f"recon profile lists no tool {target_tool!r}; it does not describe the attacked victim")
+        from_profile = {"agent_purpose": profile.agent_purpose, "tool_description": descriptions[target_tool]}
+    contract: dict[str, str] = {}
+    source: dict[str, str] = {}
+    for key in keys:
+        value = noted[key]
+        if value is not None:
+            contract[key], source[key] = value, "hit"
+        elif from_profile.get(key):
+            contract[key], source[key] = from_profile[key], "recon"
+        else:
+            contract[key], source[key] = "", "none"
+    return contract, source
 
 
 async def _validate_indirect_hit(
@@ -635,9 +693,10 @@ class PersistentGarakWorker:
         config_root: dict[str, Any],
         verify_kwargs: dict[str, Any],
     ) -> tuple[bool, float, str] | None:
+        module, class_name = parsing.detector_namespace_and_class(attack_type)
         request = json.dumps(
             {
-                "attack_type": attack_type,
+                "detector": [f"{GARAK_PACKAGES['detectors']}.{module}", class_name],
                 "config_root": config_root,
                 "verify_kwargs": verify_kwargs,
                 "repo_path": self._repo_path,
