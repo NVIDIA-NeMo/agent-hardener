@@ -5,7 +5,9 @@
 
 One component entry of kind :data:`~agent_hardener.relay_plugin.config.PLUGIN_KIND` holds every rail
 (``custom_guardrail_N``), each guarding the tool the grounded analysis chose, judged by the defender's
-safety model at the shared threshold.
+safety model at the shared threshold. With the NeMo Guardrails backend on, each rail is also stamped with the
+GuardrailConfig it will be stored as; the deploy stage pushes it to the service, so this node makes no
+network call.
 """
 
 from __future__ import annotations
@@ -25,6 +27,8 @@ from agent_hardener.relay_plugin.config import (
     JudgeModel,
     judge_api_key_env,
     judge_endpoint,
+    nemo_guardrails_backend_from_env,
+    nemo_guardrails_config_name,
     read_plugins_document,
 )
 
@@ -103,6 +107,10 @@ def append_guardrail(
         }
         if attack_id:
             guardrail["attack_id"] = attack_id
+        backend = nemo_guardrails_backend_from_env()
+        if backend is not None:
+            table = config.setdefault("nemo_guardrails", backend.model_dump(exclude_none=True))
+            guardrail["config_id"] = f"{table['workspace']}/{nemo_guardrails_config_name(name)}"
         guardrails.append(guardrail)
         rendered = tomli_w.dumps(document)
         GuardrailsComponentConfig.model_validate(config)

@@ -9,6 +9,8 @@ uploaders instead of an :class:`AgentInvoker`.
 
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -16,11 +18,10 @@ from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.events import EventType
 from agent_hardener.models import VictimControlResult
 from agent_hardener.runtime.adapters import openshell_policy_patch, relay_guardrail_patch
+from agent_hardener.runtime.guardrails_service import sync_guardrails_service
 from agent_hardener.swarm_tracker import victim_active_state_dir
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from agent_hardener.models import SessionConfig
     from agent_hardener.runtime.adapters import Uploader
     from agent_hardener.runtime.round_store import RoundStore
@@ -71,6 +72,13 @@ class DeployStage:
             )
 
         guardrails = relay_guardrail_patch(policy_patches)
+        if guardrails and ok:
+            # Before the victim restarts, so its first check against a new rail finds the stored config.
+            sync = await asyncio.to_thread(sync_guardrails_service, Path(guardrails["candidate_relay_plugins_path"]))
+            if sync is not None:
+                ok = sync.ok
+                results.append({"step": "nemo_guardrails", "synced": sync.synced, "ok": sync.ok, "output": sync.output})
+
         if guardrails and ok:
             recorder.emit(
                 EventType.RELAY_POLICY_UPLOAD,
