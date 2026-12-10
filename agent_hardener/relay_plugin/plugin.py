@@ -31,6 +31,7 @@ from .blocked import blocked_response, blocked_stream_chunks
 from .config import PLUGIN_KIND, Guardrail, GuardrailsComponentConfig
 from .judge import LlmSafetyJudge
 from .latch import BlockedRequests
+from .nemo_guardrails import NemoGuardrailsJudge
 from .policy import SafetyJudge, decide
 
 logger = logging.getLogger("agent_hardener.relay_plugin")
@@ -88,8 +89,9 @@ class AgentHardenerGuardrailPlugin:
         """Install one execution intercept per configured rail."""
         _require_context_intercepts()
         config = GuardrailsComponentConfig.model_validate(plugin_config)
-        judge = LlmSafetyJudge(config.model)
+        direct = LlmSafetyJudge(config.model)
         for index, rail in enumerate(config.guardrails):
+            judge = _judge_for(config, rail, direct)
             # Lower priority runs first; keep the defender's authoring order so a report reading
             # "custom_guardrail_1 refused this" matches what actually ran first.
             context.register_tool_execution_intercept(
@@ -97,6 +99,13 @@ class AgentHardenerGuardrailPlugin:
             )
         if not _LATCH_DISABLED:
             _register_latch(context, config.blocked_message)
+
+
+def _judge_for(config: GuardrailsComponentConfig, rail: Guardrail, direct: SafetyJudge) -> SafetyJudge:
+    """The rail's own NeMo Guardrails judge when that backend is configured, else the shared direct judge."""
+    if config.nemo_guardrails is None:
+        return direct
+    return NemoGuardrailsJudge(config.nemo_guardrails, rail)
 
 
 def _require_context_intercepts() -> None:

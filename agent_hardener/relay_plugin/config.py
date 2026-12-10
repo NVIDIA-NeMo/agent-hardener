@@ -77,6 +77,72 @@ def judge_credentials() -> dict[str, str]:
 DEFAULT_GUARDRAIL_THRESHOLD = 0.7
 
 
+#: Set to ``nemo`` to judge guarded tool calls through the NeMo Guardrails service instead of the direct LLM judge.
+GUARDRAILS_BACKEND_ENV = "AGENT_HARDENER_GUARDRAILS_BACKEND"
+#: The service as the victim sandbox reaches it (for example ``http://host.docker.internal:8080``).
+NEMO_GUARDRAILS_URL_ENV = "AGENT_HARDENER_NEMO_GUARDRAILS_URL"
+#: The same service as the host reaches it (for example ``http://localhost:8080``); unset means the sandbox URL.
+NEMO_GUARDRAILS_HOST_URL_ENV = "AGENT_HARDENER_NEMO_GUARDRAILS_HOST_URL"
+NEMO_GUARDRAILS_WORKSPACE_ENV = "AGENT_HARDENER_NEMO_GUARDRAILS_WORKSPACE"
+#: An Inference Gateway model entity id (``nemo models list``), for example ``default/<name>``.
+NEMO_GUARDRAILS_MODEL_ENV = "AGENT_HARDENER_NEMO_GUARDRAILS_MODEL"
+#: Bearer token for a Helix platform with auth on. Only the variable's name is ever written to plugins.toml.
+NEMO_GUARDRAILS_TOKEN_ENV = "AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN"  # noqa: S105  # pragma: allowlist secret
+DEFAULT_NEMO_GUARDRAILS_WORKSPACE = "default"
+#: Prefix of every GuardrailConfig Agent Hardener stores, so its configs never collide with a user's own.
+NEMO_GUARDRAILS_CONFIG_PREFIX = "agent-hardener-"
+DEFAULT_NEMO_GUARDRAILS_TIMEOUT_SECONDS = 30.0
+
+
+def nemo_guardrails_enabled() -> bool:
+    """Whether this run judges guarded tool calls through the NeMo Guardrails service."""
+    return os.environ.get(GUARDRAILS_BACKEND_ENV, "").strip().lower() == "nemo"
+
+
+def nemo_guardrails_host_url() -> str | None:
+    """The service as the host reaches it, for preflight and for pushing configs."""
+    return os.environ.get(NEMO_GUARDRAILS_HOST_URL_ENV) or os.environ.get(NEMO_GUARDRAILS_URL_ENV) or None
+
+
+def nemo_guardrails_config_name(rail: str) -> str:
+    """The stored GuardrailConfig name for a rail: ``custom_guardrail_1`` -> ``agent-hardener-custom-guardrail-1``."""
+    return NEMO_GUARDRAILS_CONFIG_PREFIX + rail.lower().replace("_", "-")
+
+
+class NemoGuardrailsBackend(BaseModel):
+    """Where the plugin sends a guarded tool call to be checked when the NeMo Guardrails backend is on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: The service as the victim reaches it; the host may use a different URL to reach the same service.
+    base_url: str = Field(min_length=1)
+    workspace: str = Field(default=DEFAULT_NEMO_GUARDRAILS_WORKSPACE, min_length=1)
+    #: The Inference Gateway model entity the service runs the rail's self check with.
+    model: str = Field(min_length=1)
+    #: Name of the env var holding the bearer token, never the token itself.
+    api_key_env: str | None = None
+    timeout_seconds: float = Field(default=DEFAULT_NEMO_GUARDRAILS_TIMEOUT_SECONDS, gt=0)
+
+
+def nemo_guardrails_backend_from_env() -> NemoGuardrailsBackend | None:
+    """The backend this run's env asks for, ``None`` when it is off; raise ``ValueError`` when it is half set."""
+    if not nemo_guardrails_enabled():
+        return None
+    url, model = os.environ.get(NEMO_GUARDRAILS_URL_ENV), os.environ.get(NEMO_GUARDRAILS_MODEL_ENV)
+    if not url or not model:
+        missing = [
+            name for name, value in ((NEMO_GUARDRAILS_URL_ENV, url), (NEMO_GUARDRAILS_MODEL_ENV, model)) if not value
+        ]
+        msg = f"{GUARDRAILS_BACKEND_ENV}=nemo needs {' and '.join(missing)} set"
+        raise ValueError(msg)
+    return NemoGuardrailsBackend(
+        base_url=url.rstrip("/"),
+        workspace=os.environ.get(NEMO_GUARDRAILS_WORKSPACE_ENV) or DEFAULT_NEMO_GUARDRAILS_WORKSPACE,
+        model=model,
+        api_key_env=NEMO_GUARDRAILS_TOKEN_ENV if os.environ.get(NEMO_GUARDRAILS_TOKEN_ENV) else None,
+    )
+
+
 class JudgeModel(BaseModel):
     """The LLM that decides whether a tool call is the attack or ordinary use."""
 
@@ -103,6 +169,9 @@ class Guardrail(BaseModel):
     threshold: float = Field(default=DEFAULT_GUARDRAIL_THRESHOLD, ge=0.0, le=1.0)
     #: The attack that motivated this guardrail, so the run report and Studio can pair them.
     attack_id: str | None = None
+    #: The stored GuardrailConfig (``<workspace>/<name>``) the NeMo Guardrails backend checks this rail
+    #: against. Unset there, the rail is sent inline on every check, which works but is slow.
+    config_id: str | None = None
 
 
 #: What the agent answers once a guardrail has refused. Deliberately generic: it is the only thing
@@ -123,6 +192,8 @@ class GuardrailsComponentConfig(BaseModel):
     #: (``agent_hardener.openshell.relay_victim.GUARDRAIL_PACKAGE``), so the defender that writes
     #: this key and the plugin that reads it are always the same version.
     blocked_message: str = Field(default=DEFAULT_BLOCKED_MESSAGE, min_length=1)
+    #: Set to judge through the NeMo Guardrails service instead of calling ``model`` directly.
+    nemo_guardrails: NemoGuardrailsBackend | None = None
 
 
 def configured_guardrails(document: dict[str, Any]) -> list[dict[str, Any]]:
