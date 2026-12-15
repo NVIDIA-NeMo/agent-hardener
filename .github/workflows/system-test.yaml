@@ -53,6 +53,8 @@ jobs:
           enable-cache: false
       - name: Run war-game gate unit tests
         run: uv run --no-cache .github/scripts/tests/test_check_war_game.py
+      - name: Run war-game job reader unit tests
+        run: uv run --no-cache .github/scripts/tests/test_war_game_job.py
 
   war-game:
     # One Helix per agent so the two war-games don't contend on :8080 or the OpenShell gateway.

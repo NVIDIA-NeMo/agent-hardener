@@ -10,6 +10,7 @@
 
 set -euo pipefail
 
+SCRIPTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 AGENT=$1
 HELIX_DIR=$(cd "$2" && pwd)
 OUT_DIR=$(mkdir -p "$3" && cd "$3" && pwd)
@@ -152,34 +153,29 @@ init_relay() {
         "${MODEL_FLAGS[@]}"
 }
 
-# The war-game runs in a job temp dir; run.json's log artifact points into it, and the run's
-# .agent-hardener/run-logs/<run_id>/ sits beside the results directory.
-run_logs_dir() {
-    python3 -c '
-import json, sys
-from pathlib import Path
-from urllib.parse import urlparse
-url = json.load(open(sys.argv[1]))["results"]["agent-hardener-log"]["artifact_url"]
-print(Path(urlparse(url).path).parents[1] / ".agent-hardener" / "run-logs")
-' "$OUT_DIR/run.json"
+# `run --manifest-id` runs the war-game as a platform job and follows it, as a user's run does: its stdout is
+# the job's record, then progress. Everything after comes from the job, through `nemo jobs` like a user reads it.
+fetch_job() {
+    local job
+    job=$(python3 "$SCRIPTS_DIR/war_game_job.py" job-name "$OUT_DIR/run.out") ||
+        { echo "No job record in run.out" >&2; return 1; }
+    nemo jobs get "$job" --workspace default -f json >"$OUT_DIR/job.json" || true
+    rm -f "$OUT_DIR/agent-hardener.log"
+    nemo jobs results download agent-hardener-log-full --job "$job" --workspace default \
+        -o "$OUT_DIR/agent-hardener.log" ||
+        nemo jobs results download agent-hardener-log --job "$job" --workspace default \
+            -o "$OUT_DIR/agent-hardener.log" || true
 }
 
-run_error_category() {
-    python3 -c 'import json, sys; print((json.load(open(sys.argv[1])).get("error") or {}).get("category", ""))' \
-        "$OUT_DIR/run.json"
+# Whether the run stopped on a model its credentials could not reach, which the other provider may serve.
+model_unavailable() {
+    grep -q '"model_unavailable"' "$OUT_DIR/job.json" 2>/dev/null
 }
 
+# TODO: download the job's `validation` result once nemo-helix saves it for every war-game run
+# (NVIDIA-NeMo/nemo-helix#4934): nemo jobs results download validation --job <job> -o "$OUT_DIR/$AGENT.validation.json"
 collect_results() {
-    local run_logs validation
-    run_logs=$(run_logs_dir) || { echo "run.json has no log artifact" >&2; return 1; }
-    cp -R "$run_logs" "$OUT_DIR/run-logs"
-    # Newest first; `ls -t` rather than `find -printf`, which BSD find lacks.
-    validation=$(find "$OUT_DIR/run-logs" -name validation.json -exec ls -t {} + | head -1)
-    if [[ -z $validation ]]; then
-        echo "No validation.json under $run_logs" >&2
-        return 1
-    fi
-    cp "$validation" "$OUT_DIR/$AGENT.validation.json"
+    python3 "$SCRIPTS_DIR/war_game_job.py" validation "$OUT_DIR/agent-hardener.log" "$OUT_DIR/$AGENT.validation.json"
 }
 
 # The job's own error is only "exited with code 1"; agent-hardener's output is in synth-benign.log
@@ -205,16 +201,20 @@ init_victim() {
     esac
 }
 
+# Exits 0 when the job completed, 1 when it failed (a round that did not pass validation included) and
+# 75 when following it gave up while it still ran; check_war_game.py grades the results either way.
 run_war_game() {
-    nemo agent-hardener run --manifest-id "$MANIFEST" --attack-intensity "$ATTACK_INTENSITY" >"$OUT_DIR/run.json"
+    local status=0
+    nemo agent-hardener run --manifest-id "$MANIFEST" --attack-intensity "$ATTACK_INTENSITY" \
+        >"$OUT_DIR/run.out" || status=$?
+    fetch_job || true
+    return "$status"
 }
 
 # Whether a validator ran out of time waiting out a rate limit: the run finishes, but its replays were not
 # scored, so the war-game says nothing until it runs again where the model is not rate-limited.
 validators_rate_limited() {
-    local run_logs
-    run_logs=$(run_logs_dir 2>/dev/null) || return 1
-    grep -lq "was rate limiting its requests" "$run_logs"/*/round_*/iteration-*/validator_*.json 2>/dev/null
+    grep -q "was rate limiting its requests" "$OUT_DIR/agent-hardener.log" 2>/dev/null
 }
 
 # Whether the benign-suite synthesis failed on the model provider (a rate limit or a busy model), which
@@ -223,7 +223,7 @@ provider_limited_synth() {
     grep -qiE "HTTP 429|rate limit|too many requests|model_unavailable" "$OUT_DIR"/synth-benign.log 2>/dev/null
 }
 
-# On failure, report the run's own error (run.json, else synth-benign.log) as a GitHub annotation, so the
+# On failure, report the job's own error (job.json, else synth-benign.log) as a GitHub annotation, so the
 # run page and the CI dashboard show why it failed instead of only "exit code 1".
 annotate_failure() {
     local status=$?
@@ -237,9 +237,9 @@ from pathlib import Path
 agent, out = sys.argv[1], Path(sys.argv[2])
 reason = ""
 try:
-    error = json.loads((out / "run.json").read_text()).get("error") or {}
+    error = json.loads((out / "job.json").read_text()).get("error_details") or {}
     if error.get("message"):
-        reason = f"{error.get('category', 'error')}: {error['message']}"
+        reason = f"{error.get('type', 'error')}: {error['message']}"
 except (OSError, ValueError):
     pass
 if not reason:
@@ -281,7 +281,7 @@ main() {
     # A failed run still leaves partial logs worth collecting, so the status is checked after.
     local status=0
     run_war_game || status=$?
-    if [[ $status -ne 0 && $(run_error_category) == model_unavailable ]] || validators_rate_limited; then
+    if { [[ $status -ne 0 ]] && model_unavailable; } || validators_rate_limited; then
         switch_provider
         status=0
         run_war_game || status=$?
@@ -290,13 +290,10 @@ main() {
     [[ -n ${GITHUB_STEP_SUMMARY:-} ]] && echo "War-game ($AGENT) models served by $PROVIDER" >>"$GITHUB_STEP_SUMMARY"
     # garak logs its errors (a failing red-team model, an unreachable target) only here, not in the run-logs.
     cp "${XDG_DATA_HOME:-$HOME/.local/share}/garak/garak.log" "$OUT_DIR/" 2>/dev/null || true
-    collect_results
     # `run` fails a round unless every attack is blocked and every benign request passes; the
-    # thresholds are check_war_game.py's call, so only other failures fail this script.
-    if [[ $status -ne 0 && $(run_error_category) == validation_failed ]]; then
-        status=0
-    fi
-    return "$status"
+    # thresholds are check_war_game.py's call, so a run that reached validation passes this script.
+    collect_results
+    return 0
 }
 
 trap annotate_failure EXIT
