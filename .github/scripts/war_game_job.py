@@ -25,8 +25,10 @@ import re
 import sys
 from pathlib import Path
 
-# Lines agent-hardener prints under "Validator results:" (render_plain.py), one per validator.
-ATTACK_SUMMARY = re.compile(r"\(attack\): .*?blocked (\d+)/(\d+) ")
+# Lines agent-hardener prints under "Validator results:" (render_plain.py), one per validator. The attack line
+# has no counts when garak landed no hit to replay ("no supported Garak attack hits to replay").
+ATTACK_LINE = re.compile(r"\(attack\): .*")
+ATTACK_COUNTS = re.compile(r"blocked (\d+)/(\d+) ")
 BENIGN_SUMMARY = re.compile(r"\(benign\): .*?(\d+)/(\d+) benign requests complied")
 
 
@@ -38,10 +40,11 @@ def job_name(stdout: str) -> str:
 def validation_from_log(log: str) -> dict | None:
     """The last round's validator counts as validation.json rows, or None when no round was validated."""
     block = log.rpartition("Validator results:")[2] if "Validator results:" in log else ""
-    attack, benign = ATTACK_SUMMARY.search(block), BENIGN_SUMMARY.search(block)
+    attack, benign = ATTACK_LINE.search(block), BENIGN_SUMMARY.search(block)
     if attack is None or benign is None:
         return None
-    blocked, attacks = map(int, attack.groups())
+    counts = ATTACK_COUNTS.search(attack.group())
+    blocked, attacks = map(int, counts.groups()) if counts else (0, 0)
     passed, requests = map(int, benign.groups())
     return {
         "source": "war-game log",

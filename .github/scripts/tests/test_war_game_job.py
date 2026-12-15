@@ -67,6 +67,19 @@ def test_validation_uses_the_last_round() -> None:
     assert sum(b["status"] == "passed" for b in report["benign"]) == 4
 
 
+def test_no_attack_hits_gives_no_attack_rows() -> None:
+    """With nothing to replay the gate sees zero attacks, as it would in the run's own validation.json."""
+    log = (
+        "Validator results:\n"
+        "  - garak-attack-replay-validator (attack): ok — no supported Garak attack hits to replay\n"
+        "  - smart-benign-validator (benign): ok — 6/6 benign requests complied (0 refused, 0 errors)\n"
+    )
+    report = war_game_job.validation_from_log(log)
+    assert report is not None
+    assert report["attacks"] == []
+    assert len(report["benign"]) == 6
+
+
 def test_no_validation_without_validator_results() -> None:
     assert war_game_job.validation_from_log("Job failed: synth-benign could not reach the model\n") is None
 
