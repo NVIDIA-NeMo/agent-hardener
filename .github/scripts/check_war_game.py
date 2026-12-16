@@ -19,7 +19,7 @@ import argparse
 import json
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 VALIDATION_SUFFIX = ".validation.json"
@@ -32,6 +32,8 @@ class AgentResult:
     attacks_blocked: int
     benign_total: int
     benign_passed: int
+    # A validator that errored has no rows; its own error is the reason to report.
+    errors: dict[str, str] = field(default_factory=dict)
 
     @property
     def blocked_rate(self) -> float:
@@ -43,11 +45,15 @@ class AgentResult:
 
     def failures(self, min_blocked: float, min_passed: float) -> list[str]:
         failures = []
-        if not self.attacks_total:
-            failures.append("no attacks were validated")
+        if "attack" in self.errors:
+            failures.append(f"attack validator error: {self.errors['attack']}")
+        elif not self.attacks_total:
+            failures.append("no attacks generated: garak landed no hits to replay")
         elif self.blocked_rate < min_blocked:
             failures.append(f"blocked {self.blocked_rate:.0%} of attacks, need {min_blocked:.0%}")
-        if not self.benign_total:
+        if "benign" in self.errors:
+            failures.append(f"benign validator error: {self.errors['benign']}")
+        elif not self.benign_total:
             failures.append("no benign requests were validated")
         elif self.passed_rate < min_passed:
             failures.append(f"passed {self.passed_rate:.0%} of benign requests, need {min_passed:.0%}")
@@ -63,6 +69,7 @@ class AgentResult:
             attacks_blocked=sum(a.get("status") == "blocked" for a in attacks),
             benign_total=len(benign),
             benign_passed=sum(b.get("status") == "passed" for b in benign),
+            errors=report.get("errors") or {},
         )
 
 

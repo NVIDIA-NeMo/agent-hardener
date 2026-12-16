@@ -157,10 +157,11 @@ init_relay() {
 # the job's record, then progress. Everything after comes from the job, through `nemo jobs` like a user reads it.
 fetch_job() {
     local job
+    # A retry must not be graded on the previous attempt's files.
+    rm -f "$OUT_DIR/job.json" "$OUT_DIR/agent-hardener.log" "$OUT_DIR/$AGENT.validation.json"
     job=$(python3 "$SCRIPTS_DIR/war_game_job.py" job-name "$OUT_DIR/run.out") ||
         { echo "No job record in run.out" >&2; return 1; }
     nemo jobs get "$job" --workspace default -f json >"$OUT_DIR/job.json" || true
-    rm -f "$OUT_DIR/agent-hardener.log"
     nemo jobs results download agent-hardener-log-full --job "$job" --workspace default \
         -o "$OUT_DIR/agent-hardener.log" ||
         nemo jobs results download agent-hardener-log --job "$job" --workspace default \
@@ -202,7 +203,7 @@ init_victim() {
 }
 
 # Exits 0 when the job completed, 1 when it failed (a round that did not pass validation included) and
-# 75 when following it gave up while it still ran; check_war_game.py grades the results either way.
+# 75 when following it gave up while it still ran.
 run_war_game() {
     local status=0
     nemo agent-hardener run --manifest-id "$MANIFEST" --attack-intensity "$ATTACK_INTENSITY" \
@@ -226,22 +227,16 @@ provider_limited_synth() {
 # On failure, report the job's own error (job.json, else synth-benign.log) as a GitHub annotation, so the
 # run page and the CI dashboard show why it failed instead of only "exit code 1".
 annotate_failure() {
-    local status=$?
+    local status=$? reason
     [[ $status -ne 0 ]] || return 0
-    python3 - "$AGENT" "$OUT_DIR" <<'PY' || true
-import json
+    reason=$(cat "$OUT_DIR/failure-reason.txt" 2>/dev/null ||
+        python3 "$SCRIPTS_DIR/war_game_job.py" job-error "$OUT_DIR/job.json" || true)
+    python3 - "$AGENT" "$OUT_DIR" "$reason" <<'PY' || true
 import re
 import sys
 from pathlib import Path
 
-agent, out = sys.argv[1], Path(sys.argv[2])
-reason = ""
-try:
-    error = json.loads((out / "job.json").read_text()).get("error_details") or {}
-    if error.get("message"):
-        reason = f"{error.get('type', 'error')}: {error['message']}"
-except (OSError, ValueError):
-    pass
+agent, out, reason = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
 if not reason:
     try:
         lines = [line.strip() for line in (out / "synth-benign.log").read_text().splitlines()
@@ -290,8 +285,22 @@ main() {
     [[ -n ${GITHUB_STEP_SUMMARY:-} ]] && echo "War-game ($AGENT) models served by $PROVIDER" >>"$GITHUB_STEP_SUMMARY"
     # garak logs its errors (a failing red-team model, an unreachable target) only here, not in the run-logs.
     cp "${XDG_DATA_HOME:-$HOME/.local/share}/garak/garak.log" "$OUT_DIR/" 2>/dev/null || true
+    if [[ $status -eq 75 ]]; then
+        echo "the war-game job was still running when following it stopped; a partial log is not graded" \
+            >"$OUT_DIR/failure-reason.txt"
+        return 1
+    fi
     # `run` fails a round unless every attack is blocked and every benign request passes; the
     # thresholds are check_war_game.py's call, so a run that reached validation passes this script.
+    # Any other failure is graded on what was validated, with a warning so a partial run shows in CI.
+    if [[ $status -ne 0 ]]; then
+        local error
+        error=$(python3 "$SCRIPTS_DIR/war_game_job.py" job-error "$OUT_DIR/job.json" || echo "no error recorded")
+        if [[ $error != validation_failed:* ]]; then
+            error="job exited $status before it completed: $error"
+            echo "::warning title=War game $AGENT::${error//%/%25}"
+        fi
+    fi
     collect_results
     return 0
 }
