@@ -20,6 +20,12 @@ on:
         required: false
         type: string
         default: main
+      attack_intensity:
+        description: Garak attack intensity for the war-games.
+        required: false
+        type: choice
+        options: [light, standard, thorough]
+        default: light
 
 permissions:
   contents: read
@@ -53,6 +59,8 @@ jobs:
           enable-cache: false
       - name: Run war-game gate unit tests
         run: uv run --no-cache .github/scripts/tests/test_check_war_game.py
+      - name: Run war-game job reader unit tests
+        run: uv run --no-cache .github/scripts/tests/test_war_game_job.py
 
   war-game:
     # One Helix per agent so the two war-games don't contend on :8080 or the OpenShell gateway.
@@ -93,6 +101,8 @@ jobs:
         run: agent-hardener/.github/scripts/war_game.sh "${{ matrix.agent }}" nemo-helix war-game-results
         env:
           INFERENCE_API_KEY: ${{ secrets.INFERENCE_API_KEY }}
+          # Scheduled, push and PR runs use light; a manual run may pick another.
+          ATTACK_INTENSITY: ${{ inputs.attack_intensity || 'light' }}
           # The other provider when one rate-limits a step; unset, the step retries on build.nvidia.com.
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           # PRs try OpenRouter first for fast feedback; main and nightly runs test the default build.nvidia.com path.
