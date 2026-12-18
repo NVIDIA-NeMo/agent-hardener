@@ -376,11 +376,11 @@ def _secrets_file_path(agent: AgentSpec, manifest_dir: Path | None) -> str:
     env_file = agent.secrets_file
     if manifest_dir is None or not env_file or Path(env_file).is_absolute():
         return env_file
-    beside_manifest = manifest_dir / env_file
+    manifest_beside_file = manifest_dir / env_file
     in_project = manifest_dir / agent.project_dir / env_file
-    if not beside_manifest.is_file() and in_project.is_file():
+    if not manifest_beside_file.is_file() and in_project.is_file():
         return str(in_project.resolve())
-    return str(beside_manifest)
+    return str(manifest_beside_file)
 
 
 def expand(
