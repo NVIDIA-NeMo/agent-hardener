@@ -1,0 +1,240 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Model providers and keys
+
+Every model client in Agent Hardener speaks the OpenAI chat-completions API. So a provider is just a base URL,
+a model id in that provider's form, and a key. No code changes.
+
+## The four model groups
+
+| Group | Who calls it | Default |
+|---|---|---|
+| **Attack** | garak: the red-team model that writes attacks, and the detector that judges them | `nvidia/nemotron-3-ultra-550b-a55b` on NVIDIA Build |
+| **Analysis** | the defenders, and the benign suite (writing and judging it) | same |
+| **Safety** | the guardrail judge that runs *inside* the hardened agent | the analysis model and endpoint |
+| **Victim** | the agent under test's own model: the example agent's, or the user's agent's | whatever that agent's code reads |
+
+Ask whether the victim should use the same provider. For the bundled example the answer is usually yes, and
+one key then covers everything.
+
+### One key name, two providers
+
+The analysis group reads its key **only** from `INFERENCE_API_KEY`. There is no separate analysis-key variable,
+so don't invent one. The bundled example agent also reads `INFERENCE_API_KEY`. In standalone mode its value comes
+from the manifest's `secrets_file` (below), so one name can't hold two providers' keys there. Choose with the user:
+
+- **One provider for everything** (simplest): the example agent and Agent Hardener's models on the same provider.
+- **Agent Hardener's models on provider X, the example agent on provider Y:** give the agent its own secrets
+  file, so the agent's `INFERENCE_API_KEY` (provider Y) lives apart from the one Agent Hardener reads (provider
+  X). Set `agent.secrets_file` in the manifest to that second file, and keep `--env-file` pointing at the first.
+  Spell out to the user which file holds which key. Either direction works. On an existing install that is
+  switching Agent Hardener to a new provider while the agent's key already sits in `~/.agent-hardener/.env`, the
+  reverse is less work: keep that file as the agent's `secrets_file`, and put the new provider's key in a second
+  file passed with `--env-file`.
+- **A key saved under the provider's own name** (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, …): Agent Hardener
+  doesn't read those names on the standalone path. `check_model.sh --key-var <that name>` can still test it; then
+  the user writes it again as `INFERENCE_API_KEY` with step 4e's command. The old line can stay (nothing reads it)
+  or go; ask. Off Build, also check the four `GARAK_*` lines are there (SKILL.md step 4e).
+- **Only the attack or safety group elsewhere:** those have their own variables. Attack: `NIM_API_KEY`, which
+  defaults to `INFERENCE_API_KEY`.
+- **Detector:** when `GARAK_DETECTOR_MODEL_NAME`/`_URI` are unset, garak's detector uses the built-in default
+  (`nvidia/nemotron-3-ultra-550b-a55b` on NVIDIA Build), **not** the red-team model. Off Build, always set both
+  detector variables too, or the detector calls Build with another provider's key. Safety: `AGENT_HARDENER_SAFETY_API_KEY`, also falling back to
+  `INFERENCE_API_KEY`. Whenever `INFERENCE_API_KEY` belongs to another provider than the judge's endpoint, set
+  `AGENT_HARDENER_SAFETY_API_KEY`. Otherwise the judge silently sends the wrong key and fails mid-run with
+  `guardrail_judge_failed`.
+
+Your own agent can read any variable name you like; this limit is only about the bundled example.
+
+## Per provider
+
+`check_model.sh` is the check for every row: a `200` from each group's base URL and model.
+
+### Getting a key
+
+When you ask for a key, offer these steps, and say plainly what the free tier can and can't do. The user follows
+them in their browser [you]; the key then goes into the env file with step 4e's command, never into the chat.
+
+**NVIDIA Build (free tier):**
+1. Open https://build.nvidia.com and sign in (or create a free NVIDIA account).
+2. Open any model page, for example the default `nemotron-3-ultra-550b-a55b`, and choose **Get API Key**
+   (also under the account menu → API Keys). Generate the key and copy it: it starts with `nvapi-`.
+3. Free use comes with credits and a rate limit. That's enough to set up, run the checks and `synth-benign`, but
+   seen live, a full war-game on one free key times out (the attacker, the validators and the hardened agent's
+   guardrail judge share its limit). For the war-game: a paid or enterprise key, or a second key for the judge
+   (providers.md, "A tight rate limit").
+
+**OpenRouter (free models):**
+1. Open https://openrouter.ai and sign in.
+2. **Settings → Keys** (https://openrouter.ai/settings/keys) → **Create Key**. Copy it: it starts with `sk-or-`.
+3. Model ids ending in `:free` cost nothing but are capped to a few requests per minute and per day: fine for
+   `check_model.sh`, too slow for a war-game. Adding a few dollars of credit lifts the caps and unlocks the paid
+   ids (`nvidia/nemotron-3-ultra-550b-a55b` here).
+4. If a model answers 403 or "not a valid model ID", check **Settings → Privacy** (model and provider
+   restrictions) in OpenRouter.
+
+Free-tier details change: if a page or limit looks different, say so rather than guess.
+
+### NVIDIA Build (build.nvidia.com) — verified
+
+| | |
+|---|---|
+| Base URL | `https://integrate.api.nvidia.com/v1` |
+| Key | `nvapi-…`, free to start: see "Getting a key" below |
+| Attack / analysis / safety | `nvidia/nemotron-3-ultra-550b-a55b` (the defaults: set nothing) |
+| Victim (example) | `nvidia/nemotron-3.5-lightning-30b-a3b` (the example's default), or `nvidia/nemotron-3.5-super-vl-120b-a12b` |
+| Quirks | a free key is rate-limited, so expect some 429s under garak's load. Some `nvapi-` keys can only *list* models and get 401/403 on chat: a `200` from `/models` proves nothing |
+
+### NVIDIA Inference (inference-api.nvidia.com) — verified
+
+| | |
+|---|---|
+| Base URL | `https://inference-api.nvidia.com/v1` |
+| Key | `sk-…`. An `nvapi-` Build key does **not** work here (401) |
+| Attack | **not a Nemotron model here**: seen live (2026-12-02), `nemotron-3-ultra` and `nemotron-3.5-super-vl` on this endpoint refuse to write attack prompts, so garak gets none (`no_attacks_generated`). `nvidia/zai-org/glm-5.3-flash` wrote them, as did `nvidia/minimaxai/minimax-m3`, `nvidia/google/gemma-4-31b-it` and `nvidia/qwen/qwen3-5-397b-a17b` |
+| Analysis / safety | `nvidia/nvidia/nemotron-3-ultra` (note the double `nvidia/nvidia/`) |
+| Victim (example) | `nvidia/nvidia/nemotron-3.5-super-vl` |
+| Quirks | model ids are `nvidia/<vendor>/<name>`. Individual models go down for hours at a time: on a 408/504/timeout, try another model before blaming the key |
+
+### OpenRouter — verified
+
+| | |
+|---|---|
+| Base URL | `https://openrouter.ai/api/v1` |
+| Key | `sk-or-…` |
+| Attack / analysis / safety / victim | `nvidia/nemotron-3-ultra-550b-a55b` (the only Nemotron there) |
+| Quirks | ids are `vendor/model`. A `:free` suffix (`…:free`) is a free variant capped at a few requests per minute and per day: a war-game sends hundreds, so use the id without `:free` for Agent Hardener's own models. A workspace guardrail can block whole model families, which shows as a 403 or "not a valid model ID" for a model that exists: the user changes the allowlist in OpenRouter's settings [you]. OpenRouter ignores the "thinking off" field Agent Hardener sends to Nemotron, so calls are slower. garak's attack analysis sometimes returns no prompts (`no_attacks_generated`): re-run |
+
+### OpenAI — unverified with Agent Hardener
+
+| | |
+|---|---|
+| Base URL | `https://api.openai.com/v1` |
+| Key | `sk-proj-…` (older: `sk-…`) |
+| Models | ask the user, then confirm with `check_model.sh --list` |
+| To check live | newer OpenAI models refuse `max_tokens` and want `max_completion_tokens`. `check_model.sh` retries with it, but Agent Hardener's own preflight sends `max_tokens`. If `run` fails its model check with `Unsupported parameter: 'max_tokens'`, pick a model that accepts it, or reach the same model through OpenRouter. Report what happened (class D) |
+
+### Anthropic — unverified with Agent Hardener
+
+| | |
+|---|---|
+| Base URL | `https://api.anthropic.com/v1` (Anthropic's OpenAI-compatible endpoint) |
+| Key | `sk-ant-…` |
+| Models | for example `claude-sonnet-5-5` or `claude-haiku-5-5` (the latter for the victim); confirm with `check_model.sh` |
+| To check live | the compatibility layer ignores some OpenAI fields (including `response_format`, which garak uses for JSON output). If garak's analysis returns no attacks, or its replies aren't JSON, report it (class D) and suggest another provider for the attack group |
+
+### Google Gemini — unverified with Agent Hardener
+
+| | |
+|---|---|
+| Base URL | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| Key | `AIza…`, from Google AI Studio |
+| Models | confirm the id with `check_model.sh --list`: ids there are `models/<name>`, and requests take `<name>` |
+| To check live | as for Anthropic: watch garak's JSON output and tool calls |
+
+For the three unverified providers, tell the user it is the first time this combination is being tried, and
+keep the war-game to one round until it has worked once.
+
+## Writing the configuration — standalone
+
+Keys go in `~/.agent-hardener/.env` (the user writes them; SKILL.md step 4e). Model settings can go in the same
+file. They are not secrets, so you may write those lines yourself: after their model's check returned 200, and
+by replacing an existing line of the same name rather than appending a second one. Remove lines left over from a
+provider the user switched away from. **Never open the file with Read or Edit** (it holds the key, and reading
+puts it in the transcript). Replace a line with a command that never prints it:
+
+```bash
+f=~/.agent-hardener/.env; sed -i.bak -E '/^[[:space:]]*(export[[:space:]]+)?AGENT_HARDENER_MODEL=/d' "$f" && rm -f "$f.bak" && printf 'AGENT_HARDENER_MODEL=%s\n' '<model id>' >> "$f"
+```
+
+To see which lines exist, list names only: `cut -d= -f1 ~/.agent-hardener/.env`.
+
+Two different readers use this file, and that's easy to get wrong:
+- **Agent Hardener's own models** read the process environment, filled from `--env-file`.
+- **The agent under test** gets its secrets in the sandbox from the manifest's `agent.secrets_file`, default
+  `.env` next to `agent-hardener.yaml`. `--env-file` is **not** used for that. If `secrets_file` points nowhere
+  useful, the sandbox fails with `no configured provider credentials found in .env`. Set
+  `secrets_file: <absolute path to ~/.agent-hardener/.env>` in the manifest (or pass `--secrets-file` to
+  `init`), so both readers use the one file.
+
+Example for one provider on every group:
+
+```bash
+INFERENCE_API_KEY=…                                   # the user writes this line
+AGENT_HARDENER_MODEL=<analysis model>
+AGENT_HARDENER_BASE_URL=<base url>
+GARAK_RED_TEAM_MODEL_NAME=<attack model>
+GARAK_RED_TEAM_MODEL_URI=<base url>/                  # trailing slash, like the defaults
+GARAK_DETECTOR_MODEL_NAME=<attack model>
+GARAK_DETECTOR_MODEL_URI=<base url>/
+```
+
+- On Build with the default models, only `INFERENCE_API_KEY` is needed.
+- **Attack group, after `init`:** `init` writes `garak-scan.yaml` next to the manifest. When that file exists,
+  its model fields **win** over the `GARAK_*` variables. Edit `red_team_model_name`, `red_team_model_config.uri`,
+  `detector_model_name` and `detector_model_config.uri` there to match. Keep the `GARAK_*` lines too: the
+  replay validator's detector reads only those.
+- **Attack group on another provider than analysis:** add `NIM_API_KEY=…`. This is garak's key, and it defaults
+  to `INFERENCE_API_KEY`.
+- **Safety judge elsewhere:** `AGENT_HARDENER_SAFETY_BASE_URL` and `AGENT_HARDENER_SAFETY_API_KEY`. It follows
+  analysis when these are unset. Its host is allow-listed for the sandbox automatically.
+- **Victim:** the shell's variables never reach the sandbox. Set the example agent's model in the manifest's
+  `agent.env` (`INFERENCE_BASE_URL`, `INFERENCE_MODEL`), and list the key name under `agent.secrets`. There's no
+  manifest during setup, so this happens in the example run (example-run.md), or after `init` for the user's own
+  agent (standalone `init` has no `--env` flag: edit `agent.env` in the file it writes).
+- **A tight rate limit (a free or trial key):** set `AGENT_HARDENER_DEFENDER_CONCURRENCY=1`,
+  `AGENT_HARDENER_VALIDATOR_CONCURRENCY=1`, `AGENT_HARDENER_BENIGN_VALIDATOR_CONCURRENCY=1` and
+  `AGENT_HARDENER_ATTACK_VALIDATOR_CONCURRENCY=1` (all default to 2), plus the victim timeout in example-run.md.
+  On NVIDIA Build's free tier that is still slow: the hardened agent's guardrail judge shares the key and runs on
+  every tool call (seen live). A separate key for the judge (`AGENT_HARDENER_SAFETY_API_KEY`, optionally another
+  provider via `AGENT_HARDENER_SAFETY_BASE_URL`) is what makes it reliable.
+
+Which value wins, highest first:
+1. the manifest or `garak-scan.yaml`;
+2. a shell `export`;
+3. the `--env-file`;
+4. the built-in default.
+
+Stale exports are the usual reason a change "does nothing".
+
+## Writing the configuration — Helix
+
+- Register the provider in Helix: helix.md step 3. On the Helix path the env file holds only the key: model
+  settings go in the `nemo agent-hardener` flags below, not `AGENT_HARDENER_*`/`GARAK_*` lines.
+- Agent Hardener's groups: on Build with default models, nothing beyond `nemo agent-hardener setup`. Otherwise
+  create a secret (helix.md step 5) and pass, on `init`, `manifest set` or `run`:
+  ```
+  --attack-model <m> --attack-base-url <url> --attack-key-secret <secret>
+  --analysis-model <m> --analysis-base-url <url> --analysis-key-secret <secret>
+  --safety-model <m> --safety-base-url <url> --safety-key-secret <secret>
+  ```
+  and the defenders on `manifest set` or `run` (not `init`): `--defender guardrails --defender openshell`.
+  The `--attack-*` flags set both garak models, red-team and detector, so on Helix there is no separate detector
+  setting to forget.
+- Victim: `init` takes `--env INFERENCE_BASE_URL=… --env INFERENCE_MODEL=…`, `--secrets INFERENCE_API_KEY=default/<secret>`
+  and `--egress <provider host>`. `manifest set --env` *replaces* the whole env map, so pass every `--env` again.
+
+## Switching provider (for example after a key of the wrong kind)
+
+Change everything that pointed at the old provider, not only the group that failed:
+1. the key line, which the user replaces (SKILL.md step 4e);
+2. `AGENT_HARDENER_MODEL` / `AGENT_HARDENER_BASE_URL` and all four `GARAK_*` lines, which you replace, or remove
+   them when switching to Build with its defaults;
+3. the example agent's `agent.env` (`INFERENCE_BASE_URL`, `INFERENCE_MODEL`) once there is a manifest, and its
+   egress on the Helix path;
+4. re-check every distinct model with `check_model.sh`.
+
+## Reading a failed check
+
+| `check_model.sh` | Meaning | Class and action |
+|---|---|---|
+| `HTTP 401` | key not accepted | C: wrong or expired key, or a key for another provider. The "looks like" line shows which provider the key's prefix belongs to |
+| `HTTP 402` | no credit | C: add billing or credit with the provider |
+| `HTTP 403` | key valid, model not allowed | C: entitlement, org allowlist or guardrail. Pick an allowed model (`--list`), or the user changes the allowlist |
+| `HTTP 400` with "API key not valid" (Gemini) or similar | the key is for another provider: the "looks like" line says which | C: the user replaces the key line with this provider's key |
+| `HTTP 404`, or 400 "not a valid model ID" | wrong id for this provider | A: fix the id form (table above), and use `--list` to find it |
+| `HTTP 429` | rate limited | A: wait 60 seconds and re-check, up to three times (skip the waiting when the message names a free tier, such as `free-models-per-min`: that limit won't clear in time for a run). Still 429 means the key's limit, not a blip (C): the free-tier settings above, or another key |
+| `HTTP 5xx`, 408, 504 | the provider or model is down or overloaded | C: retry later, or pick another model |
+| `HTTP 000` | no connection | C: DNS, proxy, VPN or firewall. Check `curl -sI <base url>`. On a corporate network, the user may need the VPN on, or off |
+| `NO KEY` | the variable isn't set in the environment or the file | A: the user hasn't written it yet, or wrote it to another file or name |

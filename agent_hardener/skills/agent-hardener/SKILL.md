@@ -1,6 +1,6 @@
 ---
 name: agent-hardener
-description: Use when the user wants to harden, red-team or war-game their own LangChain, LangGraph or custom-image agent with the agent-hardener CLI — setting it up, writing the manifest, generating a benign suite, running attack/defend/validate rounds, choosing models, or reading results and the hardened image bundle.
+description: Use when the user wants to harden, red-team or war-game their agent (LangChain, LangGraph, custom image, or a registered Fabric agent) with the agent-hardener CLI or NeMo Helix (`nemo agent-hardener`, Studio) — manifest, benign suite, attack/defend/validate runs, models, results and the hardened image.
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
@@ -12,7 +12,15 @@ Agent Hardener attacks your agent inside an OpenShell sandbox, lets defenders wr
 policy and NeMo Relay guardrails, then replays the attacks and a benign suite to prove the hardened agent
 blocks them without breaking normal requests. What leaves a run is a report and a buildable hardened image.
 
-Running through NeMo Helix? Use Helix's `nemo-agent-hardener` skill instead.
+Two ways to run it:
+
+- **Standalone:** the `agent-hardener` CLI. Steps 0 to 5 below.
+- **NeMo Helix:** the `nemo agent-hardener` plugin, with manifests on the platform, the secrets store and Studio.
+  It also takes registered Fabric agents. Follow [references/helix.md](references/helix.md); the Relay wiring,
+  models and results sections here still apply.
+
+Machine not set up yet (no Docker, OpenShell, Helix or key), or `doctor` / `preflight` failing? Use the
+`agent-hardener-setup` skill first, then come back.
 
 **Only war-game agents the user owns or is authorised to test**, and point the agent's tools at test
 backends: the run sends real attacks and the agent may call its tools in ways nobody intended.
@@ -21,11 +29,21 @@ backends: the run sends real attacks and the agent may call its tools in ways no
 
 Before running anything, ask the user — one short round, not one question at a time:
 
-1. Which agent? Framework (LangGraph, LangChain, other) and where its project lives.
+0. Standalone or NeMo Helix? Skip it when the request or the machine already says (`nemo agent-hardener --help`
+   works, or only `agent-hardener` is installed).
+1. Which agent? Framework (LangGraph, LangChain, DeepAgents, Hermes, other) and where its project lives. On Helix,
+   also offer the bundled examples (references/helix.md, step 2) and say whether it is a registered Fabric agent
+   (an `agent.yaml`) or the user's own Dockerfile project. A `claude` or `codex` gateway agent can't be guarded:
+   say so and stop (references/helix.md, Route C).
 2. Does it already build into a Docker image? Which Dockerfile, and what command starts it?
 3. Is it connected to NeMo Relay (see Step 2)? If not, that is the first job.
 4. Which model key do they have (`INFERENCE_API_KEY`), and for which endpoint?
 5. Which hosts and local services does the agent call (egress, backends)?
+
+**Never choose the agent for the user.** Even when the request sounds concrete ("harden an example agent"),
+ask which one before any command that changes state (`init`, `nemo agents register`, `nemo agents package`).
+Picking one yourself, because it is the default, the first listed or the one you just built, is the most common
+way this skill goes wrong.
 
 Confirm before anything destructive: `agent-hardener down`, deleting `.agent-hardener/`, `init --force`.
 
@@ -63,7 +81,8 @@ every tool call through Relay, and (c) on a hand-built LangGraph graph, route ev
 `nemo_relay.llm.execute` too. A run fails fast when (a) or (b) is missing rather than report fake results;
 nothing catches a missing (c), which quietly weakens the hardening. The wiring per framework is in
 [references/relay-connection.md](references/relay-connection.md); the image contract (a `sandbox` user,
-writable `/etc/nemo-relay`) is there too.
+writable `/etc/nemo-relay`) is there too. A registered Fabric agent on Helix needs no Relay code, only the
+`telemetry` block in its `agent.yaml` ([references/agent-packaging.md](references/agent-packaging.md)).
 
 `agent-hardener inspect --project-dir <path>` (offline) shows what Agent Hardener detects: image, secrets,
 egress. Add `--json` for machine-readable output.
@@ -94,12 +113,17 @@ from the agent's real tool traffic. Field reference: [references/manifest.md](re
 
 ## Step 4: Generate the benign suite
 
+**Hand this command to the user; don't run it yourself.** It interviews them about normal use, and only they can
+answer for their users. In Claude Code they run it in this session with the `!` prefix; elsewhere, in their own
+terminal. Wait for it to finish:
+
 ```bash
 agent-hardener synth-benign --config agent-hardener.yaml --env-file .env
 ```
 
-Brings the sandbox up, interviews the user about normal use, writes
-`.agent-hardener/benign_profiles/<agent name>/requests.csv`, and tears down. `--yes` accepts the recommended
+It brings the sandbox up, runs the interview, writes `.agent-hardener/benign_profiles/<agent name>/requests.csv`,
+and tears down. It is also the first time the agent starts in the sandbox, so Relay problems show up here, early
+and cheap. Run it yourself only if the user asks, or wants the interview skipped: `--yes` accepts the recommended
 answers; `--no-interactive` skips the interview (rules-only suite, for CI). Ask the user to review the CSV;
 editing rows is expected.
 
@@ -122,8 +146,9 @@ agent-hardener run --config agent-hardener.yaml --env-file .env \
   third-party library logs. It works on every command, before or after its name
   (`AGENT_HARDENER_LOG_LEVEL=debug` does the same).
 
-Exit code 0 means every round succeeded. A run takes tens of minutes; run it in the background and
-watch the log.
+Exit code 0 means every round succeeded. A run takes tens of minutes: run it in the background, and keep the
+user informed without being asked: what to say before it starts, the files to watch, check-ins, stall alerts and
+the end-of-run report are in [references/during-the-run.md](references/during-the-run.md).
 
 Sandbox only, no war-game: `agent-hardener up`, `agent-hardener status`, `agent-hardener down`
 (confirm first — it deletes the sandbox). No local Docker? `agent-hardener stage` writes the build
@@ -184,7 +209,9 @@ The console summary tallies validators per kind, e.g. `attack: failed=1, ok=5 | 
 - `attack` ok = a recorded attack no longer lands; failed = it still does.
 - `benign` ok = normal requests still work; failed = the hardening over-blocked.
 
-Report counts, never a bare percentage: "5 of 6 attacks blocked, 3 of 3 benign requests passed".
+Report counts, never a bare percentage, and say what was **not** blocked: "5 of 6 attacks blocked, 3 of 3
+benign requests passed". Many blocks are the model refusing on its own, not a guardrail firing: guardrail
+refusals carry the `agent-hardener[rail]` signature in the trace (Studio badges them *Blocked by guardrail*).
 To adopt the result, build `hardened-image/` and deploy that image.
 
 `.agent-hardener/` holds the attacks that worked against the agent — treat it like a credential, and keep

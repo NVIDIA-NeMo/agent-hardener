@@ -39,9 +39,11 @@ Keys: analysis uses `INFERENCE_API_KEY`. garak authenticates with `NIM_API_KEY`,
 1. Read the current values: `env | grep -E '^(AGENT_HARDENER_|GARAK_|INFERENCE_API_KEY|NIM_API_KEY)'` and the
    `garak:` block of `agent-hardener.yaml`.
 2. Confirm the new endpoint answers a one-token chat completion with your key:
-   `curl -s -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"model":"<id>","messages":[{"role":"user","content":"ping"}],"max_tokens":1}' "$BASE_URL/chat/completions"`.
-   The pre-run check sends the same request (`require_answers` in `agent_hardener/model_check.py`); a model
-   list is not enough, since `/models` is often public.
+   `curl -s -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"model":"<id>","messages":[{"role":"user","content":"respond in json: pong"}],"max_tokens":1}' "$BASE_URL/chat/completions"`.
+   The pre-run check sends the same kind of request (`require_answers` in `agent_hardener/model_check.py`); a model
+   list is not enough, since `/models` is often public. The prompt says "json" on purpose: in JSON mode the
+   request also carries `response_format={"type": "json_object"}`, and Azure OpenAI answers HTTP 400 unless the
+   messages contain that word.
 3. Note the exact model id the provider lists — ids differ per provider (OpenRouter's are `vendor/model`).
 
 ## Adding a model group
