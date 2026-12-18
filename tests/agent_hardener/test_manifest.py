@@ -193,6 +193,36 @@ def test_load_manifest_secrets_from_config_directory(
     assert read_env_file(env_file) == {}
 
 
+@pytest.mark.parametrize("project_dir", ["absolute", "relative"])
+def test_load_manifest_secrets_from_project_when_absent_beside_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project_dir: str
+) -> None:
+    # nvbug 7215065: an exported manifest saved apart from the project whose .env holds the keys.
+    config_dir, project, caller = (tmp_path / name for name in ("config", "project", "caller"))
+    for directory in (config_dir, project, caller):
+        directory.mkdir()
+    (project / ".env").write_text("MARKER=project\n", encoding="utf-8")
+    (caller / ".env").write_text("MARKER=caller\n", encoding="utf-8")
+    agent_project = str(project) if project_dir == "absolute" else "../project"
+    manifest = config_dir / "agent.json"
+    manifest.write_text(json.dumps({"agent": {**AGENT["agent"], "project_dir": agent_project}}), encoding="utf-8")
+    monkeypatch.chdir(caller)
+
+    env_file = openshell_config(load_config(manifest).victim_control).provider_env_file
+    assert env_file == (project / ".env").resolve()
+    assert read_env_file(env_file) == {"MARKER": "project"}
+
+
+def test_load_manifest_reports_the_config_path_when_no_secrets_file_exists(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    manifest = tmp_path / "agent.json"
+    manifest.write_text(json.dumps({"agent": {**AGENT["agent"], "project_dir": str(project)}}), encoding="utf-8")
+
+    env_file = openshell_config(load_config(manifest).victim_control).provider_env_file
+    assert env_file == tmp_path.resolve() / ".env"
+
+
 def test_expand_carries_the_secrets_file_so_staging_can_exclude_it() -> None:
     config = expand(AgentManifest.model_validate(AGENT), base_dir=REPO_ROOT)
     relay_victim = openshell_config(config.victim_control).relay_victim
