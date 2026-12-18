@@ -10,6 +10,8 @@ must not: the sandbox proxy shim, which would change how a production agent reso
 
 from __future__ import annotations
 
+import os
+import stat
 from typing import TYPE_CHECKING
 
 import pytest
@@ -137,6 +139,36 @@ def test_a_pre_built_image_without_a_staged_context_is_layered_as_is(tmp_path: P
 
     assert "sitecustomize" not in (bundle / "Dockerfile").read_text()
     assert not (bundle / "sitecustomize.py").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+@pytest.mark.parametrize(
+    ("image", "shim"),
+    [(None, "openshell-shims/sitecustomize.py"), ("registry.example.com/ledger:1", "sitecustomize.py")],
+)
+def test_baked_files_are_readable_by_a_non_root_image_user_under_a_private_umask(
+    tmp_path: Path, image: str | None, shim: str
+) -> None:
+    """COPY keeps host modes, so a 0600 file lands root-owned and unreadable to a non-root ``USER``."""
+    build_root = _build_root(tmp_path)  # staging already leaves its shim 0644
+    (build_root / "openshell-shims" / "sitecustomize.py").chmod(0o644)
+    previous = os.umask(0o077)  # the Platform Jobs war-game subprocess's umask
+    try:
+        plugins = tmp_path / "plugins.toml"
+        plugins.write_text("version = 1\n", encoding="utf-8")
+        bundle = write_hardened_bundle(
+            build_root=build_root,
+            plugins_toml=plugins,
+            destination=tmp_path / "hardened-image",
+            agent="ledger",
+            run_id="r",
+            image=image,
+        )
+    finally:
+        os.umask(previous)
+
+    for name in (shim, "plugins.toml"):
+        assert stat.S_IMODE((bundle / name).stat().st_mode) == 0o644, name
 
 
 def test_a_bundle_needs_a_build_root_or_an_image(tmp_path: Path) -> None:
