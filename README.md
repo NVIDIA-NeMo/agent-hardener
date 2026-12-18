@@ -148,7 +148,7 @@ NVIDIA Build, add its settings first: see [Model providers](#model-providers).
 ## Quickstart: run through NeMo Helix
 
 NeMo Helix runs Agent Hardener as a platform plugin, from the Studio UI or the `nemo agent-hardener` CLI. From a
-NeMo Helix checkout, run it on Helix's example agent, `react-agent`:
+NeMo Helix checkout, run it on the bundled Fabric example agent, `ledger`:
 
 ```bash
 export INFERENCE_API_KEY=<your provider key>
@@ -161,21 +161,24 @@ uv run nemo services run --service-group all --controllers models,jobs \
 NEMO_DEFAULT_INFERENCE_KEY="$INFERENCE_API_KEY" NEMO_DEFAULT_INFERENCE_BASE_URL=https://integrate.api.nvidia.com \
   uv run nemo setup --auto --no-start-services
 
-# Register the example agent, with a model name from `uv run nemo models list --workspace default`
-export NEMO_DEFAULT_MODEL=<model name>
-uv run nemo agents register --name react-agent \
-  --agent-config plugins/nemo-agents/examples/react-agent/react-agent.yml
+# Register the bundled Fabric agent and its files
+uv run nemo agents register --name ledger \
+  --agent-config plugins/nemo-agent-hardener/examples/relay-victim/agent.yaml
 
 # Harden it
 uv run nemo agent-hardener setup
 uv run nemo agent-hardener doctor
-uv run nemo agent-hardener init --agent react-agent
-uv run nemo agent-hardener synth-benign --manifest-id react-agent
-uv run nemo agent-hardener run --manifest-id react-agent
+uv run nemo agent-hardener init --agent ledger
+uv run nemo agent-hardener synth-benign --manifest-id ledger
+uv run nemo agent-hardener run --manifest-id ledger
 ```
 
 To use the UI instead, open `http://localhost:8080/studio/`, go to **Safety → Agent Hardening**, create a
-manifest for `react-agent`, and click **Run war-game**.
+manifest for `ledger`, and click **Run war-game**.
+
+`init --agent` accepts only registered Fabric agents (`config_format: nemo-agents-spec-v1`). For a
+bring-your-own agent (LangChain, LangGraph and similar), use `init --project-dir` with its Dockerfile: see
+[What your agent needs](#what-your-agent-needs). NeMo Agent Toolkit (NAT) agents are not supported.
 
 See the [NeMo Helix Agent Hardener guide](https://github.com/NVIDIA-NeMo/nemo-helix/blob/main/plugins/nemo-agent-hardener/README.md)
 for the full walkthrough.
