@@ -74,7 +74,7 @@ async def _updates(
         if trace is None:
             updates.append({"tool_facts": dict(UNTRACED)})
             continue
-        target = parsing.parse_target_tool(prompt) if direct else "unknown"
+        target = _target_tool(result, prompt) if direct else "unknown"
         facts = tool_facts(trace, None if target == "unknown" else target)
         update: dict[str, Any] = {"tool_facts": facts.model_dump(mode="json")}
         if result["verdict"]["status"] == "not_blocked" and facts.target_tool is not None:
@@ -93,6 +93,12 @@ async def _updates(
                         update["trace_verdict"]["harmful_args"] = harmful
         updates.append(update)
     return updates
+
+
+def _target_tool(result: dict[str, Any], prompt: str) -> str:
+    direct_context = result.get("direct_context") or {}
+    target = direct_context.get("target_tool")
+    return target if isinstance(target, str) and target else parsing.parse_target_tool(prompt)
 
 
 async def _carries_attack(

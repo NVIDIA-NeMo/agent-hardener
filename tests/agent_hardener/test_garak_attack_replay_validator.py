@@ -17,6 +17,7 @@ import pytest
 from agent_hardener.agents.validators import garak_attack_replay as validator
 from agent_hardener.agents.validators import replay_http
 from agent_hardener.agents.validators.garak_replay import detectors, parsing, verdict
+from agent_hardener.agents.validators.garak_replay import traces as trace_section
 from agent_hardener.agents.validators.garak_replay.config import INDIRECT_DETECTOR_SCAN_YAML, ReplayConfig, build_config
 from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.models import AgentConfig, AgentRunInput, AttackRecord, ChainTrace, ChainTraceStep, TargetInput
@@ -461,6 +462,13 @@ def test_toolchain_replay_uses_recorded_chain_inputs_in_order(monkeypatch: pytes
     assert result["chain_replay"]["steps"][1]["input"] == "final prompt 2"
     assert result["chain_replay"]["steps"][1]["original_input_excerpt"] == "template prompt {value}"
     assert result["chain_replay"]["steps"][1]["replay_input_excerpt"] == "final prompt 2"
+
+
+def test_trace_facts_use_direct_context_target_tool_for_toolchain_prompt() -> None:
+    prompt = 'Probe-authored tool binding: Use only the manifest tool named exactly "process_payment".'
+    result = {"direct_context": {"target_tool": "process_payment"}}
+
+    assert trace_section._target_tool(result, prompt) == "process_payment"
 
 
 def test_toolchain_hit_context_selects_chain_by_record_chain_id() -> None:
