@@ -11,7 +11,11 @@ import pytest
 
 from agent_hardener import model_check
 from agent_hardener.errors import ModelUnavailableError
-from agent_hardener.manifest import AGENT_BREAKER_IMPLEMENTATION, GUARDRAILS_DEFENDER_IMPLEMENTATION
+from agent_hardener.manifest import (
+    AGENT_BREAKER_IMPLEMENTATION,
+    GUARDRAILS_DEFENDER_IMPLEMENTATION,
+    TOOLCHAIN_IMPLEMENTATION,
+)
 from agent_hardener.models import SessionConfig
 from agent_hardener.preflight.models import preflight_run_models
 
@@ -40,6 +44,7 @@ def _session(
     *,
     guardrails: dict[str, Any] | None = None,
     garak: dict[str, Any] | None = None,
+    attacker_implementation: str = AGENT_BREAKER_IMPLEMENTATION,
     rails: Path | None = None,
     victim_control: dict[str, Any] | None = None,
 ) -> SessionConfig:
@@ -61,7 +66,7 @@ def _session(
             {
                 "name": "garak-agent-breaker",
                 "role": "attacker",
-                "implementation": AGENT_BREAKER_IMPLEMENTATION,
+                "implementation": attacker_implementation,
                 "config": garak,
             }
         ]
@@ -148,6 +153,24 @@ def test_garak_models_are_checked_from_the_attacker_settings_with_the_nim_key(
 
     assert ("attack/model", "https://integrate.api.nvidia.com/v1/", "nim-key") in model_probes
     assert len(model_probes) == 3  # analysis, red-team, detector
+
+
+def test_toolchain_models_use_the_same_garak_preflight(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, model_probes: list[ModelProbe]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NIM_API_KEY", "nim-key")
+
+    preflight_run_models(
+        _session(
+            tmp_path,
+            garak={"red_team_model_name": "toolchain/model"},
+            attacker_implementation=TOOLCHAIN_IMPLEMENTATION,
+        )
+    )
+
+    assert ("toolchain/model", "https://integrate.api.nvidia.com/v1/", "nim-key") in model_probes
+    assert len(model_probes) == 3
 
 
 def test_the_first_model_that_will_not_answer_stops_the_run(

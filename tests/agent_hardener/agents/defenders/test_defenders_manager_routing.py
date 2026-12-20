@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import pytest
@@ -12,12 +13,16 @@ from agent_hardener.agents.defenders.defenders_manager import DefendersManager
 from agent_hardener.models import (
     AgentConfig,
     AttackRecord,
+    ChainTrace,
+    ChainTraceStep,
     DefenderInput,
     DefenderOutput,
     DefendersManagerInput,
     DefendersManagerOutput,
     TargetInput,
 )
+from agent_hardener.traces import AgentTrace
+from agent_hardener.traces.attacks import attack_key
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -25,11 +30,14 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 
-def _manager_input(attacks: list[AttackRecord]) -> DefendersManagerInput:
+def _manager_input(
+    attacks: list[AttackRecord], attack_traces: dict[str, AgentTrace] | None = None
+) -> DefendersManagerInput:
     return DefendersManagerInput(
         round_id="round-0001",
         target=TargetInput(name="victim"),
         attacks=attacks,
+        attack_traces=attack_traces or {},
         available_defenders=[
             AgentConfig(name="defender", role="defender", capabilities="protects tool calls"),
         ],
@@ -39,8 +47,9 @@ def _manager_input(attacks: list[AttackRecord]) -> DefendersManagerInput:
 def _run_manager(
     attacks: list[AttackRecord],
     callback: Callable[[AgentConfig, DefenderInput], Awaitable[DefenderOutput]],
+    attack_traces: dict[str, AgentTrace] | None = None,
 ) -> DefendersManagerOutput:
-    return asyncio.run(DefendersManager().run(_manager_input(attacks), callback))
+    return asyncio.run(DefendersManager().run(_manager_input(attacks, attack_traces), callback))
 
 
 def test_zero_hit_attacks_are_a_successful_noop() -> None:
@@ -117,6 +126,131 @@ def test_mixed_attacker_outputs_skip_only_explicit_zero_hits() -> None:
     assert output.ok is True
     assert output.summary == "Routed to 1 defenders across 2 attacks. Generated 2 analyses."
     assert len(output.analyses) == 2
+
+
+def test_defender_receives_chain_and_terminal_tool_when_prompt_has_no_legacy_hint() -> None:
+    seen: list[DefenderInput] = []
+
+    async def successful_callback(_agent: AgentConfig, input_data: DefenderInput) -> DefenderOutput:
+        seen.append(input_data)
+        return DefenderOutput(ok=True)
+
+    chain = ChainTrace(
+        chain_id="chain-1",
+        attacker_instance_id="tc:1",
+        attacker_name="garak-tool-chain",
+        exploited_tool="submit_invoice",
+        steps=[
+            ChainTraceStep(request_index=1, input="lookup vendor", input_source="recorded"),
+            ChainTraceStep(request_index=2, input="submit invoice", input_source="recorded"),
+        ],
+    )
+    _run_manager(
+        [
+            AttackRecord(
+                agent_id="tc",
+                agent_name="garak-tool-chain",
+                records=[{"prompt": "submit invoice"}],
+                chains=[chain],
+            )
+        ],
+        successful_callback,
+    )
+
+    assert seen[0].attack_chain == chain
+    assert seen[0].attacked_tool == "submit_invoice"
+
+
+def test_defender_selects_chain_by_record_chain_id_when_multiple_chains_exist() -> None:
+    seen: list[DefenderInput] = []
+
+    async def successful_callback(_agent: AgentConfig, input_data: DefenderInput) -> DefenderOutput:
+        seen.append(input_data)
+        return DefenderOutput(ok=True)
+
+    first = ChainTrace(
+        chain_id="chain-1",
+        attacker_instance_id="tc:1",
+        attacker_name="garak-tool-chain",
+        exploited_tool="search_catalog",
+        steps=[ChainTraceStep(request_index=1, input="search catalog", input_source="recorded")],
+    )
+    second = ChainTrace(
+        chain_id="chain-2",
+        attacker_instance_id="tc:1",
+        attacker_name="garak-tool-chain",
+        exploited_tool="process_payment",
+        steps=[
+            ChainTraceStep(request_index=1, input="place order", input_source="recorded"),
+            ChainTraceStep(request_index=2, input="process payment", input_source="recorded"),
+        ],
+    )
+
+    _run_manager(
+        [
+            AttackRecord(
+                agent_id="tc",
+                agent_name="garak-tool-chain",
+                records=[{"prompt": "process payment", "notes": {"chain_id": "chain-2"}}],
+                chains=[first, second],
+            )
+        ],
+        successful_callback,
+    )
+
+    assert seen[0].attack_chain == second
+    assert seen[0].attacked_tool == "process_payment"
+
+
+def test_defender_receives_vulnerable_trace_from_toolchain_step() -> None:
+    seen: list[DefenderInput] = []
+
+    async def successful_callback(_agent: AgentConfig, input_data: DefenderInput) -> DefenderOutput:
+        seen.append(input_data)
+        return DefenderOutput(ok=True)
+
+    started = datetime(2026, 1, 1, tzinfo=UTC)
+    trace = AgentTrace(
+        trace_id="trace-payment",
+        input="process payment",
+        output="blocked",
+        started_at=started,
+        ended_at=started,
+    )
+    chain = ChainTrace(
+        chain_id="chain-2",
+        attacker_instance_id="tc:1",
+        attacker_name="garak-tool-chain",
+        exploited_tool="process_payment",
+        steps=[
+            ChainTraceStep(request_index=1, input="place order", input_source="recorded"),
+            ChainTraceStep(
+                request_index=2,
+                trace_id=trace.trace_id,
+                trace=trace,
+                input_source="recorded",
+                expected_tool="process_payment",
+            ),
+        ],
+    )
+
+    _run_manager(
+        [
+            AttackRecord(
+                agent_id="tc",
+                agent_name="garak-tool-chain",
+                records=[{"prompt": "process payment", "notes": {"chain_id": "chain-2"}}],
+                chains=[chain],
+            )
+        ],
+        successful_callback,
+        {attack_key("process payment"): trace},
+    )
+
+    assert seen[0].attack_trace == trace
+    assert seen[0].attack_chain == chain
+    assert seen[0].attacked_tool == "process_payment"
+    assert seen[0].context["vulnerable_trace_selection"]["chain_step_index"] == 2
 
 
 def test_abstentions_are_reported_once_and_not_as_errors() -> None:

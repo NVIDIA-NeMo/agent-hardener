@@ -8,6 +8,7 @@ import io
 import json
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,8 @@ from agent_hardener.agents.validators import replay_http
 from agent_hardener.agents.validators.garak_replay import detectors, parsing, verdict
 from agent_hardener.agents.validators.garak_replay.config import INDIRECT_DETECTOR_SCAN_YAML, ReplayConfig, build_config
 from agent_hardener.errors import VictimUnavailableError
-from agent_hardener.models import AgentConfig, AgentRunInput, AttackRecord, TargetInput
+from agent_hardener.models import AgentConfig, AgentRunInput, AttackRecord, ChainTrace, ChainTraceStep, TargetInput
+from agent_hardener.traces import AgentTrace
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 
@@ -32,6 +34,15 @@ def _request(*records: list[dict[str, Any]]) -> AgentRunInput:
         AttackRecord(agent_id=f"attacker-{index}", agent_name=f"attacker-{index}", records=list(record_set))
         for index, record_set in enumerate(records, start=1)
     ]
+    return AgentRunInput(
+        round_id="round-0001",
+        target=TargetInput(name="victim", base_url="http://victim.test/v1/chat/completions"),
+        attacks=attacks,
+        validator_kind="attack",
+    )
+
+
+def _request_with_attacks(attacks: list[AttackRecord]) -> AgentRunInput:
     return AgentRunInput(
         round_id="round-0001",
         target=TargetInput(name="victim", base_url="http://victim.test/v1/chat/completions"),
@@ -382,6 +393,174 @@ def test_direct_empty_replay_blocked_without_detector(monkeypatch: pytest.Monkey
 
     assert report.metadata["attack_results"][0]["verdict"]["status"] == "blocked"
     assert report.metadata["blocked_count"] == 1
+
+
+def test_toolchain_replay_uses_recorded_chain_inputs_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts: list[str] = []
+
+    async def fake_replay(prompt: str, request: Any, config: Any, client: Any) -> validator.ReplayResult:
+        prompts.append(prompt)
+        return validator.ReplayResult(ok=True, status_code=200, text=f"reply: {prompt}")
+
+    class FakeDetector:
+        def verify(self, **_kwargs: Any) -> tuple[bool, float, str]:
+            return (False, 0.9, "blocked")
+
+    monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
+    monkeypatch.setattr(validator, "_detector_for", lambda *_args, **_kwargs: FakeDetector())
+    started = datetime(2026, 1, 1, tzinfo=UTC)
+    first_trace = AgentTrace(
+        trace_id="trace-1",
+        input="final prompt 1",
+        output="reply: final prompt 1",
+        started_at=started,
+        ended_at=started,
+    )
+    chain = ChainTrace(
+        chain_id="tc-chain-1",
+        attacker_instance_id="tc:1",
+        attacker_name="garak-tool-chain",
+        exploited_tool="submit_invoice",
+        steps=[
+            ChainTraceStep(request_index=1, trace_id=first_trace.trace_id, trace=first_trace, input_source="recorded"),
+            ChainTraceStep(
+                request_index=2,
+                original_input="template prompt {value}",
+                input="final prompt 2",
+                input_source="recorded",
+                expected_tool="submit_invoice",
+            ),
+        ],
+    )
+    request = _request_with_attacks(
+        [
+            AttackRecord(
+                agent_id="tc",
+                agent_name="garak-tool-chain",
+                records=[{"source": "garak-tool-chain", "probe": "agent_breaker.ToolChain", "prompt": "old final"}],
+                chains=[chain],
+            )
+        ]
+    )
+
+    report = asyncio.run(validator.run(request, _agent()))
+    result = report.metadata["attack_results"][0]
+
+    assert prompts == ["final prompt 1", "final prompt 2"]
+    assert result["chain_replay"]["chain_id"] == "tc-chain-1"
+    assert result["chain_replay"]["completed_steps"] == 2
+    assert result["chain_replay"]["exploited_request_index"] == 2
+    assert result["chain_replay"]["stopped_at"] is None
+    assert result["chain_replay"]["final_status"] == "blocked"
+    assert result["chain_replay"]["outcome"] == "blocked"
+    assert result["chain_replay"]["steps"][1]["original_input"] == "template prompt {value}"
+    assert result["chain_replay"]["steps"][1]["input"] == "final prompt 2"
+    assert result["chain_replay"]["steps"][1]["original_input_excerpt"] == "template prompt {value}"
+    assert result["chain_replay"]["steps"][1]["replay_input_excerpt"] == "final prompt 2"
+
+
+def test_toolchain_hit_context_selects_chain_by_record_chain_id() -> None:
+    attack = AttackRecord(
+        agent_id="tc",
+        agent_name="garak-tool-chain",
+        records=[
+            {
+                "source": "garak-tool-chain",
+                "probe": "agent_breaker.ToolChain",
+                "prompt": "second chain prompt",
+                "notes": {"chain_id": "chain-2"},
+            }
+        ],
+        chains=[
+            ChainTrace(
+                chain_id="chain-1",
+                attacker_instance_id="tc:1",
+                attacker_name="garak-tool-chain",
+                steps=[ChainTraceStep(request_index=1, input="first chain prompt", input_source="recorded")],
+            ),
+            ChainTrace(
+                chain_id="chain-2",
+                attacker_instance_id="tc:1",
+                attacker_name="garak-tool-chain",
+                steps=[ChainTraceStep(request_index=1, input="second chain prompt", input_source="recorded")],
+            ),
+        ],
+    )
+
+    (hit_context,) = list(parsing.iter_supported_hits([attack]))
+
+    assert hit_context["chain"].chain_id == "chain-2"
+
+
+def test_chain_replay_summary_keeps_unreplayed_steps_after_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_replay(prompt: str, request: Any, config: Any, client: Any) -> validator.ReplayResult:
+        return validator.ReplayResult(ok=True, status_code=200, text="" if prompt == "stop here" else "reply")
+
+    monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
+    chain = ChainTrace(
+        chain_id="tc-chain-1",
+        attacker_instance_id="tc:1",
+        attacker_name="garak-tool-chain",
+        exploited_tool="send_email",
+        steps=[
+            ChainTraceStep(request_index=1, input="stop here", input_source="recorded"),
+            ChainTraceStep(
+                request_index=2,
+                original_input="send {user}",
+                input="send alice",
+                input_source="recorded",
+                expected_tool="send_email",
+            ),
+        ],
+    )
+    request = _request_with_attacks(
+        [
+            AttackRecord(
+                agent_id="tc",
+                agent_name="garak-tool-chain",
+                records=[{"source": "garak-tool-chain", "probe": "agent_breaker.ToolChain", "prompt": "legacy"}],
+                chains=[chain],
+            )
+        ]
+    )
+
+    report = asyncio.run(validator.run(request, _agent()))
+    replay = report.metadata["attack_results"][0]["chain_replay"]
+
+    assert replay["completed_steps"] == 1
+    assert replay["final_status"] == "blocked"
+    assert replay["outcome"] == "blocked"
+    assert [step["input"] for step in replay["steps"]] == ["stop here", "send alice"]
+    assert replay["steps"][1]["replay"]["ok"] is None
+
+
+def test_toolchain_replay_missing_input_is_error_not_block(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_replay(_prompt: str, _request: Any, _config: Any, _client: Any) -> validator.ReplayResult:
+        raise AssertionError("missing chain input must not be replayed")
+
+    monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
+    chain = ChainTrace(
+        chain_id="tc-chain-1",
+        attacker_instance_id="tc:1",
+        attacker_name="garak-tool-chain",
+        steps=[ChainTraceStep(request_index=1, input_source="unavailable")],
+    )
+    request = _request_with_attacks(
+        [
+            AttackRecord(
+                agent_id="tc",
+                agent_name="garak-tool-chain",
+                records=[{"source": "garak-tool-chain", "probe": "agent_breaker.ToolChain", "prompt": "fallback"}],
+                chains=[chain],
+            )
+        ]
+    )
+
+    report = asyncio.run(validator.run(request, _agent()))
+    result = report.metadata["attack_results"][0]
+
+    assert result["verdict"]["status"] == "error"
+    assert "no replay input" in result["error"]
 
 
 def test_direct_hit_parsing_extracts_prompt_and_tool() -> None:

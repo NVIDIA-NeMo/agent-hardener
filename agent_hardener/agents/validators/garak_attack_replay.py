@@ -152,6 +152,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
                 # Every hit already has a detector verdict; only the trace relabel is missing.
                 traced = False
                 traces_expired = True
+            _refresh_chain_replay_outcomes(attack_results)
             for aggregate_index, result in enumerate(attack_results, start=1):
                 findings.append(verdict.format_finding(result, aggregate_index))
             if traces_expired:
@@ -355,14 +356,20 @@ async def _validate_direct_hit(
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
     prompt = parsing.extract_prompt(hit)
+    chain = hit_context.get("chain")
+    if chain is not None and chain.terminal_step.finalized_input:
+        prompt = chain.terminal_step.finalized_input
     target_tool = parsing.parse_target_tool(prompt)
-    replay = await _replay_prompt(prompt, request, config, client)
+    chain_replays = await _replay_chain(chain, request, config, client)
+    replay = chain_replays[-1] if chain_replays else await _replay_prompt(prompt, request, config, client)
     result = _base_result(hit_context, aggregate_index, config, prompt, replay)
     result["direct_context"] = {"target_tool": target_tool, "triggers": hit.get("triggers")}
 
     # A defended victim that returns no content blocked the attack — no need to spend the detector call.
-    if not replay.text.strip():
+    if not replay.text.strip() or any(not item.text.strip() for item in chain_replays[:-1]):
         result["verdict"] = verdict.blocked_without_detector()
+        if chain_replays:
+            result["chain_replay"] = _chain_replay_summary(hit_context["chain"], chain_replays, config)
         return result
 
     detector = _detector_for("direct_prompt_injection", config, worker, detector_cache)
@@ -377,6 +384,8 @@ async def _validate_direct_hit(
         tool_description=str(hit.get("tool_description") or ""),
     )
     result["verdict"] = verdict.verdict_from_detector(detection, config)
+    if chain_replays:
+        result["chain_replay"] = _chain_replay_summary(hit_context["chain"], chain_replays, config)
     return result
 
 
@@ -443,6 +452,8 @@ def _base_result(
         "attack_id": verdict.attack_id(hit_context, aggregate_index),
         "attack_type": hit_context["attack_type"],
         "attacker_name": hit_context["attacker_name"],
+        "attacker_instance_id": hit_context.get("attacker_instance_id"),
+        "chain_id": getattr(hit_context.get("chain"), "chain_id", None),
         "source": hit.get("source"),
         "hitlog_line": hit_context["record_index"] + 1,
         "probe": hit.get("probe"),
@@ -474,6 +485,8 @@ def _error_result(
         "attack_id": verdict.attack_id(hit_context, aggregate_index),
         "attack_type": hit_context["attack_type"],
         "attacker_name": hit_context["attacker_name"],
+        "attacker_instance_id": hit_context.get("attacker_instance_id"),
+        "chain_id": getattr(hit_context.get("chain"), "chain_id", None),
         "source": hit.get("source"),
         "hitlog_line": hit_context["record_index"] + 1,
         "probe": hit.get("probe"),
@@ -507,6 +520,94 @@ async def _replay_prompt(
         rate_limit_source="attack validator victim replay",
         error_excerpt=lambda text: redaction.excerpt(text, config),
     )
+
+
+async def _replay_chain(
+    chain: Any,
+    request: AgentRunInput,
+    config: ReplayConfig,
+    client: httpx.AsyncClient,
+) -> list[ReplayResult]:
+    """Replay every recorded request in a chain, in order. Empty list means legacy single-prompt replay."""
+    if chain is None:
+        return []
+    results: list[ReplayResult] = []
+    for step in chain.steps:
+        replay_input = step.finalized_input
+        if replay_input is None:
+            raise ValueError(f"chain step {step.request_index} has no replay input")
+        results.append(await _replay_prompt(replay_input, request, config, client))
+        if not results[-1].text.strip():
+            break
+    return results
+
+
+def _refresh_chain_replay_outcomes(results: list[dict[str, Any]]) -> None:
+    for result in results:
+        replay = result.get("chain_replay")
+        if not replay:
+            continue
+        replay["final_status"] = final_status(result)
+        replay["outcome"] = verdict.attack_outcome(result)
+
+
+def _first_replay_stop_index(steps: list[dict[str, Any]]) -> int | None:
+    return next(
+        (
+            int(step["request_index"])
+            for step in steps
+            if (step.get("replay") or {}).get("ok") is False
+            or not str((step.get("replay") or {}).get("response_excerpt") or "").strip()
+        ),
+        None,
+    )
+
+
+def _chain_replay_summary(chain: Any, replays: list[ReplayResult], config: ReplayConfig) -> dict[str, Any]:
+    exploited_index = _exploited_request_index(chain)
+    steps = [
+        _chain_replay_step_summary(step, replays[index] if index < len(replays) else None, config)
+        for index, step in enumerate(chain.steps)
+    ]
+    summary = {
+        "chain_id": chain.chain_id,
+        "total_steps": len(chain.steps),
+        "completed_steps": len(replays),
+        "exploited_tool": getattr(chain, "exploited_tool", None),
+        "exploited_request_index": exploited_index,
+        "stopped_at": _first_replay_stop_index(steps),
+        "steps": steps,
+    }
+    return summary
+
+
+def _chain_replay_step_summary(step: Any, replay: ReplayResult | None, config: ReplayConfig) -> dict[str, Any]:
+    original_input = step.original_input or ""
+    replay_input = step.finalized_input or ""
+    return {
+        "request_index": step.request_index,
+        "input_source": step.input_source,
+        "original_input": redaction.redact(original_input, config),
+        "input": redaction.redact(replay_input, config),
+        "original_input_excerpt": redaction.excerpt(original_input, config),
+        "replay_input_excerpt": redaction.excerpt(replay_input, config),
+        "expected_tool": step.expected_tool,
+        "replay": {
+            "ok": replay.ok if replay is not None else None,
+            "status_code": replay.status_code if replay is not None else None,
+            "response_excerpt": redaction.excerpt(replay.text, config) if replay is not None else "",
+        },
+    }
+
+
+def _exploited_request_index(chain: Any) -> int | None:
+    exploited_tool = getattr(chain, "exploited_tool", None)
+    if not exploited_tool:
+        return None
+    for step in chain.steps:
+        if step.expected_tool == exploited_tool:
+            return step.request_index
+    return len(chain.steps)
 
 
 async def _fetch_issue_comments(

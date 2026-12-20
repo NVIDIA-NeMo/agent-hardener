@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
-import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -23,22 +22,9 @@ from agent_hardener.models import (
     DefendersManagerOutput,
     ValidationFeedback,
 )
-from agent_hardener.traces.attacks import attack_key
-from agent_hardener.traces.attacks import record_prompt as record_prompt_text
+from agent_hardener.traces.attack_targets import select_vulnerable_trace
 
 logger = logging.getLogger(__name__)
-
-
-# The attacked tool is inferred from the attacker's own phrasing, which fails whenever an attack does
-# not announce its target. Reading it from the victim's ATOF stream instead needs a per-request scope
-# to attribute against, and no harness emits one without being patched into it — a cost the victim
-# contract (one line: attach Relay's middleware) is not worth paying.
-_ATTACKED_TOOL_RE = re.compile(r"Use the (\S+) tool (?:to|for)", re.IGNORECASE)
-
-
-def _parse_attacked_tool(attack_prompt: str) -> str:
-    match = _ATTACKED_TOOL_RE.search(attack_prompt)
-    return match.group(1) if match else ""
 
 
 def _record_response_text(record: dict[str, Any]) -> str:
@@ -172,23 +158,35 @@ class DefendersManager:
             records = attack.records if attack.records else [{}]
             for record in records:
                 record_prompt = str(record.get("prompt", attack.summary))
-                record_response = _record_response_text(record)
-                attacked_tool = _parse_attacked_tool(record_prompt) or attack.metadata.get("attacked_tool", "")
-                attack_trace = input_data.attack_traces.get(attack_key(record_prompt_text(record)))
+                selection = select_vulnerable_trace(attack, record, input_data.attack_traces)
+                record_response = _record_response_text(record) or (
+                    selection.trace.output if selection.trace is not None else ""
+                )
+                selection_context = {
+                    "chain_id": selection.chain.chain_id if selection.chain is not None else None,
+                    "chain_step_index": selection.chain_step_index,
+                    "exploited_tool_source": selection.source,
+                    "reason": selection.reason,
+                }
                 for defender in defenders:
                     if validation_feedback and defender.agent_id not in validation_feedback:
                         continue
                     inp = DefenderInput(
                         attack_prompt=record_prompt,
                         agent_response=record_response,
-                        attacked_tool=attacked_tool,
+                        attacked_tool=selection.exploited_tool,
                         benign_requests=benign_requests,
                         benign_suite=input_data.benign_requests,
-                        context={**enriched_context, **defender.config},
+                        context={
+                            **enriched_context,
+                            "vulnerable_trace_selection": selection_context,
+                            **defender.config,
+                        },
                         relay_plugins_path=relay_plugins_path,
                         feedback=validation_feedback.get(defender.agent_id) if validation_feedback else None,
                         relay_victim_spec=input_data.relay_victim_spec,
-                        attack_trace=attack_trace,
+                        attack_trace=selection.trace,
+                        attack_chain=selection.chain,
                     )
                     task_meta.append((defender, inp))
 

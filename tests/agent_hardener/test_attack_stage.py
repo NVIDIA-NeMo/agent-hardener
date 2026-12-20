@@ -9,14 +9,20 @@ import pytest
 
 from agent_hardener.errors import AttackerError, VictimUnavailableError
 from agent_hardener.models.contracts import AttackRecord
-from agent_hardener.runtime.stages.attack import raise_on_attacker_failure
+from agent_hardener.runtime.stages.attack import (
+    _attacker_component_name,
+    _live_attacker_instance_ids,
+    _with_attacker_instance_ids,
+    raise_on_attacker_failure,
+)
 
 pytestmark = pytest.mark.unit
 
 
 class _Agent:
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, agent_id: str | None = None) -> None:
         self.name = name
+        self.agent_id = agent_id or name
 
 
 def _record(ok: bool, error: str | None = None) -> AttackRecord:
@@ -51,3 +57,34 @@ def test_a_victim_turn_timeout_is_reported_as_the_victim_not_the_attacker() -> N
     with pytest.raises(VictimUnavailableError) as exc_info:
         raise_on_attacker_failure([_Agent("garak-agent-breaker")], [record])
     assert exc_info.value.category == "victim_unavailable"
+
+
+def test_attacker_instance_ids_keep_live_preloaded_and_existing_ids_separate() -> None:
+    outputs = _with_attacker_instance_ids(
+        [
+            AttackRecord(agent_id="ab", agent_name="AB"),
+            AttackRecord(agent_id="ab", agent_name="AB"),
+            AttackRecord(agent_id="ab", agent_name="AB", metadata={"preloaded": True}),
+            AttackRecord(agent_id="tc", agent_name="TC", metadata={"attacker_instance_id": "custom-id"}),
+        ]
+    )
+
+    assert [record.metadata["attacker_instance_id"] for record in outputs] == [
+        "live:ab:0",
+        "live:ab:1",
+        "preloaded:ab:0",
+        "custom-id",
+    ]
+
+
+def test_live_attacker_instance_ids_are_available_before_launch() -> None:
+    assert _live_attacker_instance_ids([_Agent("AB", "ab"), _Agent("AB", "ab"), _Agent("TC", "tc")]) == [
+        "live:ab:0",
+        "live:ab:1",
+        "live:tc:0",
+    ]
+
+
+def test_attacker_component_name_prefers_instance_id() -> None:
+    output = AttackRecord(agent_id="tc", agent_name="TC", metadata={"attacker_instance_id": "live:tc:0"})
+    assert _attacker_component_name(_Agent("TC", "tc"), output) == "live:tc:0"

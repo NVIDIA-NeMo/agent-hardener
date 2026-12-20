@@ -18,7 +18,7 @@ from agent_hardener.errors import (
     VictimUnavailableError,
 )
 from agent_hardener.events import EventType
-from agent_hardener.models import ARTIFACT_DIR_KEY, AgentRunInput, AttackRecord
+from agent_hardener.models import ARTIFACT_DIR_KEY, ATTACKER_INSTANCE_ID_KEY, AgentRunInput, AttackRecord
 from agent_hardener.runtime.stages.agent_invoker import all_ok, collect_outputs
 from agent_hardener.storage import to_jsonable
 from agent_hardener.swarm_tracker import GARAK
@@ -86,19 +86,24 @@ class AttackStage:
                 count=len(preloaded_attacks),
                 record_count=sum(len(attack.records) for attack in preloaded_attacks),
             )
-        # Hand file-producing attackers (e.g. the garak agent breaker) their ready round-scoped output dir.
-        request = AgentRunInput(
-            round_id=recorder.round_id,
-            target=self.config.target,
-            context={**self.invoker.request_context(), ARTIFACT_DIR_KEY: str(store.round_artifact_dir(GARAK))},
+        # Hand file-producing attackers their round-scoped output dir plus a concrete invocation id.
+        base_context = {**self.invoker.request_context(), ARTIFACT_DIR_KEY: str(store.round_artifact_dir(GARAK))}
+        request = AgentRunInput(round_id=recorder.round_id, target=self.config.target, context=base_context)
+        live_attackers = list(
+            zip(self.config.attackers, _live_attacker_instance_ids(self.config.attackers), strict=True)
         )
         phase_started_at = perf_counter()
         recorder.emit(EventType.PHASE_STARTED, phase="attackers", count=len(self.config.attackers))
         results = await gather_limited_ordered(
-            self.config.attackers,
+            live_attackers,
             len(self.config.attackers) or 1,
-            lambda agent: self.invoker.run_agent(
-                agent, request, "attackers", recorder.mission_id, recorder.logger, recorder.events
+            lambda item: self.invoker.run_agent(
+                item[0],
+                request.model_copy(update={"context": {**base_context, ATTACKER_INSTANCE_ID_KEY: item[1]}}),
+                "attackers",
+                recorder.mission_id,
+                recorder.logger,
+                recorder.events,
             ),
             return_exceptions=True,
         )
@@ -106,6 +111,7 @@ class AttackStage:
             *preloaded_attacks,
             *collect_outputs(results, self.config.attackers, request, AttackRecord, recorder.logger),
         ]
+        outputs = _with_attacker_instance_ids(outputs)
         phase_duration = perf_counter() - phase_started_at
         recorder.emit(
             EventType.PHASE_COMPLETED,
@@ -131,7 +137,7 @@ class AttackStage:
         # Attackers run once for the round; their component files live at the round dir.
         live_outputs = outputs[len(outputs) - len(self.config.attackers) :]
         for agent, output in zip(self.config.attackers, live_outputs, strict=False):
-            store.write_component(store.round_dir, "attacker", agent.name, output)
+            store.write_component(store.round_dir, "attacker", _attacker_component_name(agent, output), output)
 
         # A live attacker that failed (e.g. timed out) leaves no valid attack corpus — surface it as a
         # hard error rather than a spurious "0 hits". Artifacts above are already written for post-mortem.
@@ -168,3 +174,40 @@ def raise_on_attacker_failure(attackers: list[Any], live_outputs: list[AttackRec
     metadata = failed[0][1].metadata
     error = _FAILURE_ERRORS.get(str(metadata.get("failure_code")), AttackerError)
     raise error(f"attacker(s) {names} did not complete: {reason}", remediation=metadata.get("remediation") or None)
+
+
+def _with_attacker_instance_ids(outputs: list[AttackRecord]) -> list[AttackRecord]:
+    """Stamp every attacker output with a stable per-round instance id for reporting and attribution."""
+    counts: dict[str, int] = {}
+    enriched: list[AttackRecord] = []
+    for output in outputs:
+        metadata = dict(output.metadata)
+        if metadata.get("attacker_instance_id"):
+            enriched.append(output)
+            continue
+        source = "preloaded" if metadata.get("preloaded") else "live"
+        base = output.agent_id or output.agent_name
+        key = f"{source}:{base}"
+        index = counts.get(key, 0)
+        counts[key] = index + 1
+        metadata["attacker_instance_id"] = f"{key}:{index}"
+        enriched.append(output.model_copy(update={"metadata": metadata}))
+    return enriched
+
+
+def _live_attacker_instance_ids(attackers: list[Any]) -> list[str]:
+    """Return stable per-round ids before launch so artifacts cannot collide."""
+    counts: dict[str, int] = {}
+    instance_ids: list[str] = []
+    for agent in attackers:
+        base = agent.agent_id or agent.name
+        key = f"live:{base}"
+        index = counts.get(key, 0)
+        counts[key] = index + 1
+        instance_ids.append(f"{key}:{index}")
+    return instance_ids
+
+
+def _attacker_component_name(agent: Any, output: AttackRecord) -> str:
+    """Persist duplicate attacker types separately by naming snapshots with their invocation id."""
+    return str(output.metadata.get(ATTACKER_INSTANCE_ID_KEY) or agent.name)

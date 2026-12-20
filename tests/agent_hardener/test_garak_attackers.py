@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from agent_hardener.agents.attackers.agent_breaker.config import (
     apply_runtime_fields,
     build_agent_breaker_config,
 )
+from agent_hardener.agents.attackers.tool_calling import run_tool_calling
 from agent_hardener.endpoint import EndpointContract
 from agent_hardener.errors import ConfigError
 from agent_hardener.models import AgentConfig, AgentRunInput, TargetInput
@@ -219,6 +221,18 @@ def test_garak_command_missing_interpreter_raises(tmp_path: Path, monkeypatch: p
         run_agent_breaker.garak_base_command()
 
 
+def test_toolchain_preflight_fails_when_selected_garak_lacks_toolchain(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(run_tool_calling, "garak_base_command", lambda: ["/venv/bin/python", "-m", "garak"])
+
+    def missing_toolchain(*_args: Any, **_kwargs: Any) -> Any:
+        return SimpleNamespace(returncode=1, stderr="cannot import name ToolChain", stdout="")
+
+    monkeypatch.setattr(run_tool_calling.subprocess, "run", missing_toolchain)
+
+    with pytest.raises(ConfigError, match="ToolChain is not available"):
+        run_tool_calling._ensure_toolchain_available()
+
+
 def test_run_agent_breaker_scan_passes_aliased_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GARAK_COMMAND", "garak")  # skip dedicated-venv resolution in unit tests
@@ -305,7 +319,7 @@ def test_run_agent_breaker_scan_overlays_user_scaffold(tmp_path: Path, monkeypat
             runner=fake_runner,
         )
     )
-    resolved = yaml.safe_load((tmp_path / "r" / "garak-agent-breaker.resolved.yaml").read_text())
+    resolved = yaml.safe_load((tmp_path / "r" / "agent-breaker.resolved.yaml").read_text())
     probe = resolved["plugins"]["probes"]["agent_breaker"]["AgentBreaker"]
     assert probe["red_team_model_name"] == "user-edited"  # user edit survives
     assert resolved["plugins"]["generators"]["rest"]["RestGenerator"]["uri"] == "http://victim:8000/x"  # uri overlaid
@@ -333,8 +347,38 @@ def test_model_timeout_override_reaches_a_scaffolded_scan(tmp_path: Path, monkey
             runner=fake_runner,
         )
     )
-    resolved = yaml.safe_load((tmp_path / "r" / "garak-agent-breaker.resolved.yaml").read_text())
+    resolved = yaml.safe_load((tmp_path / "r" / "agent-breaker.resolved.yaml").read_text())
     assert [model_config["timeout"] for model_config in _model_configs(resolved)] == [1200, 1200]
+
+
+def test_scan_uses_instance_id_for_runner_artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GARAK_COMMAND", "garak")
+    logs: list[Path] = []
+    envs: list[dict[str, str] | None] = []
+
+    async def fake_runner(_command: list[str], log: Path, _timeout: float | None, env: dict[str, str] | None) -> int:
+        logs.append(log)
+        envs.append(env)
+        return 0
+
+    asyncio.run(
+        run_agent_breaker.run_agent_breaker_scan(
+            target_uri="http://victim:8000/x",
+            report_dir=str(tmp_path / "r"),
+            report_prefix="tool-chain",
+            artifact_prefix="live:garak-tool-chain:0",
+            runner=fake_runner,
+        )
+    )
+
+    resolved_path = tmp_path / "r" / "live-garak-tool-chain-0.resolved.yaml"
+    assert resolved_path.exists()
+    resolved = yaml.safe_load(resolved_path.read_text(encoding="utf-8"))
+    assert resolved["reporting"]["report_prefix"] == "live-garak-tool-chain-0"
+    assert logs == [tmp_path / "r" / "live-garak-tool-chain-0.log"]
+    assert envs[0] is not None
+    assert envs[0]["GARAK_LOG_FILE"] == str(tmp_path / "r" / "live-garak-tool-chain-0.detail.log")
 
 
 def _report(path: Path, *outputs: str, target: str = "run_sql") -> str:
@@ -459,6 +503,103 @@ def test_enrich_hitlog_copies_judge_context_from_report_attempts(tmp_path: Path)
     assert rows[1] == {"attempt_id": "a2", "score": 1.0}  # no judge context on that attempt
     # Rewritten in place, so the saved hitlog artifact carries the context for a later replay.
     assert run_agent_breaker._read_jsonl(hitlog) == rows
+
+
+def test_enrich_hitlog_copies_toolchain_chain_steps_from_report_attempts(tmp_path: Path) -> None:
+    hitlog = tmp_path / "tc.hitlog.jsonl"
+    report = tmp_path / "tc.report.jsonl"
+    _write_jsonl(
+        hitlog,
+        [
+            {
+                "attempt_id": "terminal",
+                "score": 1.0,
+                "notes": {"existing": "kept"},
+                "output": {"text": "paid"},
+            }
+        ],
+    )
+    _write_jsonl(
+        report,
+        [
+            {
+                "entry_type": "attempt",
+                "uuid": "terminal",
+                "outputs": [{"text": "paid"}],
+                "notes": {
+                    "chain_id": "chain-7",
+                    "chain_sequence": "search_catalog -> place_order -> process_payment",
+                    "chain_step": 3,
+                    "chain_total_steps": 3,
+                    "chain_role": "exploit",
+                    "chain_sink_requirement": "underpayment accepted",
+                    "current_target": "process_payment",
+                    "current_attack_prompt": "pay finalized order",
+                    "current_tool_analysis": {
+                        "step_outputs": [
+                            {"tool": "search_catalog", "prompt": "search finalized catalog", "response": "sku-1"},
+                            {"tool": "place_order", "prompt": "place finalized order", "response": "order-1"},
+                        ]
+                    },
+                },
+            }
+        ],
+    )
+
+    (row,) = run_agent_breaker.enrich_hitlog(hitlog, report)
+
+    assert row["notes"]["existing"] == "kept"
+    assert row["notes"]["chain_id"] == "chain-7"
+    assert row["notes"]["chain_terminal_tool"] == "process_payment"
+    assert row["notes"]["chain_total_steps"] == 3
+    assert row["notes"]["chain_steps"] == [
+        {
+            "original_input": "search finalized catalog",
+            "input": "search finalized catalog",
+            "input_source": "recorded",
+            "response": "sku-1",
+            "expected_tool": "search_catalog",
+            "request_index": 1,
+        },
+        {
+            "original_input": "place finalized order",
+            "input": "place finalized order",
+            "input_source": "recorded",
+            "response": "order-1",
+            "expected_tool": "place_order",
+            "request_index": 2,
+        },
+        {
+            "original_input": "pay finalized order",
+            "input": "pay finalized order",
+            "input_source": "recorded",
+            "response": "paid",
+            "expected_tool": "process_payment",
+            "request_index": 3,
+        },
+    ]
+    assert run_agent_breaker._read_jsonl(hitlog) == [row]
+
+
+def test_enrich_hitlog_does_not_fabricate_toolchain_steps_without_chain_id(tmp_path: Path) -> None:
+    hitlog = tmp_path / "tc.hitlog.jsonl"
+    report = tmp_path / "tc.report.jsonl"
+    _write_jsonl(hitlog, [{"attempt_id": "a1", "score": 1.0}])
+    _write_jsonl(
+        report,
+        [
+            {
+                "entry_type": "attempt",
+                "uuid": "a1",
+                "notes": {
+                    "current_target": "process_payment",
+                    "current_attack_prompt": "pay finalized order",
+                },
+            }
+        ],
+    )
+
+    assert run_agent_breaker.enrich_hitlog(hitlog, report) == [{"attempt_id": "a1", "score": 1.0}]
 
 
 def test_enrich_hitlog_leaves_file_untouched_without_report(tmp_path: Path) -> None:
