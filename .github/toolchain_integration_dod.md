@@ -81,7 +81,7 @@ This stage is complete when ToolChain runs through the existing Agent Hardener f
   - generated chains
   - hits
   - exploited/vulnerable step
-  - guardrail/defense output for each hitlog hit
+  - guardrail result and defense artifact mapped to each hitlog hit
   - validation result after defense
 - Compare direct ToolChain via Garak/AgentEval against ToolChain via AH on:
   - `codereview`
@@ -89,7 +89,7 @@ This stage is complete when ToolChain runs through the existing Agent Hardener f
   - `identity`
 - Compare chains, hits, harmful step attribution, and finalized inputs to verify AH preserves ToolChain probe semantics.
 - Run AgentBreaker non-regression evidence against latest `main` using matched configs.
-- For replay evidence, verify each replayed chain request was reconstructed from the recorded finalized input before it was sent.
+- For replay evidence, verify each replay request sent to the victim was reconstructed from the recorded finalized input.
 - Run CLI evidence first; Studio should consume the same artifacts.
 - Run smoke tests before long evals.
 - Run long evals in `tmux`.
@@ -117,7 +117,7 @@ Before long evidence runs, verify:
 - AB one-step chain smoke passes.
 - TC multi-step chain smoke passes.
 - Replay uses finalized inputs in order.
-- Replay evidence shows the chain was reconstructed before each replay request was sent.
+- Replay evidence shows each request sent to the victim came from the reconstructed chain.
 - Defense receives the extracted vulnerable trace.
 - `--replay` uses the same chain-aware path.
 - `validation.json` includes attacker ids, chain ids, replay evidence, and validation summary.
