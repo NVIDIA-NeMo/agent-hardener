@@ -5,44 +5,79 @@
 
 from __future__ import annotations
 
+import hashlib
+import shutil
 import subprocess
 from pathlib import Path
 
 import yaml
 
 from agent_hardener.agents.attackers.agent_breaker.config import TOOLCHAIN_DETECTOR_SPEC, TOOLCHAIN_PROBE_SPEC
-from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import garak_base_command
+from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import (
+    DEFAULT_REPORT_DIR,
+    _artifact_stem,
+    garak_base_command,
+)
 from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import run as run_agent_breaker
 from agent_hardener.errors import ConfigError
-from agent_hardener.models import AgentConfig, AgentRunInput, AttackRecord
+from agent_hardener.models import ARTIFACT_DIR_KEY, AgentConfig, AgentRunInput, Artifact, AttackRecord
 
 
 async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
     """Run ToolChain with the same subprocess/report handling as AgentBreaker."""
     _ensure_toolchain_available()
-    _validate_recon_yaml(agent)
+    recon = _validate_recon_yaml(agent)
+    snapshot = _snapshot_recon_yaml(request, agent, recon)
     config = {
         **agent.config,
         "probe_spec": TOOLCHAIN_PROBE_SPEC,
         "detector_spec": TOOLCHAIN_DETECTOR_SPEC,
         "report_prefix": agent.config.get("report_prefix") or "tool-chain",
     }
-    return await run_agent_breaker(request, agent.model_copy(update={"config": config}))
+    result = await run_agent_breaker(request, agent.model_copy(update={"config": config}))
+    metadata = {
+        **result.metadata,
+        "toolchain_recon_path": str(recon),
+        "toolchain_recon_sha256": _sha256(recon),
+        "toolchain_recon_snapshot": str(snapshot),
+    }
+    artifacts = [*result.artifacts, Artifact(type="toolchain_recon", path=snapshot)]
+    return result.model_copy(update={"metadata": metadata, "artifacts": artifacts})
 
 
-def _validate_recon_yaml(agent: AgentConfig) -> None:
+def _validate_recon_yaml(agent: AgentConfig) -> Path:
     """Fail fast on a ToolChain manifest that Garak would reject later with less context."""
     path = agent.config.get("agent_config_file")
     if path is None:
-        return
+        raise ValueError("ToolChain requires agent_config_file")
     manifest = Path(str(path))
-    if not manifest.exists():
-        if manifest.is_absolute():
-            raise FileNotFoundError(f"ToolChain agent_config_file does not exist: {manifest}")
-        return
+    if not manifest.is_absolute():
+        raise ValueError(f"ToolChain agent_config_file must be resolved before the attacker runs: {manifest}")
+    if not manifest.is_file():
+        raise FileNotFoundError(f"ToolChain agent_config_file does not exist: {manifest}")
     data = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
     if not isinstance(data.get("agent_purpose"), str) or not isinstance(data.get("tools"), list):
         raise ValueError("ToolChain YAML must contain agent_purpose as text and tools as a list")
+    return manifest
+
+
+def _snapshot_recon_yaml(request: AgentRunInput, agent: AgentConfig, recon: Path) -> Path:
+    report_dir = Path(
+        str(agent.config.get("report_dir") or request.context.get(ARTIFACT_DIR_KEY) or DEFAULT_REPORT_DIR)
+    )
+    report_dir.mkdir(parents=True, exist_ok=True)
+    prefix = _artifact_stem(str(agent.config.get("report_prefix") or "tool-chain"))
+    snapshot = report_dir / f"{prefix}.recon.yaml"
+    shutil.copyfile(recon, snapshot)
+    return snapshot
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _ensure_toolchain_available() -> None:

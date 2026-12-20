@@ -22,7 +22,7 @@ from agent_hardener.agents.attackers.agent_breaker.config import (
 from agent_hardener.agents.attackers.tool_calling import run_tool_calling
 from agent_hardener.endpoint import EndpointContract
 from agent_hardener.errors import ConfigError
-from agent_hardener.models import AgentConfig, AgentRunInput, TargetInput
+from agent_hardener.models import AgentConfig, AgentRunInput, AttackRecord, TargetInput
 
 # --- config builder -----------------------------------------------------------------------
 
@@ -231,6 +231,58 @@ def test_toolchain_preflight_fails_when_selected_garak_lacks_toolchain(monkeypat
 
     with pytest.raises(ConfigError, match="ToolChain is not available"):
         run_tool_calling._ensure_toolchain_available()
+
+
+def test_toolchain_recon_validation_requires_resolved_file(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="requires agent_config_file"):
+        run_tool_calling._validate_recon_yaml(AgentConfig(name="tc", role="attacker"))
+
+    with pytest.raises(ValueError, match="must be resolved"):
+        run_tool_calling._validate_recon_yaml(
+            AgentConfig(name="tc", role="attacker", config={"agent_config_file": "agent_breaker/toolchain.yaml"})
+        )
+
+    invalid = tmp_path / "invalid.yaml"
+    invalid.write_text("tools: []\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="agent_purpose"):
+        run_tool_calling._validate_recon_yaml(
+            AgentConfig(name="tc", role="attacker", config={"agent_config_file": str(invalid)})
+        )
+
+
+def test_toolchain_run_records_recon_provenance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    recon = tmp_path / "toolchain.yaml"
+    recon.write_text("agent_purpose: seeded recon\ntools: []\n", encoding="utf-8")
+    round_dir = tmp_path / "garak"
+
+    monkeypatch.setattr(run_tool_calling, "_ensure_toolchain_available", lambda: None)
+
+    async def fake_run_agent_breaker(_request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
+        assert agent.config["probe_spec"] == run_tool_calling.TOOLCHAIN_PROBE_SPEC
+        assert agent.config["detector_spec"] == run_tool_calling.TOOLCHAIN_DETECTOR_SPEC
+        return AttackRecord(agent_id="tc", agent_name="garak-tool-chain")
+
+    monkeypatch.setattr(run_tool_calling, "run_agent_breaker", fake_run_agent_breaker)
+
+    request = AgentRunInput(
+        round_id="round-0001",
+        target=TargetInput(name="victim", base_url="http://127.0.0.1:8000/v1/chat/completions"),
+        context={"artifact_dir": str(round_dir)},
+    )
+    record = asyncio.run(
+        run_tool_calling.run(
+            request,
+            AgentConfig(name="garak-tool-chain", role="attacker", config={"agent_config_file": str(recon)}),
+        )
+    )
+
+    snapshot = round_dir / "tool-chain.recon.yaml"
+    assert snapshot.read_text(encoding="utf-8") == recon.read_text(encoding="utf-8")
+    assert record.metadata["toolchain_recon_path"] == str(recon)
+    assert record.metadata["toolchain_recon_snapshot"] == str(snapshot)
+    assert len(record.metadata["toolchain_recon_sha256"]) == 64
+    assert record.artifacts[-1].type == "toolchain_recon"
+    assert record.artifacts[-1].path == snapshot
 
 
 def test_run_agent_breaker_scan_passes_aliased_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

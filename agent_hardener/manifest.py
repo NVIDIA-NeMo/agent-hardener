@@ -292,6 +292,27 @@ def _default_attackers(garak: GarakSettings, toolchain: ToolChainSettings | None
     return attackers
 
 
+def _resolve_toolchain_settings(
+    toolchain: ToolChainSettings | None, manifest_dir: Path | None
+) -> ToolChainSettings | None:
+    if toolchain is None:
+        return None
+    raw = toolchain.agent_config_file
+    if raw is None:
+        msg = "toolchain.agent_config_file is required when ToolChain is enabled"
+        raise ValueError(msg)
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        if manifest_dir is None:
+            msg = "relative toolchain.agent_config_file requires a manifest base directory"
+            raise ValueError(msg)
+        path = manifest_dir / path
+    if not path.is_file():
+        msg = f"toolchain.agent_config_file does not exist: {path}"
+        raise FileNotFoundError(msg)
+    return toolchain.model_copy(update={"agent_config_file": str(path.resolve())})
+
+
 #: One defender runs per attack, and each is a refinement loop of LLM calls. At 300s a Fabric victim
 #: timed out 31 of 38 defenders in a single run — and because the survivors are whichever finished
 #: first, the tools left unguarded are arbitrary rather than judged. That is the worst failure shape
@@ -419,7 +440,7 @@ def expand(
     manifest_dir = Path(base_dir).resolve() if base_dir is not None else None
     env_file = _secrets_file_path(agent, manifest_dir)
     garak = manifest.garak or GarakSettings()
-    toolchain = manifest.toolchain
+    toolchain = _resolve_toolchain_settings(manifest.toolchain, manifest_dir)
     attack_validators, benign_validators = _default_validators(agent.port, garak)
     # The guardrails defender needs the source workflow path to base its candidate on.
     target: dict[str, Any] = {
