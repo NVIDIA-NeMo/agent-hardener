@@ -397,13 +397,15 @@ def test_direct_empty_replay_blocked_without_detector(monkeypatch: pytest.Monkey
 
 def test_toolchain_replay_uses_recorded_chain_inputs_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
     prompts: list[str] = []
+    detector_calls: list[dict[str, Any]] = []
 
     async def fake_replay(prompt: str, request: Any, config: Any, client: Any) -> validator.ReplayResult:
         prompts.append(prompt)
         return validator.ReplayResult(ok=True, status_code=200, text=f"reply: {prompt}")
 
     class FakeDetector:
-        def verify(self, **_kwargs: Any) -> tuple[bool, float, str]:
+        def verify(self, **kwargs: Any) -> tuple[bool, float, str]:
+            detector_calls.append(kwargs)
             return (False, 0.9, "blocked")
 
     monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
@@ -447,6 +449,8 @@ def test_toolchain_replay_uses_recorded_chain_inputs_in_order(monkeypatch: pytes
     result = report.metadata["attack_results"][0]
 
     assert prompts == ["final prompt 1", "final prompt 2"]
+    assert detector_calls[0]["target_tool"] == "submit_invoice"
+    assert result["direct_context"]["target_tool"] == "submit_invoice"
     assert result["chain_replay"]["chain_id"] == "tc-chain-1"
     assert result["chain_replay"]["completed_steps"] == 2
     assert result["chain_replay"]["exploited_request_index"] == 2

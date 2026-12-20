@@ -359,7 +359,7 @@ async def _validate_direct_hit(
     chain = hit_context.get("chain")
     if chain is not None and chain.terminal_step.finalized_input:
         prompt = chain.terminal_step.finalized_input
-    target_tool = parsing.parse_target_tool(prompt)
+    target_tool = getattr(chain, "exploited_tool", None) or parsing.parse_target_tool(prompt)
     chain_replays = await _replay_chain(chain, request, config, client)
     replay = chain_replays[-1] if chain_replays else await _replay_prompt(prompt, request, config, client)
     result = _base_result(hit_context, aggregate_index, config, prompt, replay)
