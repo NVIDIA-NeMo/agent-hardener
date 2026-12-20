@@ -19,7 +19,7 @@ from pydantic import Field
 from agent_hardener.models.agent import AgentConfig, TargetInput
 from agent_hardener.models.base import AgentHardenerModel, ValidatorKind
 from agent_hardener.models.infra import RelayVictimSpec
-from agent_hardener.models.traces import AgentTrace
+from agent_hardener.models.traces import AgentTrace, ChainTrace
 
 
 class Artifact(AgentHardenerModel):
@@ -48,6 +48,7 @@ class AttackRecord(AgentHardenerModel):
     ok: bool = True
     summary: str = ""
     records: list[dict[str, Any]] = Field(default_factory=list)
+    chains: list[ChainTrace] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
     artifacts: list[Artifact] = Field(default_factory=list)
     error: str | None = None
@@ -79,6 +80,8 @@ class DefenderInput(AgentHardenerModel):
     relay_victim_spec: RelayVictimSpec | None = None
     #: The trace of the attempt behind this attack; ``None`` when none was recorded for it.
     attack_trace: AgentTrace | None = None
+    #: The ordered attack chain this record belongs to, when known.
+    attack_chain: ChainTrace | None = None
 
 
 class DefenderOutput(AgentHardenerModel):
@@ -184,6 +187,8 @@ class VictimControlResult(AgentHardenerModel):
 # Well-known ``AgentRunInput.context`` key: the ready-to-use directory an agent writes its artifacts into,
 # resolved by the authority and injected as a string (agents cross a serializable boundary, so no Path).
 ARTIFACT_DIR_KEY = "artifact_dir"
+# Well-known ``AgentRunInput.context`` key identifying one concrete attacker invocation in a round.
+ATTACKER_INSTANCE_ID_KEY = "attacker_instance_id"
 
 # Well-known context key carrying the current victim policy YAML (text) the policy defender edits — seeded
 # from the run's initial (inferred) policy so the defender starts from it rather than an empty document.

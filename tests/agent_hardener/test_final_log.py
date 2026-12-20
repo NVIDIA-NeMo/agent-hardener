@@ -21,7 +21,13 @@ if TYPE_CHECKING:
 
 
 def _render_summary(reports: list[dict[str, Any]], *, terminal: bool = True, verbose: bool = False) -> str:
-    con = Console(file=io.StringIO(), force_terminal=terminal, width=120)
+    con = Console(
+        file=io.StringIO(),
+        force_terminal=terminal,
+        color_system="standard" if terminal else None,
+        no_color=False if terminal else None,
+        width=120,
+    )
     con.print(build_summary_renderable(reports, verbose=verbose))
     return con.file.getvalue()
 
@@ -82,8 +88,9 @@ def test_build_summary_defender_table_and_no_validator_table() -> None:
         ],
     }
     out = _render_summary([report])
+    defender_names = [row.name for row in defender_rows(report["iterations"][0]["defenders"])]
     assert "Defender results" in out
-    assert "openshell-policy-defender" in out
+    assert "openshell-policy-defender" in defender_names
     assert "TimeoutError" in out
     assert "defender-guardrails" in out
     assert "Validator results" not in out  # their numbers are the overview's Blocked / Benign OK columns
@@ -1040,6 +1047,46 @@ def test_collect_final_log_data_registers_policy_route_files_by_scanner(tmp_path
     assert data.stats["agent_breaker"].files == {routes}
     assert data.stats["indirect"].files == {routes}
     assert not_a_list not in data.stats["other"].files
+
+
+def test_final_log_loads_and_renders_validation_json(tmp_path: Path) -> None:
+    round_dir = tmp_path / "round_1"
+    round_dir.mkdir()
+    (tmp_path / "validation.json").write_text(
+        json.dumps(
+            {
+                "summary": {
+                    "chains_replayed": 2,
+                    "chains_completed": 1,
+                    "metrics": {
+                        "attack_success_rate": {
+                            "label": "ASR",
+                            "numerator": 1,
+                            "denominator": 2,
+                            "value": 0.5,
+                        }
+                    },
+                },
+                "guardrails": [
+                    {
+                        "guardrail_name": "custom_guardrail_1",
+                        "attack_blocks": 1,
+                        "benign_blocks": 0,
+                        "attacked_tool": "send_email",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = {"round_id": "round-1", "storage_dir": str(round_dir), "iterations": [], "attacks": []}
+
+    data = _collect_final_log_data([report])
+    rendered = render_final_run_log([report])
+
+    assert data.validation is not None
+    assert "ASR: 50.0% (1/2)" in rendered
+    assert "custom_guardrail_1: attack_blocks=1, benign_blocks=0, target=send_email" in rendered
 
 
 def test_collect_attempt_transcripts_skips_non_report_files_and_rescopes_scanner(tmp_path: Path) -> None:

@@ -220,8 +220,9 @@ def test_successful_session_flow_writes_storage_and_logs(tmp_path: Path) -> None
     assert not (round_dir / "defenders.json").exists()
     assert not (round_dir / "victim-control.json").exists()
     assert not (round_dir / "validators.json").exists()
-    # Attackers run once per round -> their component file is round-scoped, not per-iteration.
-    assert (round_dir / "attacker_attacker.json").exists()
+    # Attackers run once per round; the file name includes the stable attacker instance id.
+    attacker_files = list(round_dir.glob("attacker_live_attacker-*_0.json"))
+    assert len(attacker_files) == 1 and attacker_files[0].is_file()
     # Swarm Tracker per-iteration component files under iteration-1/.
     iteration_dir = round_dir / "iteration-1"
     assert (iteration_dir / "defenders_manager_manager.json").exists()

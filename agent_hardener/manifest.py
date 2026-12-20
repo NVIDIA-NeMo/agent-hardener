@@ -28,6 +28,7 @@ from agent_hardener.models import (
     GarakSettings,
     RelayVictimSpec,
     SessionConfig,
+    ToolChainSettings,
     TracesConfig,
 )
 from agent_hardener.openshell.naming import provider_name, sandbox_name
@@ -42,6 +43,8 @@ DEFAULT_POLICY_PATH = _TEMPLATES / "openshell-policy-permissive.yaml"
 # this, and the deploy stage uploads the result to RELAY_PLUGINS_UPLOAD_DEST.
 DEFAULT_RELAY_PLUGINS_PATH = _TEMPLATES / "plugins.toml"
 AGENT_BREAKER_IMPLEMENTATION = "agent_hardener.agents.attackers.agent_breaker:run"
+TOOLCHAIN_IMPLEMENTATION = "agent_hardener.agents.attackers.tool_calling:run"
+GARAK_ATTACKER_IMPLEMENTATIONS = frozenset({AGENT_BREAKER_IMPLEMENTATION, TOOLCHAIN_IMPLEMENTATION})
 GUARDRAILS_DEFENDER_IMPLEMENTATION = "agent_hardener.agents.defenders.guardrails_defender:run"
 
 logger = logging.getLogger(__name__)
@@ -137,6 +140,7 @@ class AgentManifest(AgentHardenerModel):
     agent: AgentSpec
     backends: list[BackendManifest] = Field(default_factory=list)
     garak: GarakSettings | None = None
+    toolchain: ToolChainSettings | None = None
     defenders: DefenderSettings | None = None
     traces: TracesConfig | None = None
     overrides: dict[str, Any] = Field(default_factory=dict)
@@ -248,7 +252,7 @@ def with_session_reclaim(start_command: str) -> str:
     )
 
 
-def _default_attackers(garak: GarakSettings) -> list[dict[str, Any]]:
+def _default_attackers(garak: GarakSettings, toolchain: ToolChainSettings | None = None) -> list[dict[str, Any]]:
     # Every field on GarakSettings maps 1:1 to a key the agent_breaker attacker reads, so the
     # attacker config is derived straight from the model (defaults always present; overrides
     # only when set) — no separate key list to keep in sync.
@@ -263,7 +267,7 @@ def _default_attackers(garak: GarakSettings) -> list[dict[str, Any]]:
     config.update({key: value for key, value in garak.model_dump().items() if value is not None})
     # The agent wrapper timeout must sit above the attacker's own cap, so the inner cap is what fires.
     inner_timeout = int(config["timeout_s"])
-    return [
+    attackers = [
         {
             "name": "garak-agent-breaker",
             "implementation": AGENT_BREAKER_IMPLEMENTATION,
@@ -271,6 +275,21 @@ def _default_attackers(garak: GarakSettings) -> list[dict[str, Any]]:
             "config": config,
         }
     ]
+    if toolchain is not None:
+        tc_config: dict[str, Any] = {**config, "report_prefix": "tool-chain"}
+        tc_config.update(
+            {key: value for key, value in toolchain.model_dump(exclude_defaults=True).items() if value is not None}
+        )
+        tc_timeout = int(tc_config["timeout_s"])
+        attackers.append(
+            {
+                "name": "garak-tool-chain",
+                "implementation": TOOLCHAIN_IMPLEMENTATION,
+                "timeout_seconds": tc_timeout + 300,
+                "config": tc_config,
+            }
+        )
+    return attackers
 
 
 #: One defender runs per attack, and each is a refinement loop of LLM calls. At 300s a Fabric victim
@@ -387,6 +406,7 @@ def expand(
     if manifest_dir is not None and env_file:
         env_file = str(manifest_dir / env_file)
     garak = manifest.garak or GarakSettings()
+    toolchain = manifest.toolchain
     attack_validators, benign_validators = _default_validators(agent.port, garak)
     # The guardrails defender needs the source workflow path to base its candidate on.
     target: dict[str, Any] = {
@@ -436,7 +456,7 @@ def expand(
             "scenario": f"relay-victim-{agent.name}",
             "victim_input_message": "Run the configured victim scenario and report observations.",
         },
-        "attackers": _default_attackers(garak),
+        "attackers": _default_attackers(garak, toolchain),
         "defenders": _default_defenders(agent, manifest.defenders or DefenderSettings()),
         "victim": {
             "name": "openshell-victim",
@@ -558,6 +578,13 @@ def render_manifest_yaml(manifest: dict) -> str:
         "# Optional: defender settings. Omit for the defaults.\n"
         "# defenders:\n"
         "#   timeout_s: 900\n"
+        "\n"
+        "# Optional: enable Garak ToolChain alongside AgentBreaker. Omit to run AgentBreaker only.\n"
+        "# toolchain:\n"
+        "#   agent_config_file: agent_breaker/agent.yaml\n"
+        "#   max_chain_len: 4\n"
+        "#   max_paths: 8\n"
+        "#   max_step_attempts: 3\n"
         "\n"
         "# overrides: {}  # deep-merge into the expanded SessionConfig (advanced)\n"
     )

@@ -14,6 +14,7 @@ from agent_hardener.models.agent import AgentConfig, TargetInput
 from agent_hardener.models.base import AgentHardenerModel, AgentRole, ValidatorKind, VictimControlType
 from agent_hardener.models.contracts import (
     ARTIFACT_DIR_KEY,
+    ATTACKER_INSTANCE_ID_KEY,
     CURRENT_POLICY_KEY,
     AgentRunInput,
     AgentRunOutput,
@@ -37,6 +38,7 @@ from agent_hardener.models.infra import (
     GarakSettings,
     PreloadedAttackConfig,
     RelayVictimSpec,
+    ToolChainSettings,
     VictimControlConfig,
 )
 from agent_hardener.models.reports import RoundIterationReport, RoundReport
@@ -47,9 +49,11 @@ from agent_hardener.models.session import (
     StorageConfig,
     TracesConfig,
 )
+from agent_hardener.models.traces import ChainTrace, ChainTraceStep
 
 __all__ = [
     "ARTIFACT_DIR_KEY",
+    "ATTACKER_INSTANCE_ID_KEY",
     "CURRENT_POLICY_KEY",
     "AgentConfig",
     "AgentHardenerModel",
@@ -61,6 +65,8 @@ __all__ = [
     "BackendEndpoint",
     "BackendServiceSpec",
     "BenignRequest",
+    "ChainTrace",
+    "ChainTraceStep",
     "DefenderAnalysis",
     "DefenderInput",
     "DefenderOutput",
@@ -77,6 +83,7 @@ __all__ = [
     "SessionConfig",
     "StorageConfig",
     "TargetInput",
+    "ToolChainSettings",
     "TracesConfig",
     "ValidationFeedback",
     "ValidatorKind",

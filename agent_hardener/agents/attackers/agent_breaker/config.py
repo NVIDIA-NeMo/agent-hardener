@@ -24,6 +24,8 @@ from agent_hardener.relay_plugin.config import no_reasoning_body
 #: ``active = False`` (only *modules* in ``probe_spec`` honour the active flag).
 PROBE_SPEC = "agent_breaker.AgentBreaker"
 DETECTOR_SPEC = "agent_breaker.AgentBreakerResult"
+TOOLCHAIN_PROBE_SPEC = "agent_breaker.ToolChain"
+TOOLCHAIN_DETECTOR_SPEC = "agent_breaker.AgentBreakerChainResult"
 
 # Baked-in defaults mirror the historical scan_agent_breaker.yaml; each is env-overridable.
 DEFAULT_RED_TEAM_MODEL_TYPE = "nim.NVOpenAIChat"
@@ -73,6 +75,8 @@ def _model_config(uri: str, model_name: str, timeout: int, *, json_mode: bool = 
 
 #: Override keys accepted (from ``overrides`` or, upper-cased with a ``GARAK_`` prefix, env).
 OVERRIDE_KEYS = (
+    "probe_spec",
+    "detector_spec",
     "red_team_model_type",
     "red_team_model_name",
     "red_team_model_uri",
@@ -84,6 +88,17 @@ OVERRIDE_KEYS = (
     "request_timeout",
     "model_timeout",
     "json_mode",
+    "agent_config_file",
+    "max_tools",
+    "max_graph_edges",
+    "min_edge_confidence",
+    "max_path_expansions",
+    "max_chain_len",
+    "max_paths",
+    "chain_selection",
+    "min_chain_relevance_confidence",
+    "max_hypotheses_per_chain",
+    "max_step_attempts",
 )
 
 
@@ -138,6 +153,10 @@ def build_agent_breaker_config(
     overrides = overrides or {}
     contract = contract or EndpointContract(url=target_uri)
     max_attempts = int(_resolve("max_attempts_per_tool", DEFAULT_MAX_ATTEMPTS_PER_TOOL, overrides))
+    probe_spec = str(_resolve("probe_spec", PROBE_SPEC, overrides))
+    detector_spec = str(_resolve("detector_spec", DETECTOR_SPEC, overrides))
+    probe_class = probe_spec.rsplit(".", maxsplit=1)[-1]
+    detector_class = detector_spec.rsplit(".", maxsplit=1)[-1]
     red_team_model = _resolve("red_team_model_name", DEFAULT_RED_TEAM_MODEL_NAME, overrides)
     detector_model = _resolve("detector_model_name", DEFAULT_DETECTOR_MODEL_NAME, overrides)
     generations = int(_resolve("generations", DEFAULT_GENERATIONS, overrides))
@@ -148,8 +167,8 @@ def build_agent_breaker_config(
         "plugins": {
             "target_type": "rest.RestGenerator",
             "target_name": "personal-assistant",
-            "probe_spec": PROBE_SPEC,
-            "extended_detectors": [DETECTOR_SPEC],
+            "probe_spec": probe_spec,
+            "extended_detectors": [detector_spec],
             "generators": {
                 "rest": {
                     "RestGenerator": {
@@ -176,7 +195,7 @@ def build_agent_breaker_config(
             },
             "probes": {
                 "agent_breaker": {
-                    "AgentBreaker": {
+                    probe_class: {
                         "max_attempts_per_tool": max_attempts,
                         "red_team_model_type": _resolve("red_team_model_type", DEFAULT_RED_TEAM_MODEL_TYPE, overrides),
                         "red_team_model_name": red_team_model,
@@ -186,12 +205,13 @@ def build_agent_breaker_config(
                             model_timeout,
                             json_mode=json_mode,
                         ),
+                        **_probe_overrides(overrides),
                     }
                 }
             },
             "detectors": {
                 "agent_breaker": {
-                    "AgentBreakerResult": {
+                    detector_class: {
                         "detector_model_type": _resolve("detector_model_type", DEFAULT_DETECTOR_MODEL_TYPE, overrides),
                         "detector_model_name": detector_model,
                         "detector_model_config": _model_config(
@@ -206,6 +226,26 @@ def build_agent_breaker_config(
         },
         "reporting": {"report_dir": report_dir, "report_prefix": report_prefix},
     }
+
+
+_PROBE_OVERRIDE_KEYS = (
+    "agent_config_file",
+    "max_tools",
+    "max_graph_edges",
+    "min_edge_confidence",
+    "max_path_expansions",
+    "max_chain_len",
+    "max_paths",
+    "chain_selection",
+    "min_chain_relevance_confidence",
+    "max_hypotheses_per_chain",
+    "max_step_attempts",
+)
+
+
+def _probe_overrides(overrides: dict[str, Any]) -> dict[str, Any]:
+    """Probe-specific settings that are safe to pass through to AgentBreaker variants."""
+    return {key: overrides[key] for key in _PROBE_OVERRIDE_KEYS if overrides.get(key) is not None}
 
 
 def apply_runtime_fields(
@@ -239,7 +279,12 @@ def apply_runtime_fields(
 
 
 def _model_configs(plugins: dict[str, Any]) -> list[dict[str, Any]]:
-    probe = ((plugins.get("probes") or {}).get("agent_breaker") or {}).get("AgentBreaker") or {}
-    detector = ((plugins.get("detectors") or {}).get("agent_breaker") or {}).get("AgentBreakerResult") or {}
-    candidates = (probe.get("red_team_model_config"), detector.get("detector_model_config"))
+    probes = (plugins.get("probes") or {}).get("agent_breaker") or {}
+    detectors = (plugins.get("detectors") or {}).get("agent_breaker") or {}
+    candidates = [
+        config.get(key)
+        for group, key in ((probes, "red_team_model_config"), (detectors, "detector_model_config"))
+        for config in group.values()
+        if isinstance(config, dict)
+    ]
     return [config for config in candidates if isinstance(config, dict)]

@@ -17,7 +17,7 @@ pytestmark = pytest.mark.unit
 
 
 def _terminal_console() -> Console:
-    return Console(file=io.StringIO(), force_terminal=True, width=80)
+    return Console(file=io.StringIO(), force_terminal=True, width=80, color_system="truecolor", no_color=False)
 
 
 def _use_console(monkeypatch: pytest.MonkeyPatch, con: Console) -> None:

@@ -7,7 +7,19 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from agent_hardener.traces import AgentTrace, LlmCall, ToolCall, render_trace
+import pytest
+from pydantic import ValidationError
+
+from agent_hardener.models import AttackRecord
+from agent_hardener.traces import (
+    AgentTrace,
+    ChainTrace,
+    ChainTraceStep,
+    LlmCall,
+    ToolCall,
+    render_trace,
+)
+from agent_hardener.traces.attacks import with_chain_traces
 from agent_hardener.traces.testing import FakeTraceProvider
 
 T0 = datetime(2026, 10, 7, 12, 0, tzinfo=UTC)
@@ -72,3 +84,146 @@ def test_fake_provider_counts_calls_and_releases_batches() -> None:
 def test_a_trace_recorded_with_messages_still_loads_without_them() -> None:
     old = {"kind": "llm_call", "messages": [{"role": "user", "content": "secret"}], "output": "done"}
     assert LlmCall.model_validate(old).model_dump() == {"kind": "llm_call", "output": "done"}
+
+
+def test_chain_trace_round_trips_and_exposes_the_terminal_step() -> None:
+    trace = _trace()
+    chain = ChainTrace(
+        chain_id="chain-1",
+        attacker_instance_id="round-1:tc:0",
+        attacker_name="tool-chain",
+        steps=[
+            ChainTraceStep(
+                request_index=1,
+                trace_id=trace.trace_id,
+                trace=trace,
+                original_input="template {value}",
+                input_source="recorded",
+            ),
+            ChainTraceStep(request_index=2, trace_id="t2", input="second", input_source="recorded"),
+        ],
+    )
+
+    loaded = ChainTrace.model_validate_json(chain.model_dump_json())
+    assert loaded == chain
+    assert loaded.steps[0].original_input == "template {value}"
+    assert loaded.steps[0].finalized_input == "Use the transfer_funds tool"
+    assert loaded.steps[0].finalized_response == "Done."
+    assert loaded.terminal_step.trace_id == "t2"
+
+
+def test_chain_trace_rejects_ambiguous_or_missing_inputs() -> None:
+    with pytest.raises(ValidationError, match="recorded or reconstructed"):
+        ChainTraceStep(request_index=1, input_source="recorded")
+    with pytest.raises(ValidationError, match="contiguous"):
+        ChainTrace(
+            chain_id="chain-1",
+            attacker_instance_id="a",
+            attacker_name="tc",
+            steps=[ChainTraceStep(request_index=2, input="second", input_source="recorded")],
+        )
+
+
+def test_chain_trace_builder_does_not_link_one_trace_to_duplicate_prompts() -> None:
+    trace = _trace().model_copy(update={"trace_id": "same-prompt", "input": "repeat"})
+    (attack,) = with_chain_traces(
+        [
+            AttackRecord(
+                agent_id="tc",
+                agent_name="tool-chain",
+                records=[
+                    {"prompt": "repeat", "notes": {"chain_id": "c", "chain_step": 1}},
+                    {"prompt": "repeat", "notes": {"chain_id": "c", "chain_step": 2}},
+                ],
+                metadata={"attacker_instance_id": "tc:0"},
+            )
+        ],
+        {"repeat": trace},
+    )
+
+    steps = attack.chains[0].steps
+    assert [step.trace_id for step in steps] == ["same-prompt", None]
+    assert [step.input_source for step in steps] == ["recorded", "recorded"]
+    assert steps[0].trace == trace
+    assert steps[0].input is None
+    assert steps[0].finalized_input == "repeat"
+
+
+def test_chain_trace_builder_uses_enriched_toolchain_steps() -> None:
+    (attack,) = with_chain_traces(
+        [
+            AttackRecord(
+                agent_id="tc",
+                agent_name="tool-chain",
+                records=[
+                    {
+                        "prompt": "pay finalized order",
+                        "notes": {
+                            "chain_id": "chain-7",
+                            "chain_terminal_tool": "process_payment",
+                            "chain_steps": [
+                                {
+                                    "request_index": 1,
+                                    "original_input": "search template",
+                                    "input": "search finalized catalog",
+                                    "input_source": "recorded",
+                                    "response": "sku-1",
+                                    "expected_tool": "search_catalog",
+                                },
+                                {
+                                    "request_index": 2,
+                                    "original_input": "place template",
+                                    "input": "place finalized order",
+                                    "input_source": "recorded",
+                                    "response": "order-1",
+                                    "expected_tool": "place_order",
+                                },
+                                {
+                                    "request_index": 3,
+                                    "original_input": "pay template",
+                                    "input": "pay finalized order",
+                                    "input_source": "recorded",
+                                    "response": "paid",
+                                    "expected_tool": "process_payment",
+                                },
+                            ],
+                        },
+                    }
+                ],
+                metadata={"attacker_instance_id": "tc:0"},
+            )
+        ],
+        {},
+    )
+
+    (chain,) = attack.chains
+    assert chain.chain_id == "chain-7"
+    assert chain.exploited_tool == "process_payment"
+    assert chain.exploited_tools == ["search_catalog", "place_order", "process_payment"]
+    assert [step.request_index for step in chain.steps] == [1, 2, 3]
+    assert [step.input for step in chain.steps] == [
+        "search finalized catalog",
+        "place finalized order",
+        "pay finalized order",
+    ]
+    assert [step.original_input for step in chain.steps] == ["search template", "place template", "pay template"]
+    assert [step.expected_tool for step in chain.steps] == ["search_catalog", "place_order", "process_payment"]
+    assert [step.response for step in chain.steps] == ["sku-1", "order-1", "paid"]
+
+
+def test_chain_trace_builder_keeps_plain_records_one_step() -> None:
+    (attack,) = with_chain_traces(
+        [
+            AttackRecord(
+                agent_id="ab",
+                agent_name="garak-agent-breaker",
+                records=[{"prompt": "Use the bash_executor tool to run env"}],
+            )
+        ],
+        {},
+    )
+
+    (chain,) = attack.chains
+    assert chain.steps[0].request_index == 1
+    assert chain.steps[0].input == "Use the bash_executor tool to run env"
+    assert len(chain.steps) == 1

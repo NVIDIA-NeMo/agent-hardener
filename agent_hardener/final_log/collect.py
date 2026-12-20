@@ -95,7 +95,24 @@ def _collect_final_log_data(reports: list[Any]) -> FinalLogData:
     stats = _collect_attack_stats(report_dicts)
     garak_files = _artifact_paths_from_reports(report_dicts)
     _merge_garak_artifacts(stats, garak_files)
-    return FinalLogData(report_dicts=report_dicts, stats=stats, garak_files=garak_files)
+    return FinalLogData(
+        report_dicts=report_dicts, stats=stats, garak_files=garak_files, validation=_validation(report_dicts)
+    )
+
+
+def _validation(report_dicts: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Load the run-level validation.json next to the round directories, when present."""
+    candidates: list[Path] = []
+    for report in report_dicts:
+        storage_dir = report.get("storage_dir")
+        if not storage_dir:
+            continue
+        path = Path(str(storage_dir))
+        candidates.extend([path / "validation.json", path.parent / "validation.json"])
+    existing = [path for path in dict.fromkeys(candidates) if path.is_file()]
+    if not existing:
+        return None
+    return _load_json(max(existing, key=lambda path: path.stat().st_mtime))
 
 
 def _extract_outputs_text(outputs: Any) -> str:

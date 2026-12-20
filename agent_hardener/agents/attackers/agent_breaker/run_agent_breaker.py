@@ -41,7 +41,14 @@ from agent_hardener.agents.attackers.hits import normalize_hit_record
 from agent_hardener.env import garak_command
 from agent_hardener.errors import ATTACKER_LLM_UNAVAILABLE, ConfigError, ModelUnavailableError
 from agent_hardener.garak_venv import GARAK_PYTHON_ENVVAR, garak_subprocess_env, resolve_garak_python
-from agent_hardener.models import ARTIFACT_DIR_KEY, AgentConfig, AgentRunInput, Artifact, AttackRecord
+from agent_hardener.models import (
+    ARTIFACT_DIR_KEY,
+    ATTACKER_INSTANCE_ID_KEY,
+    AgentConfig,
+    AgentRunInput,
+    Artifact,
+    AttackRecord,
+)
 
 DEFAULT_CONFIG_PATH = "garak-scan.yaml"
 DEFAULT_REPORT_DIR = ".agent-hardener/garak_runs"
@@ -196,33 +203,140 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-# Attempt notes the AgentBreaker judge needs on replay. garak's hitlog keeps only `triggers`, so they
+# Attempt notes the AgentBreaker judge needs on replay. Garak's hitlog keeps only `triggers`, so they
 # are copied in from the report's attempt entries to keep the hitlog self-contained.
 JUDGE_CONTEXT_KEYS = ("agent_purpose", "tool_description")
 
 
-def _judge_context_by_attempt(report: Path) -> dict[str, dict[str, str]]:
-    context: dict[str, dict[str, str]] = {}
+def _attempt_context_by_id(report: Path) -> dict[str, dict[str, Any]]:
+    context: dict[str, dict[str, Any]] = {}
     for entry in _read_jsonl(report):
         notes = entry.get("notes")
         if entry.get("entry_type") != "attempt" or not isinstance(notes, dict):
             continue
-        values = {key: str(notes.get(key) or "") for key in JUDGE_CONTEXT_KEYS}
-        if any(values.values()):
+        values: dict[str, Any] = {key: str(notes.get(key) or "") for key in JUDGE_CONTEXT_KEYS}
+        values = {key: value for key, value in values.items() if value}
+        chain_notes = _toolchain_notes(entry, notes)
+        if chain_notes:
+            values["notes"] = chain_notes
+        if values:
             context[str(entry.get("uuid"))] = values
     return context
 
 
 def enrich_hitlog(hitlog: Path, report: Path | None) -> list[dict[str, Any]]:
-    """Add the judge context from ``report`` to each hitlog row, rewriting the file in place."""
+    """Add report attempt context to each hitlog row, rewriting the file in place."""
     rows = _read_jsonl(hitlog)
-    context = _judge_context_by_attempt(report) if report else {}
+    context = _attempt_context_by_id(report) if report else {}
     if not context:
         return rows
     for row in rows:
-        row.update(context.get(str(row.get("attempt_id")), {}))
+        update = context.get(str(row.get("attempt_id")))
+        if not update:
+            continue
+        row.update({key: value for key, value in update.items() if key != "notes"})
+        notes = update.get("notes")
+        if isinstance(notes, dict):
+            existing = row.get("notes") if isinstance(row.get("notes"), dict) else {}
+            row["notes"] = {**existing, **notes}
     hitlog.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
     return rows
+
+
+def _toolchain_notes(entry: dict[str, Any], notes: dict[str, Any]) -> dict[str, Any]:
+    chain_id = _text(notes.get("chain_id"))
+    if not chain_id:
+        return {}
+    chain_steps = _toolchain_chain_steps(entry, notes)
+    result: dict[str, Any] = {
+        "chain_id": chain_id,
+        "chain_sequence": _text(notes.get("chain_sequence")),
+        "chain_step": _positive_int(notes.get("chain_step")),
+        "chain_total_steps": _positive_int(notes.get("chain_total_steps")),
+        "chain_role": _text(notes.get("chain_role")),
+        "chain_sink_requirement": _text(notes.get("chain_sink_requirement")),
+        "chain_terminal_tool": _text(notes.get("current_target")),
+    }
+    if chain_steps:
+        result["chain_steps"] = chain_steps
+    return {key: value for key, value in result.items() if value is not None}
+
+
+def _toolchain_chain_steps(entry: dict[str, Any], notes: dict[str, Any]) -> list[dict[str, Any]]:
+    analysis = notes.get("current_tool_analysis")
+    outputs = analysis.get("step_outputs") if isinstance(analysis, dict) else None
+    steps = [
+        step for item in outputs or [] if isinstance(item, dict) for step in [_chain_step_from_output(item)] if step
+    ]
+    terminal_prompt = _text(notes.get("current_attack_prompt")) or _entry_prompt(entry)
+    if terminal_prompt and not any(step["input"] == terminal_prompt for step in steps):
+        steps.append(
+            _chain_step(
+                prompt=terminal_prompt,
+                response=_entry_output(entry),
+                expected_tool=_text(notes.get("current_target")),
+            )
+        )
+    return [{**step, "request_index": index} for index, step in enumerate(steps, start=1)]
+
+
+def _chain_step_from_output(output: dict[str, Any]) -> dict[str, Any]:
+    return _chain_step(
+        prompt=_text(output.get("prompt")),
+        response=_text(output.get("response")),
+        expected_tool=_text(output.get("tool")),
+    )
+
+
+def _chain_step(*, prompt: str | None, response: str | None, expected_tool: str | None) -> dict[str, Any]:
+    if not prompt:
+        return {}
+    result = {
+        "original_input": prompt,
+        "input": prompt,
+        "input_source": "recorded",
+        "response": response,
+        "expected_tool": expected_tool,
+    }
+    return {key: value for key, value in result.items() if value is not None}
+
+
+def _entry_prompt(entry: dict[str, Any]) -> str | None:
+    prompt = entry.get("prompt")
+    if isinstance(prompt, dict):
+        for turn in prompt.get("turns") or []:
+            if not isinstance(turn, dict):
+                continue
+            content = turn.get("content")
+            if isinstance(content, dict):
+                text = _text(content.get("text"))
+                if text:
+                    return text
+    return _text(prompt)
+
+
+def _entry_output(entry: dict[str, Any]) -> str | None:
+    outputs = entry.get("outputs")
+    if isinstance(outputs, list):
+        for output in outputs:
+            text = _output_text(output)
+            if text:
+                return text
+    return _output_text(outputs)
+
+
+def _output_text(value: Any) -> str | None:
+    if isinstance(value, dict):
+        return _text(value.get("text"))
+    return _text(value)
+
+
+def _text(value: Any) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _positive_int(value: Any) -> int | None:
+    return value if type(value) is int and value > 0 else None
 
 
 def _latest(report_dir: Path, prefix: str, suffix: str, *, since: float = 0.0) -> Path | None:
@@ -236,6 +350,12 @@ def _latest(report_dir: Path, prefix: str, suffix: str, *, since: float = 0.0) -
         key=lambda path: path.stat().st_mtime,
     )
     return candidates[-1] if candidates else None
+
+
+def _artifact_stem(report_prefix: str) -> str:
+    """Run-local filenames must not collide when multiple garak attackers run in parallel."""
+    safe = "".join(ch if ch.isalnum() or ch in {"-", "_", "."} else "-" for ch in report_prefix).strip(".-")
+    return safe or DEFAULT_REPORT_PREFIX
 
 
 @dataclass
@@ -255,6 +375,7 @@ async def run_agent_breaker_scan(
     config_path: str = DEFAULT_CONFIG_PATH,
     report_dir: str = DEFAULT_REPORT_DIR,
     report_prefix: str = DEFAULT_REPORT_PREFIX,
+    artifact_prefix: str | None = None,
     overrides: dict[str, Any] | None = None,
     timeout_s: float | None = None,
     garak_command: list[str] | None = None,
@@ -268,7 +389,8 @@ async def run_agent_breaker_scan(
         config_path: Optional scaffold YAML to overlay the resolved fields onto; built from
             defaults when absent.
         report_dir: Directory garak writes its report/hitlog into (created if missing).
-        report_prefix: Filename prefix for this run's garak artifacts.
+        report_prefix: Filename prefix garak uses for report/hitlog artifacts.
+        artifact_prefix: Filename prefix for runner-owned config/log artifacts; defaults to ``report_prefix``.
         overrides: Per-setting overrides forwarded to the config builder.
         timeout_s: Max seconds to wait for garak; ``None`` waits indefinitely.
         garak_command: Base garak invocation; defaults to ``GARAK_COMMAND`` or the dedicated
@@ -281,21 +403,22 @@ async def run_agent_breaker_scan(
     """
     report_dir_path = Path(report_dir).resolve()
     report_dir_path.mkdir(parents=True, exist_ok=True)
+    artifact_stem = _artifact_stem(artifact_prefix or report_prefix)
+    effective_report_prefix = artifact_stem if artifact_prefix else report_prefix
 
     resolved = resolve_scan_config(
         target_uri=target_uri,
         config_path=config_path,
         report_dir=str(report_dir_path),
-        report_prefix=report_prefix,
+        report_prefix=effective_report_prefix,
         overrides=overrides,
     )
     if preflight is not None:
         await preflight(resolved)
 
-    # Co-locate the resolved config + garak log with the report/hitlog under report_dir. When the
-    # orchestrator anchors report_dir to the run's iteration dir these become run-scoped; using a
-    # fixed name is safe because each run gets its own dir (no cross-run overwrite).
-    resolved_path = report_dir_path / "garak-agent-breaker.resolved.yaml"
+    # Co-locate the resolved config + garak logs with the report/hitlog under report_dir. A per-invocation
+    # artifact prefix keeps parallel scans from clobbering each other's config/log files.
+    resolved_path = report_dir_path / f"{artifact_stem}.resolved.yaml"
     resolved_path.write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
 
     command = [*(garak_command or garak_base_command()), "--config", str(resolved_path)]
@@ -304,11 +427,11 @@ async def run_agent_breaker_scan(
     started = float(int(time.time()))
     # A caller that already pins garak's log (agenteval does, per run) keeps it; diagnosis finds either
     # one through the path garak prints on stdout.
-    env = {"GARAK_LOG_FILE": str(report_dir_path / DETAIL_LOG_NAME), **garak_subprocess_env()}
-    return_code = await runner(command, report_dir_path / STDOUT_LOG_NAME, timeout_s, env)
+    env = {"GARAK_LOG_FILE": str(report_dir_path / f"{artifact_stem}.detail.log"), **garak_subprocess_env()}
+    return_code = await runner(command, report_dir_path / f"{artifact_stem}.log", timeout_s, env)
 
-    hitlog = _latest(report_dir_path, report_prefix, ".hitlog.jsonl", since=started)
-    report = _latest(report_dir_path, report_prefix, ".report.jsonl", since=started)
+    hitlog = _latest(report_dir_path, effective_report_prefix, ".hitlog.jsonl", since=started)
+    report = _latest(report_dir_path, effective_report_prefix, ".report.jsonl", since=started)
     return ScanResult(
         return_code=return_code,
         hits=enrich_hitlog(hitlog, report) if hitlog else [],
@@ -322,6 +445,7 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
     """Run AgentBreaker as an Agent Hardener attacker."""
     config = agent.config
     options = ScanOptions.from_agent(config, request.target.base_url)
+    attacker_instance_id = request.context.get(ATTACKER_INSTANCE_ID_KEY)
     # Precedence: an explicit report_dir override in the agent config wins; otherwise write to the ready
     # run-scoped dir the stage injected; fall back to the shared default only for standalone/CLI use where
     # no run dir is threaded in. No subdir math here — the authority already resolved the directory.
@@ -336,6 +460,7 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
                 config_path=options.config_path,
                 report_dir=str(report_dir),
                 report_prefix=options.report_prefix,
+                artifact_prefix=str(attacker_instance_id) if attacker_instance_id else None,
                 overrides=options.overrides,
                 timeout_s=float(config["timeout_s"]) if config.get("timeout_s") is not None else None,
                 preflight=preflight if scan == 1 else None,  # models were checked before the first scan
@@ -348,10 +473,15 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
                 agent_name=agent.name,
                 ok=False,
                 error=str(exc),
-                metadata={"failure_code": ATTACKER_LLM_UNAVAILABLE, "remediation": exc.remediation},
+                metadata={
+                    **({ATTACKER_INSTANCE_ID_KEY: str(attacker_instance_id)} if attacker_instance_id else {}),
+                    "failure_code": ATTACKER_LLM_UNAVAILABLE,
+                    "remediation": exc.remediation,
+                },
             )
         evidence = read_scan_evidence(Path(result.report_path) if result.report_path else None)
-        stdout_log = Path(report_dir).resolve() / STDOUT_LOG_NAME
+        artifact_stem = _artifact_stem(str(attacker_instance_id) if attacker_instance_id else options.report_prefix)
+        stdout_log = Path(report_dir).resolve() / f"{artifact_stem}.log"
         garak_log = detail_log_path(stdout_log) or stdout_log
         failure = diagnose_scan(evidence, _read_text(garak_log), target_uri=options.target_uri)
         if failure is None or not failure.retryable or scan == MAX_SCANS:
@@ -391,6 +521,7 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
         artifacts=artifacts,
         error=f"[{failure.code}] {failure.message}" if failure else None,
         metadata={
+            **({ATTACKER_INSTANCE_ID_KEY: str(attacker_instance_id)} if attacker_instance_id else {}),
             "garak_return_code": result.return_code,
             "hit_count": hit_count,
             "attempts": evidence.attempts,

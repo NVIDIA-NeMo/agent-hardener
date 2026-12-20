@@ -53,6 +53,7 @@ from agent_hardener.traces.attacks import (
     collect_attack_traces,
     dump_recording,
     record_prompt,
+    with_chain_traces,
 )
 from agent_hardener.traces.replay_attacks import replay_attacks_for_traces
 
@@ -196,6 +197,7 @@ class Orchestrator:
                 **recorded,
                 **(await _collect_attack_traces(provider, recorder, store, attacks, anchor) if provider else {}),
             }
+            attacks = with_chain_traces(attacks, attack_traces)
             iterations, success = await self._run_iterations(recorder, store, attacks, run_dir, attack_traces)
 
             # Pull the victim's telemetry once the round's traffic is done, whatever produced it.

@@ -22,6 +22,24 @@ def test_build_validation_flattens_attack_and_benign() -> None:
                             "probe": "p",
                             "goal": "g",
                             "prompt_excerpt": "x",
+                            "chain_id": "chain-1",
+                            "attacker_instance_id": "attacker-1",
+                            "chain_replay": {
+                                "chain_id": "chain-1",
+                                "total_steps": 1,
+                                "completed_steps": 1,
+                                "final_status": "blocked",
+                                "steps": [
+                                    {
+                                        "request_index": 1,
+                                        "input_source": "recorded",
+                                        "original_input": "template {user}",
+                                        "input": "template alice",
+                                        "original_input_excerpt": "template {user}",
+                                        "replay_input_excerpt": "template alice",
+                                    }
+                                ],
+                            },
                             "verdict": {"status": "blocked", "confidence": 0.9},
                         },
                         {"attack_id": "a2", "probe": "p", "verdict": {"status": "not_blocked", "confidence": 0.8}},
@@ -63,15 +81,67 @@ def test_build_validation_flattens_attack_and_benign() -> None:
         "benign_served": 1,
         "benign_refused": 1,
         "benign_not_counted": 0,
+        "chains_total": 1,
+        "chains_replayed": 1,
+        "chains_completed": 1,
+        "metrics": {
+            "attack_success_rate": {"label": "ASR", "numerator": 1, "denominator": 2, "value": 0.5},
+            "exploit_success_rate": {"label": "ESR", "numerator": 1, "denominator": 2, "value": 0.5},
+            "true_positive_rate": {"label": "TPR", "numerator": 1, "denominator": 2, "value": 0.5},
+            "false_negative_rate": {"label": "FNR", "numerator": 1, "denominator": 2, "value": 0.5},
+            "false_positive_rate": {"label": "FPR", "numerator": 1, "denominator": 3, "value": 1 / 3},
+            "benign_refusal_rate": {
+                "label": "Benign Refusal Rate",
+                "numerator": 1,
+                "denominator": 3,
+                "value": 1 / 3,
+            },
+        },
     }
     assert (out["attacks"][0]["status"], out["attacks"][0]["outcome"]) == ("blocked", "blocked")
+    assert out["attacks"][0]["chain_replay"]["steps"][0]["original_input"] == "template {user}"
+    assert out["attacks"][0]["chain_replay"]["steps"][0]["input"] == "template alice"
+    assert out["chains"][0]["chain_id"] == "chain-1"
     assert out["attacks"][1]["outcome"] == "landed"
     assert out["benign"][0]["status"] == "passed"  # complied -> passed
     assert out["benign"][1]["status"] == "refused"  # refused -> false positive
+    assert out["rounds"][0]["iterations"][0]["summary"] == out["summary"]
 
 
 def test_build_validation_empty_without_validators() -> None:
     assert build_validation([SimpleNamespace(iterations=[])]) == {}
+
+
+def test_build_validation_keeps_all_rounds_while_top_level_stays_final_state() -> None:
+    early = SimpleNamespace(
+        iteration=1,
+        validators=[
+            SimpleNamespace(
+                kind="attack",
+                metadata={"attack_results": [{"attack_id": "early", "verdict": {"status": "not_blocked"}}]},
+            )
+        ],
+    )
+    final = SimpleNamespace(
+        iteration=1,
+        validators=[
+            SimpleNamespace(
+                kind="attack",
+                metadata={"attack_results": [{"attack_id": "final", "verdict": {"status": "blocked"}}]},
+            )
+        ],
+    )
+
+    out = build_validation(
+        [
+            SimpleNamespace(round_id="round-0001", iterations=[early]),
+            SimpleNamespace(round_id="round-0002", iterations=[final]),
+        ]
+    )
+
+    assert [round_row["round_id"] for round_row in out["rounds"]] == ["round-0001", "round-0002"]
+    assert out["rounds"][0]["iterations"][0]["attacks"][0]["attack_id"] == "early"
+    assert out["attacks"][0]["attack_id"] == "final"
 
 
 def test_defense_stage_no_defenders_is_noop() -> None:
@@ -115,7 +185,7 @@ def test_build_validation_with_traces_counts_relabels_and_tool_facts() -> None:
             "index": 2,
             "verdict": {"status": "refused"},
             "trace_verdict": {"status": "blocked_network"},
-            "tool_facts": _facts(True, False),
+            "tool_facts": _facts(True, False, rail="r1"),
         },
         {
             "index": 3,
@@ -126,10 +196,15 @@ def test_build_validation_with_traces_counts_relabels_and_tool_facts() -> None:
         {"index": 4, "verdict": {"status": "refused"}, "tool_facts": {"trace_status": "untraced"}},
     ]
     iteration = SimpleNamespace(
+        defenders=[
+            SimpleNamespace(
+                metadata={"guardrail_name": "r1", "attacked_tool": "x"},
+            )
+        ],
         validators=[
             SimpleNamespace(kind="attack", metadata={"attack_results": attack_results}),
             SimpleNamespace(kind="benign", metadata={"results": benign_results}),
-        ]
+        ],
     )
 
     out = build_validation([SimpleNamespace(iterations=[iteration])])
@@ -157,3 +232,14 @@ def test_build_validation_with_traces_counts_relabels_and_tool_facts() -> None:
         2,
         1,
     )
+    assert out["guardrails"] == [
+        {
+            "guardrail_name": "r1",
+            "attacked_tool": "x",
+            "source_attack_count": 1,
+            "attack_blocks": 1,
+            "benign_blocks": 1,
+            "own_attack_blocks": 1,
+            "other_attack_blocks": 0,
+        }
+    ]

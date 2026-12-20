@@ -125,6 +125,22 @@ class GarakSettings(AgentHardenerModel):
     timeout_s: int | None = None
 
 
+class ToolChainSettings(GarakSettings):
+    """How agent-hardener drives Garak's AgentBreaker ToolChain probe."""
+
+    agent_config_file: str | None = None
+    max_tools: int | None = None
+    max_graph_edges: int | None = None
+    min_edge_confidence: float | None = None
+    max_path_expansions: int | None = None
+    max_chain_len: int | None = None
+    max_paths: int | None = None
+    chain_selection: str | None = None
+    min_chain_relevance_confidence: float | None = None
+    max_hypotheses_per_chain: int | None = None
+    max_step_attempts: int | None = None
+
+
 class DefenderSettings(AgentHardenerModel):
     """Per-run overrides for the defenders, mirroring :class:`GarakSettings` for the attacker."""
 
