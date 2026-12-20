@@ -254,12 +254,16 @@ def test_toolchain_run_records_recon_provenance(tmp_path: Path, monkeypatch: pyt
     recon = tmp_path / "toolchain.yaml"
     recon.write_text("agent_purpose: seeded recon\ntools: []\n", encoding="utf-8")
     round_dir = tmp_path / "garak"
+    data_home = tmp_path / "xdg-data"
 
     monkeypatch.setattr(run_tool_calling, "_ensure_toolchain_available", lambda: None)
+    monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
 
     async def fake_run_agent_breaker(_request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
         assert agent.config["probe_spec"] == run_tool_calling.TOOLCHAIN_PROBE_SPEC
         assert agent.config["detector_spec"] == run_tool_calling.TOOLCHAIN_DETECTOR_SPEC
+        staged = data_home / "garak" / "data" / agent.config["agent_config_file"]
+        assert staged.read_text(encoding="utf-8") == recon.read_text(encoding="utf-8")
         return AttackRecord(agent_id="tc", agent_name="garak-tool-chain")
 
     monkeypatch.setattr(run_tool_calling, "run_agent_breaker", fake_run_agent_breaker)
@@ -281,6 +285,7 @@ def test_toolchain_run_records_recon_provenance(tmp_path: Path, monkeypatch: pyt
     assert record.metadata["toolchain_recon_path"] == str(recon)
     assert record.metadata["toolchain_recon_snapshot"] == str(snapshot)
     assert len(record.metadata["toolchain_recon_sha256"]) == 64
+    assert record.metadata["toolchain_recon_garak_path"].startswith("agent_hardener_toolchain/")
     assert record.artifacts[-1].type == "toolchain_recon"
     assert record.artifacts[-1].path == snapshot
 

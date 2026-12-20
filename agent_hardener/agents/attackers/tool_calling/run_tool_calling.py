@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -27,19 +28,23 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
     """Run ToolChain with the same subprocess/report handling as AgentBreaker."""
     _ensure_toolchain_available()
     recon = _validate_recon_yaml(agent)
+    recon_hash = _sha256(recon)
     snapshot = _snapshot_recon_yaml(request, agent, recon)
+    garak_recon = _stage_recon_for_garak(recon, recon_hash)
     config = {
         **agent.config,
         "probe_spec": TOOLCHAIN_PROBE_SPEC,
         "detector_spec": TOOLCHAIN_DETECTOR_SPEC,
+        "agent_config_file": garak_recon,
         "report_prefix": agent.config.get("report_prefix") or "tool-chain",
     }
     result = await run_agent_breaker(request, agent.model_copy(update={"config": config}))
     metadata = {
         **result.metadata,
         "toolchain_recon_path": str(recon),
-        "toolchain_recon_sha256": _sha256(recon),
+        "toolchain_recon_sha256": recon_hash,
         "toolchain_recon_snapshot": str(snapshot),
+        "toolchain_recon_garak_path": garak_recon,
     }
     artifacts = [*result.artifacts, Artifact(type="toolchain_recon", path=snapshot)]
     return result.model_copy(update={"metadata": metadata, "artifacts": artifacts})
@@ -70,6 +75,19 @@ def _snapshot_recon_yaml(request: AgentRunInput, agent: AgentConfig, recon: Path
     snapshot = report_dir / f"{prefix}.recon.yaml"
     shutil.copyfile(recon, snapshot)
     return snapshot
+
+
+def _stage_recon_for_garak(recon: Path, recon_hash: str) -> str:
+    relative = Path("agent_hardener_toolchain") / f"{recon_hash}.yaml"
+    destination = _garak_data_dir() / relative
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(recon, destination)
+    return relative.as_posix()
+
+
+def _garak_data_dir() -> Path:
+    data_home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")).expanduser()
+    return data_home / "garak" / "data"
 
 
 def _sha256(path: Path) -> str:
