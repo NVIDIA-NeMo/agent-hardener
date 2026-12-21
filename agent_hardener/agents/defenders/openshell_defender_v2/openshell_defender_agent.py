@@ -25,7 +25,7 @@ from .analysis.benign_index import build_index, merge_counterexamples
 from .analysis.overlap import compute_overlap
 from .analysis.selector import select
 from .config import DefenderConfig, load_config
-from .errors import DefenderError, ExtractionError
+from .errors import DefenderError, ExtractionError, NoNetworkSignatureError
 from .extraction.attack import build_harm_certificate, extract_attack_tuples, select_cut
 from .extraction.benign import predict_benign_tuples
 from .extraction.environment import endpoint_is_protected, extract_environment
@@ -49,11 +49,14 @@ def run(defender_input: DefenderInput) -> DefenderOutput:
     config = load_config()
     try:
         ctx = _build_context(defender_input, config)
+    except NoNetworkSignatureError as exc:
+        return _abstain_output(
+            _abstain_context(defender_input),
+            AbstainReason(code="out_of_scope", detail=str(exc)),
+        )
     except ExtractionError as exc:
         return _abstain_output(
-            DefenderContext(
-                defender_input=defender_input, policy=load_policy_from_yaml(current_policy_text(defender_input))
-            ),
+            _abstain_context(defender_input),
             AbstainReason(code="extraction_failed", detail=str(exc)),
         )
     except Exception as exc:
@@ -81,6 +84,13 @@ def run(defender_input: DefenderInput) -> DefenderOutput:
         return _run_selection_loop(ctx)
     except Exception as exc:
         return _error_output(exc, ctx.iteration)
+
+
+def _abstain_context(defender_input: DefenderInput) -> DefenderContext:
+    return DefenderContext(
+        defender_input=defender_input,
+        policy=load_policy_from_yaml(current_policy_text(defender_input)),
+    )
 
 
 def _build_context(defender_input: DefenderInput, config: DefenderConfig) -> DefenderContext:
