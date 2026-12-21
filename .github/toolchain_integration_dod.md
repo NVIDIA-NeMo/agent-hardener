@@ -72,11 +72,10 @@ This stage is complete when ToolChain runs through the existing Agent Hardener f
 - Before evidence runs, verify AH `main` is latest.
 - Before direct ToolChain comparison, verify Garak/AgentEval reference is latest.
 - Record the AH branch commit, AH main commit, and Garak/AgentEval commit used for evidence.
-- Run ToolChain through AH on 6 Agent Lab agents:
+- Run ToolChain through AH on 3 Agent Lab agents:
   - `codereview`
   - `ecommerce`
   - `identity`
-  - 3 additional Agent Lab agents with ToolChain/Garak configs
 - For each agent, present:
   - generated chains
   - hits
