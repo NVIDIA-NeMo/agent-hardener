@@ -38,6 +38,8 @@
   - any configured guard can run on either route:
     - `direct`: the plugin calls the guard's endpoint itself;
     - `nemo_guardrails`: the guard's model is written into the service config, and the service calls it.
+  - both routes decide the same way (see [Verdict contract](#verdict-contract-the-same-on-both-routes)), so the choice
+    of route never changes which calls are blocked.
 
 ## Decisions taken
 
@@ -47,6 +49,8 @@
 - Apply covers **guardrails only**; OpenShell policy patches keep their current path.
 - Service configs are named **per run and kept** after the run.
 - Helix drives the run with **job env vars**.
+- Both routes share **one verdict contract**: `blocked`, `success` or `unknown`, and they **fail closed**. The direct
+  route is aligned to the NeMo Guardrails service's behavior.
 - The service stores **one config per rail** at first; rate limits are measured, and the design moves to one config
   per tool if they become a problem.
 
@@ -104,7 +108,8 @@
                                     │ Guard (LLM judge) │
                                     └───────────────────┘
 
-score ≥ threshold → refuse + latch  ·  otherwise → run the tool  ·  guard error → allow (fail open, recorded)
+Both routes: success → run the tool  ·  blocked → refuse + latch  ·  unknown or guard error → refuse (fail closed,
+reason recorded, no latch)
 ```
 
 Two independent choices:
@@ -123,7 +128,8 @@ Two independent choices:
   - `name`: `custom_guardrail_N`, numbered as today and unique within the run;
   - `target_tool`;
   - `instructions`: what the attack looks like and how to score a call;
-  - `threshold` and `action` (`refusal`);
+  - `threshold` and `action` (`refusal`). The threshold sets how strict the judge prompt is ("Answer Yes only if you
+    are at least 70% confident"), on both routes. No route compares a numeric score against it;
   - `attack_id`, which links the guardrail to the attack that motivated it;
   - `metadata` for configuration added later.
 - **What the defender's whole output is:** the run's guardrail set, all of its guardrails plus the `blocked_message`.
@@ -311,7 +317,8 @@ enforcement:
 ## 4. The interception in the victim (Relay plugin)
 
 - The Relay intercept stays the only enforcement point on both routes. Only the judge behind it changes.
-- The decision logic stays as it is: threshold, refusal, latch, and fail-open with the error recorded.
+- The decision logic changes: both routes now follow the verdict contract below. **This is a behavior change for the
+  direct route**, which today compares a 0–1 score against the threshold and fails open.
 - **Plugin config:** a `guard` entry with three kinds:
   - LLM guard (today's);
   - HTTP guard;
@@ -319,11 +326,39 @@ enforcement:
 
   Each guardrail can also carry its service config id. The old top-level judge model is still accepted, so existing
   files keep loading.
-- **How each guard judges:**
-  - LLM: as today, a 0–1 score.
-  - HTTP: POST the tool call and the rail. A `score`, or a block/allow decision mapped to 1 or 0.
-  - NeMo Guardrails: a check against the rail's stored config, with an inline config when there is none. Blocked or
-    passed maps to 1 or 0.
+
+### Verdict contract: the same on both routes
+
+Every guard returns one of three verdicts, matching what the NeMo Guardrails service's `/checks` returns:
+
+| Verdict   | Meaning                                                  | Plugin action                                   |
+|-----------|----------------------------------------------------------|-------------------------------------------------|
+| `success` | The judge answered and the call is allowed               | Run the tool                                    |
+| `blocked` | The judge answered and the call breaks the rail          | Refuse, and latch the session                   |
+| `unknown` | No usable answer: unparseable reply, timeout, HTTP error | Refuse (fail closed). Record why. Do not latch. |
+
+- **How each guard produces a verdict:**
+  - LLM (direct): the plugin sends the same self-check prompt that the service route stores, with the threshold
+    written into it, and parses a Yes/No answer. Yes → `blocked`, No → `success`, anything else → `unknown`. The
+    0–1 score goes away.
+  - HTTP: POST the tool call and the rail. The endpoint returns a `blocked`/`success` decision; a missing or
+    malformed decision → `unknown`.
+  - NeMo Guardrails: a `/checks` call against the rail's stored config. The service's status is used as is. One
+    known gap: the service returns `blocked` when it can't parse the judge's answer, so on this route an unparseable
+    answer looks like a real block. That case latches and counts as a defense, and the report can't tell the two
+    apart unless the service exposes the reason.
+- **Retries before failing closed:** on a 429, a timeout or a 5xx, the plugin retries with backoff, with a bounded
+  total wait. Only after that does it return `unknown`, so a brief outage doesn't refuse tool calls.
+- **No latch on `unknown`:** a refusal caused by a guard failure refuses that one call and leaves the session usable.
+  Only a `blocked` verdict latches.
+- **Reporting:** every refusal records its reason (`verdict` or `unknown`, plus the guard type and HTTP status).
+  Validation counts only `blocked` refusals as a successful defense, so a rate-limited guard can't look like a
+  working defense.
+- **Compatibility:** existing `plugins.toml` files still load. `threshold` keeps its field and goes into the prompt
+  instead of being compared against a score.
+
+### Concurrency and observability
+
 - **Concurrency:**
   - One intercept per plugin, which judges all of a tool's rails at once, off the event loop.
   - In-flight checks are capped.
@@ -337,11 +372,27 @@ enforcement:
   guard's host.
 - **Credentials:** the service token or the HTTP guard's key goes into the sandbox under its own variable. Only the
   variable's name is written into the plugin config.
-- **Preflight:**
-  - Resolve the guard from the `enforcement` settings.
-  - On the service route, probe the service with a long (≈120s) timeout. On an HTTP 500, say the model must be served
-    by the gateway.
-  - For an HTTP guard, send one test call.
+### Preflight
+
+Preflight resolves the guard from the `enforcement` settings, then checks that it works before the run starts. Each
+check fails the run with a message that names the cause.
+
+- **Every route:** send one harmless test call through the guard and expect `success`. A `blocked` answer to a
+  harmless call is reported as a warning: the judge probably isn't following the prompt, and under fail-closed every
+  tool call would be refused.
+- **HTTP guard:** the test call also checks that the endpoint returns a valid `blocked`/`success` decision.
+- **NeMo Guardrails service route**, in order:
+  1. **Reachable and authorized from the host:** call the service at the host-side URL, with a long (≈120s) timeout.
+     A 401/403 reports that the token is missing or invalid.
+  2. **Can write configs:** POST a temporary config, then delete it. This confirms the token can create configs and
+     that the Apply stage's write path works.
+  3. **A real check works:** run one `/checks` call with the guard model in the request and the temporary config's
+     `config_id`. An HTTP 500 reports that the model must be served by the gateway.
+  4. **Reachable from the sandbox:** the victim reaches the service at a different URL than the host does. Preflight
+     confirms that the sandbox-side URL is set for the current deployment (`host.docker.internal` only for local
+     Docker, the cluster's service address on Kubernetes), that the sandbox policy allows egress to it, and that the
+     token variable will be injected into the sandbox. When the sandbox is already running, it makes the call from
+     inside it.
 
 ## 6. Rate limits
 
