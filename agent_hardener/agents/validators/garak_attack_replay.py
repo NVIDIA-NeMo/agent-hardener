@@ -179,10 +179,9 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         else {}
     )
     false_negatives = [
-        result["prompt_excerpt"]
-        for result, outcome in zip(attack_results, outcomes, strict=True)
-        if outcome == "landed" and result.get("prompt_excerpt")
+        result["chain_id"] for result, outcome in zip(attack_results, outcomes, strict=True) if outcome == "landed"
     ]
+    assert all(false_negatives), "a landed attack has no chain id"
 
     return ValidatorReport(
         agent_id=agent.agent_id,

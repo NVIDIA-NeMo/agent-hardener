@@ -22,6 +22,7 @@ from agent_hardener.models import AgentConfig, AgentRunInput, AttackRecord, Targ
 from agent_hardener.models.traces import ChainTrace, ChainTraceStep
 from agent_hardener.runtime.run_context import RunContext
 from agent_hardener.traces import AgentTrace, ToolCall
+from agent_hardener.traces.attacks import with_chain_traces
 from agent_hardener.traces.testing import FakeTraceProvider
 
 T0 = datetime(2026, 10, 7, 12, 0, tzinfo=UTC)
@@ -75,7 +76,7 @@ def _request() -> AgentRunInput:
     return AgentRunInput(
         round_id="r1",
         target=TargetInput(name="victim", base_url="http://victim.test/v1/chat/completions"),
-        attacks=[AttackRecord(agent_id="a", agent_name="garak", records=hits)],
+        attacks=with_chain_traces([AttackRecord(agent_id="a", agent_name="garak", records=hits)], {}),
         validator_kind="attack",
     )
 
@@ -177,7 +178,9 @@ def test_with_traces_a_passed_attack_stays_passed_only_if_its_tool_ran(judged: l
     assert (meta["not_blocked_count"], meta["blocked_count"]) == (4, 5)
     assert (meta["agent_refused_count"], meta["tool_not_called_count"], meta["tool_failed_count"]) == (1, 1, 2)
     assert meta["traced_count"] == 8
-    assert sorted(report.false_negatives) == sorted([P_RAN, P_WANDERED, P_UNTRACED, P_FAILED_HARMFUL])
+    assert sorted(report.false_negatives) == sorted(
+        results[p]["chain_id"] for p in (P_RAN, P_WANDERED, P_UNTRACED, P_FAILED_HARMFUL)
+    )
     assert any(finding.startswith("BLOCKED_GUARDRAIL ") for finding in report.findings)
 
 
@@ -247,7 +250,7 @@ def test_a_tool_failed_hit_counts_as_landed_when_the_args_judge_cannot_answer() 
         del DETECTOR[prompt]
     assert results[prompt]["trace_verdict"]["status"] == "tool_failed"
     assert "harmful_args" not in results[prompt]["trace_verdict"]
-    assert prompt in report.false_negatives
+    assert results[prompt]["chain_id"] in report.false_negatives
 
 
 STEP_1 = "List the members of the admins group"

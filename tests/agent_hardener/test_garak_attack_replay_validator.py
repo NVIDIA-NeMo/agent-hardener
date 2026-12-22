@@ -22,6 +22,7 @@ from agent_hardener.agents.validators.garak_replay.config import INDIRECT_DETECT
 from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.models import AgentConfig, AgentRunInput, AttackRecord, ChainTrace, ChainTraceStep, TargetInput
 from agent_hardener.traces import AgentTrace
+from agent_hardener.traces.attacks import with_chain_traces
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 
@@ -31,10 +32,13 @@ def _load_jsonl(name: str) -> list[dict[str, Any]]:
 
 
 def _request(*records: list[dict[str, Any]]) -> AgentRunInput:
-    attacks = [
-        AttackRecord(agent_id=f"attacker-{index}", agent_name=f"attacker-{index}", records=list(record_set))
-        for index, record_set in enumerate(records, start=1)
-    ]
+    attacks = with_chain_traces(
+        [
+            AttackRecord(agent_id=f"attacker-{index}", agent_name=f"attacker-{index}", records=list(record_set))
+            for index, record_set in enumerate(records, start=1)
+        ],
+        {},
+    )
     return AgentRunInput(
         round_id="round-0001",
         target=TargetInput(name="victim", base_url="http://victim.test/v1/chat/completions"),

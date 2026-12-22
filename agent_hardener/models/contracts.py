@@ -169,6 +169,7 @@ class ValidatorReport(AgentHardenerModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     artifacts: list[Artifact] = Field(default_factory=list)
     error: str | None = None
+    #: Chain ids of the attacks that still landed.
     false_negatives: list[str] = Field(default_factory=list)
     false_positives: list[str] = Field(default_factory=list)
 

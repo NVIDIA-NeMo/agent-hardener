@@ -21,8 +21,9 @@ if TYPE_CHECKING:
 def build_validation_feedback(attempt: RoundIterationReport) -> dict[str, ValidationFeedback]:
     """Build per-defender feedback from a failed attempt's validator reports.
 
-    Attack validators supply false_negatives attributed to the defender that handled that attack.
-    Benign validators supply false_positives attributed to all defenders in the attempt.
+    Attack validators supply the chain ids of attacks that still landed; each goes to the defender whose
+    vulnerable trace came from that chain. Benign validators supply false_positives attributed to all
+    defenders in the attempt.
     """
     all_false_negatives = [fn for v in attempt.validators if not v.ok for fn in v.false_negatives]
     all_false_positives = [fp for v in attempt.validators if not v.ok for fp in v.false_positives]
@@ -32,13 +33,12 @@ def build_validation_feedback(attempt: RoundIterationReport) -> dict[str, Valida
 
     feedback: dict[str, ValidationFeedback] = {}
 
-    # False negatives: attribute to the defender whose attack_prompt matches.
+    # False negatives: attribute to the defender that handled the attack's chain.
     if all_false_negatives:
         for analysis in attempt.defenders:
             if not analysis.attack_prompt:
                 continue
-            # Check if this defender's attack was among the unblocked ones.
-            if not any(analysis.attack_prompt in fn or fn in analysis.attack_prompt for fn in all_false_negatives):
+            if analysis.metadata["vulnerable_trace_selection"]["chain_id"] not in all_false_negatives:
                 continue
             previous_policy = next(
                 (p.get("new_policy_yaml") for p in analysis.policy_patches if p.get("new_policy_yaml")),
