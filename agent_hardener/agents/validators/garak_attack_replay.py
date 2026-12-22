@@ -549,6 +549,9 @@ def _refresh_chain_replay_outcomes(results: list[dict[str, Any]]) -> None:
             continue
         replay["final_status"] = final_status(result)
         replay["outcome"] = verdict.attack_outcome(result)
+        blocked_step = (result.get("trace_verdict") or {}).get("chain_step")
+        if blocked_step is not None:
+            replay["stopped_at"] = blocked_step
 
 
 def _first_replay_stop_index(steps: list[dict[str, Any]]) -> int | None:

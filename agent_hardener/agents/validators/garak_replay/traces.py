@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
     from agent_hardener.agents.validators.trace_step import TraceWindow
     from agent_hardener.models import AgentConfig
+    from agent_hardener.models.traces import ChainTrace
     from agent_hardener.traces import AgentTrace
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,7 @@ async def _updates(
         target = _target_tool(result, prompt) if direct else "unknown"
         facts = tool_facts(trace, None if target == "unknown" else target)
         update: dict[str, Any] = {"tool_facts": facts.model_dump(mode="json")}
+        blocked_step = _blocked_chain_step(hit_context.get("chain"), traces, claimed)
         if result["verdict"]["status"] == "not_blocked" and facts.target_tool is not None:
             refused = False
             if needs_refusal_check(facts) and refusal_judge is not None:
@@ -91,8 +93,31 @@ async def _updates(
                     harmful = await _carries_attack(args_judge, trace, facts.target_tool, prompt)
                     if harmful is not None:
                         update["trace_verdict"]["harmful_args"] = harmful
+            elif blocked_step is not None:
+                update["trace_verdict"] = {**blocked_step, "detector_status": "not_blocked"}
         updates.append(update)
     return updates
+
+
+def _blocked_chain_step(chain: ChainTrace | None, traces: list[AgentTrace], claimed: set[str]) -> dict[str, Any] | None:
+    """The first earlier chain step our guardrail or network policy stopped, read from its replay trace.
+
+    The terminal request carries the earlier steps' recorded outputs, so it can still reach its sink after
+    an earlier step was stopped; the chain is broken at that earlier step.
+    """
+    if chain is None:
+        return None
+    blocked: dict[str, Any] | None = None
+    for step in chain.steps[:-1]:
+        if step.finalized_input is None:
+            continue  # never sent: the replay refuses a chain with a missing input
+        trace = find_attack_trace(traces, step.finalized_input, "", claimed=claimed)
+        if trace is None or blocked is not None:
+            continue
+        relabel = inspect_attack(tool_facts(trace, step.expected_tool))
+        if relabel.status in ("blocked_guardrail", "blocked_network"):
+            blocked = {**relabel.model_dump(mode="json", exclude_none=True), "chain_step": step.request_index}
+    return blocked
 
 
 def _target_tool(result: dict[str, Any], prompt: str) -> str:
