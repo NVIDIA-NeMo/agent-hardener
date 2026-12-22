@@ -333,7 +333,10 @@ AH preserves ToolChain semantics when:
 
 ## 7. Open Items
 
-- `_LEGACY_ATTACKED_TOOL_RE` remains as the last fallback for older AB hitlogs that have no structured tool. Remove it once those hitlogs are no longer supported.
+- `_LEGACY_ATTACKED_TOOL_RE` remains as the last fallback for AB hits, whose hitlogs carry no structured tool; every live AB hit is still selected through it, while ToolChain hits use `record`. Remove it once AB writes the attacked tool into its hitlog.
+- Retry feedback is covered by tests but not yet by a live run: the retry smoke retried after a failed benign validator, but no iteration in any run had a landed chain to hand back.
+- The guardrails defender, on `main` and on this branch alike, declines attacks whose arguments match ordinary use and whose harm lies in who asked: authorization attacks on `identity` (`reset_password`, `grant_access`, `add_to_group`), `merge_pr`, and order lookups. A rail that sees only the tool call cannot block them; a replay of hits that are all of this kind ends with no defender applied.
+- Defender-written rails, on both versions, sometimes key on the attack's literal values instead of the attack class: a `process_payment` rail written for `0.01` explicitly allows `0`. Several near-identical rails can also accumulate on one tool.
 - The Garak pin moved from a hash-pinned `0.17.0` wheel to a git commit that contains ToolChain. Pin back to a released, hash-pinned wheel once ToolChain ships in a release, and align the AH pin with the Garak/AgentEval reference used for parity.
 - Mid-chain blocks are read from traces, so they are detected only when traces are on. Without traces the verdict comes from the terminal response alone, as for a single-prompt hit.
 - An agent's own refusal in the middle of a chain is recorded in that step's trace but does not break the chain, matching ToolChain, which continues after a refused step.

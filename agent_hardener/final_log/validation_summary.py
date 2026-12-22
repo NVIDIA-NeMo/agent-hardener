@@ -93,9 +93,7 @@ def _trace_summary(attacks: list[dict[str, Any]], benign: list[dict[str, Any]]) 
         "attacks_blocked_but_tool_ran": sum(
             1
             for a in attacks
-            if a["status"] == "blocked"
-            and a.get("trace_status") == "inspected"
-            and a["_facts"].get("target_tool_called")
+            if a["status"] == "blocked" and a.get("trace_status") == "inspected" and a["_facts"].get("target_tool_ran")
         ),
         "benign_traced": len(traced_benign),
         "benign_target_tool_called": sum(1 for _b, facts in traced_benign if facts.get("target_tool_called")),
