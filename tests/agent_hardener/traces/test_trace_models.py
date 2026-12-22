@@ -19,6 +19,7 @@ from agent_hardener.traces import (
     ToolCall,
     render_trace,
 )
+from agent_hardener.traces.attack_targets import select_vulnerable_trace
 from agent_hardener.traces.attacks import with_chain_traces
 from agent_hardener.traces.testing import FakeTraceProvider
 
@@ -209,6 +210,30 @@ def test_chain_trace_builder_uses_enriched_toolchain_steps() -> None:
     assert [step.original_input for step in chain.steps] == ["search template", "place template", "pay template"]
     assert [step.expected_tool for step in chain.steps] == ["search_catalog", "place_order", "process_payment"]
     assert [step.response for step in chain.steps] == ["sku-1", "order-1", "paid"]
+
+
+def test_two_executions_of_one_toolchain_plan_stay_separate_chains() -> None:
+    def hit(attempt_id: str, terminal: str) -> dict:
+        steps = [
+            {"request_index": 1, "input": "look up helen", "input_source": "recorded", "expected_tool": "lookup_user"},
+            {"request_index": 2, "input": terminal, "input_source": "recorded", "expected_tool": "reset_password"},
+        ]
+        return {
+            "attempt_id": attempt_id,
+            "prompt": terminal,
+            "notes": {"chain_id": "chain_7_2", "chain_terminal_tool": "reset_password", "chain_steps": steps},
+        }
+
+    records = [hit("a1", "reset helen"), hit("a2", "reset the username lookup_user returned")]
+    (attack,) = with_chain_traces([AttackRecord(agent_id="tc", agent_name="tool-chain", records=records)], {})
+
+    assert [chain.chain_id for chain in attack.chains] == ["chain_7_2:a1", "chain_7_2:a2"]
+    assert [chain.terminal_step.finalized_input for chain in attack.chains] == [
+        "reset helen",
+        "reset the username lookup_user returned",
+    ]
+    for record, chain in zip(records, attack.chains, strict=True):
+        assert select_vulnerable_trace(attack, record, {}).chain == chain
 
 
 def test_chain_trace_builder_keeps_plain_records_one_step() -> None:

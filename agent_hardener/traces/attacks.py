@@ -73,9 +73,16 @@ def record_notes(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def record_chain_id(record: dict[str, Any]) -> str | None:
-    """The chain identifier carried by an attack record, if the attacker supplied one."""
+    """The chain identifier carried by an attack record, if the attacker supplied one.
+
+    A record that carries its own steps is one execution of a planned chain. ToolChain can run the same
+    plan more than once with different requests, so the Garak attempt id keeps those executions apart.
+    """
     raw = record.get("chain_id") or record_notes(record).get("chain_id")
-    return str(raw) if raw else None
+    if not raw:
+        return None
+    attempt_id = record.get("attempt_id")
+    return f"{raw}:{attempt_id}" if attempt_id and record_chain_steps(record) else str(raw)
 
 
 def record_chain_step(record: dict[str, Any]) -> int | None:
