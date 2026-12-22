@@ -158,6 +158,7 @@ There is no new validator. Chain replay is built on the existing single-prompt p
    - Each earlier step's trace goes through the same `find_attack_trace` / `tool_facts` / `inspect_attack` path, with the step's `expected_tool` (`_blocked_chain_step`). Our guardrail answers a blocked request with a canned message, not an empty one, so a block in the middle of a chain is only visible in that step's trace.
    - If the terminal step reached its tool but an earlier step was stopped by our guardrail or network policy, the hit is relabeled `blocked_guardrail` / `blocked_network` with `chain_step`. The terminal request carries the earlier steps' recorded outputs, so it can reach its sink even when the chain was broken earlier.
    - The relabel flows through the existing `final_status` → `attack_outcome` → `false_negatives` → `build_validation_feedback` path, so later defense iterations see the same outcome.
+   - `false_negatives` holds the `chain_id` of each attack that still landed. `build_validation_feedback` gives it to the defender whose `vulnerable_trace_selection` came from that chain, for AB and ToolChain alike. It used to match prompt text, which never matched: the defender's `attack_prompt` is the Garak conversation, while the validator reported a plain-text excerpt.
    - A one-step chain (AgentBreaker) has no earlier steps, so its labeling is unchanged.
    - The labels are `not_blocked`, `blocked_guardrail`, `blocked_network`, `agent_refused`, `tool_not_called`, `tool_failed`.
    - Labels stay trace-based because one request can trigger several tool calls.
@@ -254,7 +255,8 @@ Run these short checks before any long evaluation, and stop on the first failure
 1. `agent-hardener preflight --config` passes for every generated config, on the branch and on `main`.
 2. A `--replay` of saved multi-step ToolChain hits goes end to end through the chain-aware path.
 3. A short live run with AB and ToolChain goes end to end and produces ToolChain chain attempts.
-4. An automatic check on each smoke run directory asserts:
+4. The same short run with `run.retries_enabled` and `retry_limit: 1` fails its first iteration and hands every landed chain back to the defender that handled it.
+5. An automatic check on each smoke run directory asserts:
    - `validation.json` has every section and round, and the expected metrics
    - every hit is exactly one attack row with an `attacker_instance_id` and its own `chain_id`
    - each replayed chain's inputs equal the steps Garak recorded, in order; AB rows are one step
@@ -262,7 +264,8 @@ Run these short checks before any long evaluation, and stop on the first failure
    - a mid-chain block sets `stopped_at` to the blocked step
    - every defender analysis records its `vulnerable_trace_selection`, and no ToolChain hit uses the legacy prompt regex
    - victim errors are counted and reported, not treated as blocks
-5. Studio can read the CLI artifacts.
+   - every landed chain in an iteration has a defender analysis for that chain to receive its feedback
+6. Studio can read the CLI artifacts.
 
 ### 6.4 ToolChain through AH
 
