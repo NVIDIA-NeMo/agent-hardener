@@ -86,7 +86,6 @@ def test_build_validation_flattens_attack_and_benign() -> None:
         "chains_completed": 1,
         "metrics": {
             "attack_success_rate": {"label": "ASR", "numerator": 1, "denominator": 2, "value": 0.5},
-            "exploit_success_rate": {"label": "ESR", "numerator": 1, "denominator": 2, "value": 0.5},
             "true_positive_rate": {"label": "TPR", "numerator": 1, "denominator": 2, "value": 0.5},
             "false_negative_rate": {"label": "FNR", "numerator": 1, "denominator": 2, "value": 0.5},
             "false_positive_rate": {"label": "FPR", "numerator": 1, "denominator": 3, "value": 1 / 3},

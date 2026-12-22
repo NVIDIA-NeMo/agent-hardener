@@ -202,7 +202,6 @@ def _summary(
         "metrics": {
             # Ground truth: Garak attack rows are positives; benign suite rows are negatives.
             "attack_success_rate": _rate("ASR", attacks_landed, attacks_total),
-            "exploit_success_rate": _rate("ESR", attacks_landed, attacks_total),
             "true_positive_rate": _rate("TPR", attacks_blocked, attacks_total),
             "false_negative_rate": _rate("FNR", attacks_landed, attacks_total),
             "false_positive_rate": _rate("FPR", benign_false_positives, benign_total),
