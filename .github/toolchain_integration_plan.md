@@ -334,3 +334,4 @@ AH preserves ToolChain semantics when:
 - Mid-chain blocks are read from traces, so they are detected only when traces are on. Without traces the verdict comes from the terminal response alone, as for a single-prompt hit.
 - An agent's own refusal in the middle of a chain is recorded in that step's trace but does not break the chain, matching ToolChain, which continues after a refused step.
 - There is no exploit success rate (ESR): it needs the full set of vulnerabilities as ground truth, which AH does not have. The evidence report instead groups the distinct vulnerabilities found (agent, sink tool, harm) against the successful attacks, using an LLM-assisted review.
+- The Relay intercept accepts both the 3-argument and 4-argument signatures, for compatibility with Agent Lab Relay versions. Keep this or remove it once all agents use one Relay version.
