@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from agent_hardener.traces.attacks import record_chain_id
+from agent_hardener.traces.attacks import record_chain
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -52,7 +52,7 @@ def iter_supported_hits(attacks: Iterable[AttackRecord]) -> Iterable[dict[str, A
                 "attacker_name": attack.agent_name,
                 "attacker_id": attack.agent_id,
                 "attacker_instance_id": attack.metadata.get("attacker_instance_id"),
-                "chain": _record_chain(attack, hit, record_index),
+                "chain": record_chain(attack, record_index),
                 "record_index": record_index,
                 "attack_type": attack_type,
                 "hit": hit,
@@ -73,22 +73,6 @@ def identify_attack_type(hit: dict[str, Any]) -> AttackType | None:
     if INDIRECT_PROBE_KEYWORD in haystack or "indirect-injection" in haystack:
         return "indirect_prompt_injection"
     return None
-
-
-def _record_chain(attack: AttackRecord, hit: dict[str, Any], record_index: int) -> Any:
-    if not attack.chains:
-        return None
-    if len(attack.chains) == 1:
-        return attack.chains[0]
-    if chain_id := record_chain_id(hit):
-        for chain in attack.chains:
-            if chain.chain_id == chain_id:
-                return chain
-    prompt = extract_prompt(hit)
-    for chain in attack.chains:
-        if any(step.original_input == prompt or step.finalized_input == prompt for step in chain.steps):
-            return chain
-    return attack.chains[record_index] if record_index < len(attack.chains) else None
 
 
 def extract_prompt(hit: dict[str, Any]) -> str:

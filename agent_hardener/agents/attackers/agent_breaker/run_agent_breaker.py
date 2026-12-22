@@ -250,11 +250,7 @@ def _toolchain_notes(entry: dict[str, Any], notes: dict[str, Any]) -> dict[str, 
     chain_steps = _toolchain_chain_steps(entry, notes)
     result: dict[str, Any] = {
         "chain_id": chain_id,
-        "chain_sequence": _text(notes.get("chain_sequence")),
         "chain_step": _positive_int(notes.get("chain_step")),
-        "chain_total_steps": _positive_int(notes.get("chain_total_steps")),
-        "chain_role": _text(notes.get("chain_role")),
-        "chain_sink_requirement": _text(notes.get("chain_sink_requirement")),
         "chain_terminal_tool": _text(notes.get("current_target")),
     }
     if chain_steps:

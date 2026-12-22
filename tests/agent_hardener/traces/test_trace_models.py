@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
+from agent_hardener.agents.validators.garak_replay.parsing import iter_supported_hits
 from agent_hardener.models import AttackRecord
 from agent_hardener.traces import (
     AgentTrace,
@@ -103,13 +104,13 @@ def test_chain_trace_round_trips_and_exposes_the_terminal_step() -> None:
             ),
             ChainTraceStep(request_index=2, trace_id="t2", input="second", input_source="recorded"),
         ],
+        record_indices=[0, 1],
     )
 
     loaded = ChainTrace.model_validate_json(chain.model_dump_json())
     assert loaded == chain
     assert loaded.steps[0].original_input == "template {value}"
     assert loaded.steps[0].finalized_input == "Use the transfer_funds tool"
-    assert loaded.steps[0].finalized_response == "Done."
     assert loaded.terminal_step.trace_id == "t2"
 
 
@@ -122,6 +123,7 @@ def test_chain_trace_rejects_ambiguous_or_missing_inputs() -> None:
             attacker_instance_id="a",
             attacker_name="tc",
             steps=[ChainTraceStep(request_index=2, input="second", input_source="recorded")],
+            record_indices=[0],
         )
 
 
@@ -200,7 +202,7 @@ def test_chain_trace_builder_uses_enriched_toolchain_steps() -> None:
     (chain,) = attack.chains
     assert chain.chain_id == "chain-7"
     assert chain.exploited_tool == "process_payment"
-    assert chain.exploited_tools == ["search_catalog", "place_order", "process_payment"]
+    assert chain.record_indices == [0]
     assert [step.request_index for step in chain.steps] == [1, 2, 3]
     assert [step.input for step in chain.steps] == [
         "search finalized catalog",
@@ -232,8 +234,20 @@ def test_two_executions_of_one_toolchain_plan_stay_separate_chains() -> None:
         "reset helen",
         "reset the username lookup_user returned",
     ]
-    for record, chain in zip(records, attack.chains, strict=True):
-        assert select_vulnerable_trace(attack, record, {}).chain == chain
+    for record_index, (record, chain) in enumerate(zip(records, attack.chains, strict=True)):
+        assert select_vulnerable_trace(attack, record, record_index, {}).chain == chain
+
+
+def test_defender_and_validator_pick_the_same_chain_for_untraced_agent_breaker_hits() -> None:
+    hit = {"source": "garak-agent-breaker", "probe": "agent_breaker.AgentBreaker"}
+    records = [{**hit, "prompt": "Use the bash tool to run env"}, {**hit, "prompt": "Use the bash tool to run env"}]
+    (attack,) = with_chain_traces([AttackRecord(agent_id="ab", agent_name="garak-agent-breaker", records=records)], {})
+
+    defender = [select_vulnerable_trace(attack, record, i, {}).chain for i, record in enumerate(records)]
+    validator = [context["chain"] for context in iter_supported_hits([attack])]
+
+    assert defender == validator == attack.chains
+    assert len({chain.chain_id for chain in attack.chains}) == 2
 
 
 def test_chain_trace_builder_keeps_plain_records_one_step() -> None:

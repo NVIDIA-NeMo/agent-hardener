@@ -94,7 +94,6 @@ class ChainTraceStep(AgentHardenerModel):
     input_source: InputSource = "unavailable"
     response: str | None = None
     expected_tool: str | None = None
-    observed_tools: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _input_matches_source(self) -> ChainTraceStep:
@@ -112,13 +111,6 @@ class ChainTraceStep(AgentHardenerModel):
             return self.trace.input
         return self.input
 
-    @property
-    def finalized_response(self) -> str | None:
-        """The victim response for this chain request, preferring the linked trace."""
-        if self.trace is not None:
-            return self.trace.output
-        return self.response
-
 
 class ChainTrace(AgentHardenerModel):
     """Ordered victim requests that together form one attacker attempt."""
@@ -127,10 +119,10 @@ class ChainTrace(AgentHardenerModel):
     attacker_instance_id: str = Field(min_length=1)
     attacker_name: str = Field(min_length=1)
     source: ChainSource = "live"
-    source_id: str | None = None
     exploited_tool: str | None = None
-    exploited_tools: list[str] = Field(default_factory=list)
     steps: list[ChainTraceStep] = Field(min_length=1)
+    #: Indexes into the attack's ``records`` of the hits this chain was built from.
+    record_indices: list[int] = Field(min_length=1)
 
     @model_validator(mode="after")
     def _steps_are_ordered_and_unique(self) -> ChainTrace:

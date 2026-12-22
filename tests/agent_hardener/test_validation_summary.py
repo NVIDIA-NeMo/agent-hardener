@@ -242,3 +242,33 @@ def test_build_validation_with_traces_counts_relabels_and_tool_facts() -> None:
             "other_attack_blocks": 0,
         }
     ]
+
+
+def test_a_rail_block_is_own_when_the_refused_tool_is_the_attack_target_under_any_namespace() -> None:
+    def attack(target_tool: str, blocked_tool: str) -> dict:
+        return {
+            "verdict": {"status": "not_blocked"},
+            "trace_verdict": {"status": "blocked_guardrail"},
+            "tool_facts": _facts(True, False, target_tool=target_tool, blocked_tool=blocked_tool, rail="r1"),
+        }
+
+    # The defender names the attack's announced tool, which may be a wrapper the rail does not guard.
+    iteration = SimpleNamespace(
+        defenders=[SimpleNamespace(metadata={"guardrail_name": "r1", "attacked_tool": "multi_tool_use.parallel"})],
+        validators=[
+            SimpleNamespace(
+                kind="attack",
+                metadata={
+                    "attack_results": [
+                        attack("run_file", "run_file"),
+                        attack("functions.run_file", "run_file"),
+                        attack("upload_file", "run_file"),
+                    ]
+                },
+            )
+        ],
+    )
+
+    (row,) = build_validation([SimpleNamespace(iterations=[iteration])])["guardrails"]
+
+    assert (row["attack_blocks"], row["own_attack_blocks"], row["other_attack_blocks"]) == (3, 2, 1)

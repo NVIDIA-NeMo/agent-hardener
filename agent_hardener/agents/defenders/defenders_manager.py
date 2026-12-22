@@ -156,9 +156,9 @@ class DefendersManager:
         task_meta: list[tuple[AgentConfig, DefenderInput]] = []
         for attack, defenders in routed:
             records = attack.records if attack.records else [{}]
-            for record in records:
+            for record_index, record in enumerate(records):
                 record_prompt = str(record.get("prompt", attack.summary))
-                selection = select_vulnerable_trace(attack, record, input_data.attack_traces)
+                selection = select_vulnerable_trace(attack, record, record_index, input_data.attack_traces)
                 record_response = _record_response_text(record) or (
                     selection.trace.output if selection.trace is not None else ""
                 )

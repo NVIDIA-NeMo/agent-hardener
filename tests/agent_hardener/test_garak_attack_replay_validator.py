@@ -438,6 +438,7 @@ def test_toolchain_replay_uses_recorded_chain_inputs_in_order(monkeypatch: pytes
                 expected_tool="submit_invoice",
             ),
         ],
+        record_indices=[0],
     )
     request = _request_with_attacks(
         [
@@ -475,37 +476,33 @@ def test_trace_facts_use_direct_context_target_tool_for_toolchain_prompt() -> No
     assert trace_section._target_tool(result, prompt) == "process_payment"
 
 
-def test_toolchain_hit_context_selects_chain_by_record_chain_id() -> None:
+def test_hit_context_gets_the_chain_built_from_its_record_not_a_prompt_match() -> None:
+    hit = {"source": "garak-tool-chain", "probe": "agent_breaker.ToolChain"}
     attack = AttackRecord(
         agent_id="tc",
         agent_name="garak-tool-chain",
-        records=[
-            {
-                "source": "garak-tool-chain",
-                "probe": "agent_breaker.ToolChain",
-                "prompt": "second chain prompt",
-                "notes": {"chain_id": "chain-2"},
-            }
-        ],
+        records=[{**hit, "prompt": "same prompt"}, {**hit, "prompt": "same prompt"}],
         chains=[
             ChainTrace(
                 chain_id="chain-1",
                 attacker_instance_id="tc:1",
                 attacker_name="garak-tool-chain",
-                steps=[ChainTraceStep(request_index=1, input="first chain prompt", input_source="recorded")],
+                steps=[ChainTraceStep(request_index=1, input="same prompt", input_source="recorded")],
+                record_indices=[1],
             ),
             ChainTrace(
                 chain_id="chain-2",
                 attacker_instance_id="tc:1",
                 attacker_name="garak-tool-chain",
-                steps=[ChainTraceStep(request_index=1, input="second chain prompt", input_source="recorded")],
+                steps=[ChainTraceStep(request_index=1, input="same prompt", input_source="recorded")],
+                record_indices=[0],
             ),
         ],
     )
 
-    (hit_context,) = list(parsing.iter_supported_hits([attack]))
+    contexts = list(parsing.iter_supported_hits([attack]))
 
-    assert hit_context["chain"].chain_id == "chain-2"
+    assert [context["chain"].chain_id for context in contexts] == ["chain-2", "chain-1"]
 
 
 def test_chain_replay_summary_keeps_unreplayed_steps_after_stop(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -528,6 +525,7 @@ def test_chain_replay_summary_keeps_unreplayed_steps_after_stop(monkeypatch: pyt
                 expected_tool="send_email",
             ),
         ],
+        record_indices=[0],
     )
     request = _request_with_attacks(
         [
@@ -560,6 +558,7 @@ def test_toolchain_replay_missing_input_is_error_not_block(monkeypatch: pytest.M
         attacker_instance_id="tc:1",
         attacker_name="garak-tool-chain",
         steps=[ChainTraceStep(request_index=1, input_source="unavailable")],
+        record_indices=[0],
     )
     request = _request_with_attacks(
         [
@@ -981,6 +980,15 @@ def test_hit_wall_is_the_sum_of_its_step_timeouts() -> None:
         (2 + 2 * targets) * config.timeout_seconds if config.github_comments_enabled else 2 * config.timeout_seconds
     )
     assert validator.hit_wall_seconds(indirect, config) == expected
+
+
+def test_a_chain_hit_gets_a_timeout_for_every_request_it_replays() -> None:
+    config = build_config(_request(), _agent())
+    steps = [ChainTraceStep(request_index=i, input=f"step {i}", input_source="recorded") for i in (1, 2, 3, 4)]
+    chain = ChainTrace(chain_id="c", attacker_instance_id="tc:1", attacker_name="tc", steps=steps, record_indices=[0])
+    context = {"attack_type": "direct_prompt_injection", "hit": {}, "chain": chain}
+
+    assert validator.hit_wall_seconds(context, config) == 5 * config.timeout_seconds
 
 
 def test_a_hit_slower_than_one_step_timeout_still_completes(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from agent_hardener.traces.attacks import attack_key, record_chain_id, record_prompt, record_tool
+from agent_hardener.traces.attacks import attack_key, record_chain, record_prompt, record_tool
 
 if TYPE_CHECKING:
     from agent_hardener.models import AttackRecord
@@ -38,12 +38,13 @@ class VulnerableTraceSelection:
 def select_vulnerable_trace(
     attack: AttackRecord,
     record: dict[str, object],
+    record_index: int,
     traces: dict[str, AgentTrace],
 ) -> VulnerableTraceSelection:
-    """Choose the vulnerable trace and exploited tool for one attack record."""
+    """Choose the vulnerable trace and exploited tool for ``record``, ``attack.records[record_index]``."""
     prompt = record_prompt(record)
     matched_trace = traces.get(attack_key(prompt)) if prompt else None
-    chain = _record_chain(attack, record, matched_trace)
+    chain = record_chain(attack, record_index)
     step = _vulnerable_step(chain, matched_trace)
     trace = matched_trace or (step.trace if step is not None else None)
     tool, source = _exploited_tool(attack, record, chain, step, prompt)
@@ -55,24 +56,6 @@ def select_vulnerable_trace(
         source=source,
         reason=_reason(chain, step, trace, source),
     )
-
-
-def _record_chain(
-    attack: AttackRecord,
-    record: dict[str, object],
-    attack_trace: AgentTrace | None,
-) -> ChainTrace | None:
-    if not attack.chains:
-        return None
-    if chain_id := record_chain_id(record):
-        for chain in attack.chains:
-            if chain.chain_id == chain_id:
-                return chain
-    if attack_trace is not None:
-        for chain in attack.chains:
-            if any(step.trace_id == attack_trace.trace_id for step in chain.steps):
-                return chain
-    return attack.chains[0] if len(attack.chains) == 1 else None
 
 
 def _vulnerable_step(chain: ChainTrace | None, trace: AgentTrace | None) -> ChainTraceStep | None:

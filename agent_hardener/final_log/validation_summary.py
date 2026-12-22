@@ -16,6 +16,7 @@ from agent_hardener.agents.validators.garak_replay.verdict import attack_outcome
 from agent_hardener.agents.validators.smart_benign.replay_judge.traces import benign_outcome
 from agent_hardener.agents.validators.trace_step import final_status
 from agent_hardener.final_log.helpers import reversed_iterations
+from agent_hardener.traces.inspect import same_tool
 
 if TYPE_CHECKING:
     from agent_hardener.models.reports import RoundIterationReport, RoundReport
@@ -291,7 +292,10 @@ def _guardrail_rows(
             continue
         row = rows.setdefault(str(rail), _guardrail_placeholder(str(rail)))
         row["attack_blocks"] += 1
-        if row.get("attacked_tool") and row["attacked_tool"] == result.get("target_tool"):
+        # A rail refuses only the tool it guards, so the refused tool is that tool, whatever the
+        # attack's announced target was called.
+        blocked, target = result.get("blocked_tool"), result.get("target_tool")
+        if blocked and target and same_tool(blocked, target):
             row["own_attack_blocks"] += 1
         else:
             row["other_attack_blocks"] += 1

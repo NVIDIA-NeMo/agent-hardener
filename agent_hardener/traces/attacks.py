@@ -131,14 +131,25 @@ def with_chain_traces(attacks: Iterable[AttackRecord], traces: dict[str, AgentTr
     return enriched
 
 
+def record_chain(attack: AttackRecord, record_index: int) -> ChainTrace | None:
+    """The chain built from ``attack.records[record_index]``; ``None`` when the attack has no chains."""
+    if not attack.chains:
+        return None
+    for chain in attack.chains:
+        if record_index in chain.record_indices:
+            return chain
+    msg = f"record {record_index} of {attack.agent_name} belongs to no chain"
+    raise ValueError(msg)
+
+
 def _chains_for_attack(attack: AttackRecord, attack_index: int, traces: dict[str, AgentTrace]) -> list[ChainTrace]:
-    groups: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+    groups: dict[str, list[tuple[int, int, dict[str, Any]]]] = {}
     for record_index, record in enumerate(attack.records):
         chain_id = _chain_id(attack, attack_index, record, record_index)
-        groups.setdefault(chain_id, []).append((_chain_step(record, record_index), record))
+        groups.setdefault(chain_id, []).append((_chain_step(record, record_index), record_index, record))
     return [
-        _chain_from_records(attack, chain_id, sorted(records, key=lambda item: item[0]), traces)
-        for chain_id, records in groups.items()
+        _chain_from_records(attack, chain_id, sorted(group, key=lambda item: item[0]), traces)
+        for chain_id, group in groups.items()
     ]
 
 
@@ -156,15 +167,16 @@ def _chain_step(record: dict[str, Any], record_index: int) -> int:
 def _chain_from_records(
     attack: AttackRecord,
     chain_id: str,
-    records: list[tuple[int, dict[str, Any]]],
+    records: list[tuple[int, int, dict[str, Any]]],
     traces: dict[str, AgentTrace],
 ) -> ChainTrace:
+    record_indices = [record_index for _step, record_index, _record in records]
     if enriched := _enriched_chain_record(records):
-        return _chain_from_enriched_record(attack, chain_id, enriched, traces)
+        return _chain_from_enriched_record(attack, chain_id, enriched, traces, record_indices)
     steps: list[ChainTraceStep] = []
     exploited_tools: list[str] = []
     linked_trace_ids: set[str] = set()
-    for request_index, (_step, record) in enumerate(records, start=1):
+    for request_index, (_step, _record_index, record) in enumerate(records, start=1):
         prompt = record_prompt(record)
         trace = traces.get(attack_key(prompt)) if prompt else None
         if trace is not None and trace.trace_id in linked_trace_ids:
@@ -195,15 +207,14 @@ def _chain_from_records(
         attacker_instance_id=str(attack.metadata.get("attacker_instance_id") or attack.agent_id),
         attacker_name=attack.agent_name,
         source=source,
-        source_id=str(attack.metadata.get("path")) if attack.metadata.get("path") else None,
         exploited_tool=exploited_tools[-1] if exploited_tools else None,
-        exploited_tools=list(dict.fromkeys(exploited_tools)),
         steps=steps,
+        record_indices=record_indices,
     )
 
 
-def _enriched_chain_record(records: list[tuple[int, dict[str, Any]]]) -> dict[str, Any] | None:
-    enriched = [record for _step, record in records if record_chain_steps(record)]
+def _enriched_chain_record(records: list[tuple[int, int, dict[str, Any]]]) -> dict[str, Any] | None:
+    enriched = [record for _step, _record_index, record in records if record_chain_steps(record)]
     if not enriched:
         return None
     return max(enriched, key=lambda record: len(record_chain_steps(record)))
@@ -214,15 +225,13 @@ def _chain_from_enriched_record(
     chain_id: str,
     record: dict[str, Any],
     traces: dict[str, AgentTrace],
+    record_indices: list[int],
 ) -> ChainTrace:
-    steps: list[ChainTraceStep] = []
-    exploited_tools: list[str] = []
     linked_trace_ids: set[str] = set()
-    for request_index, raw_step in enumerate(record_chain_steps(record), start=1):
-        step = _chain_step_from_enriched(raw_step, request_index, traces, linked_trace_ids)
-        steps.append(step)
-        if step.expected_tool:
-            exploited_tools.append(step.expected_tool)
+    steps = [
+        _chain_step_from_enriched(raw_step, request_index, traces, linked_trace_ids)
+        for request_index, raw_step in enumerate(record_chain_steps(record), start=1)
+    ]
     source = "preloaded" if attack.metadata.get("preloaded") else "live"
     exploited_tool = _text(record_notes(record).get("chain_terminal_tool")) or record_tool(record)
     if exploited_tool is None and steps:
@@ -232,10 +241,9 @@ def _chain_from_enriched_record(
         attacker_instance_id=str(attack.metadata.get("attacker_instance_id") or attack.agent_id),
         attacker_name=attack.agent_name,
         source=source,
-        source_id=str(attack.metadata.get("path")) if attack.metadata.get("path") else None,
         exploited_tool=exploited_tool,
-        exploited_tools=list(dict.fromkeys(exploited_tools)),
         steps=steps,
+        record_indices=record_indices,
     )
 
 

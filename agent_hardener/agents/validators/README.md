@@ -71,7 +71,7 @@ The validator's report (`metadata`) then counts:
 | `traced_count` | with traces only: hits that had a matching trace |
 
 - `ok` is true only when `not_blocked_count` and `error_count` are both 0.
-- `false_negatives` lists the prompt excerpts of the hits that count as landed.
+- `false_negatives` lists the chain ids of the hits that count as landed.
 - The summary line is `blocked <blocked_count>/<total_attacks> original Garak attack hits`.
 
 **Planned: more labels for the user.** Folding every status into blocked or landed hides who stopped an

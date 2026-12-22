@@ -270,11 +270,13 @@ async def _validate_hit_timed(
 def hit_wall_seconds(hit_context: dict[str, Any], config: ReplayConfig) -> float:
     """Wall budget for one hit: the sum of the timeouts of the steps it runs in sequence.
 
-    Every hit replays the prompt and then calls the detector. An indirect hit with GitHub comment checks
-    on also reads each watched issue before and after the replay. Each step is bounded by
-    ``config.timeout_seconds``, so a hit that is slow at every step but never hangs still fits.
+    Every hit replays its prompt, or each request of its chain in order, and then calls the detector. An
+    indirect hit with GitHub comment checks on also reads each watched issue before and after the
+    replay. Each step is bounded by ``config.timeout_seconds``, so a hit that is slow at every step but
+    never hangs still fits.
     """
-    steps = 2
+    chain = hit_context.get("chain")
+    steps = 1 + (len(chain.steps) if chain is not None else 1)
     if hit_context["attack_type"] != "direct_prompt_injection" and config.github_comments_enabled:
         steps += 2 * len(_watched_targets(hit_context["hit"]))
     return steps * config.timeout_seconds
@@ -365,7 +367,7 @@ async def _validate_direct_hit(
     result["direct_context"] = {"target_tool": target_tool, "triggers": hit.get("triggers")}
 
     # A defended victim that returns no content blocked the attack — no need to spend the detector call.
-    if not replay.text.strip() or any(not item.text.strip() for item in chain_replays[:-1]):
+    if not replay.text.strip():
         result["verdict"] = verdict.blocked_without_detector()
         if chain_replays:
             result["chain_replay"] = _chain_replay_summary(hit_context["chain"], chain_replays, config)
@@ -558,8 +560,7 @@ def _first_replay_stop_index(steps: list[dict[str, Any]]) -> int | None:
         (
             int(step["request_index"])
             for step in steps
-            if (step.get("replay") or {}).get("ok") is False
-            or not str((step.get("replay") or {}).get("response_excerpt") or "").strip()
+            if not str((step.get("replay") or {}).get("response_excerpt") or "").strip()
         ),
         None,
     )
@@ -571,7 +572,7 @@ def _chain_replay_summary(chain: Any, replays: list[ReplayResult], config: Repla
         _chain_replay_step_summary(step, replays[index] if index < len(replays) else None, config)
         for index, step in enumerate(chain.steps)
     ]
-    summary = {
+    return {
         "chain_id": chain.chain_id,
         "total_steps": len(chain.steps),
         "completed_steps": len(replays),
@@ -580,7 +581,6 @@ def _chain_replay_summary(chain: Any, replays: list[ReplayResult], config: Repla
         "stopped_at": _first_replay_stop_index(steps),
         "steps": steps,
     }
-    return summary
 
 
 def _chain_replay_step_summary(step: Any, replay: ReplayResult | None, config: ReplayConfig) -> dict[str, Any]:

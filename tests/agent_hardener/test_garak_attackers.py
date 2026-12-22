@@ -608,7 +608,7 @@ def test_enrich_hitlog_copies_toolchain_chain_steps_from_report_attempts(tmp_pat
     assert row["notes"]["existing"] == "kept"
     assert row["notes"]["chain_id"] == "chain-7"
     assert row["notes"]["chain_terminal_tool"] == "process_payment"
-    assert row["notes"]["chain_total_steps"] == 3
+    assert row["notes"]["chain_step"] == 3
     assert row["notes"]["chain_steps"] == [
         {
             "original_input": "search finalized catalog",
