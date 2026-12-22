@@ -230,7 +230,10 @@ class DefendersManager:
                         ok=False,
                         error=None if abstained else reason,
                         not_applicable=abstained,
-                        metadata={"attacked_tool": inp.attacked_tool},
+                        metadata={
+                            "attacked_tool": inp.attacked_tool,
+                            "vulnerable_trace_selection": inp.context["vulnerable_trace_selection"],
+                        },
                         attack_prompt=inp.attack_prompt,
                     )
                 )
@@ -250,6 +253,7 @@ class DefendersManager:
                             # so build_mitigations can pair each custom_guardrail_N with its motivating attack.
                             "guardrail_name": result.guardrail_name,
                             "attacked_tool": inp.attacked_tool,
+                            "vulnerable_trace_selection": inp.context["vulnerable_trace_selection"],
                         },
                         attack_prompt=inp.attack_prompt,
                     )

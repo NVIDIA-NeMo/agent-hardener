@@ -234,7 +234,7 @@ def test_defender_receives_vulnerable_trace_from_toolchain_step() -> None:
         ],
     )
 
-    _run_manager(
+    output = _run_manager(
         [
             AttackRecord(
                 agent_id="tc",
@@ -251,6 +251,8 @@ def test_defender_receives_vulnerable_trace_from_toolchain_step() -> None:
     assert seen[0].attack_chain == chain
     assert seen[0].attacked_tool == "process_payment"
     assert seen[0].context["vulnerable_trace_selection"]["chain_step_index"] == 2
+    # Kept in the report, so each defense can be traced back to the step it hardened against.
+    assert {analysis.metadata["vulnerable_trace_selection"]["chain_id"] for analysis in output.analyses} == {"chain-2"}
 
 
 def test_abstentions_are_reported_once_and_not_as_errors() -> None:
