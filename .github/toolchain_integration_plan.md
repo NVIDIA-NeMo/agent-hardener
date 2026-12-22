@@ -171,11 +171,34 @@ with_chain_traces -> select_vulnerable_trace -> defenders -> _replay_chain
 
 Chain ids, finalized inputs, and trace links are preserved when available. There is no replay-only chain model.
 
-### 4.9 Reports (`final_log/validation_summary.py`)
+### 4.9 Reports (`final_log/validation_summary.py`, `final_log/collect.py`, `display/final/*`)
 
-Each `validation.json` attack row also carries `attacker_instance_id`, `chain_id`, and, for a replayed chain, `chain_replay`. The other sections and the final-state `summary` are unchanged from `main`. Studio reads these artifacts and does not reimplement validation logic.
+`validation.json` contains:
 
-Run-level sections (every round and validation iteration, chains, attackers, guardrails, and ASR/TPR/FNR/FPR metrics) and their display in the final log are proposed in a separate PR stacked on this one.
+| Section | Content |
+|---|---|
+| `attacks` | Each row carries `attacker_instance_id`, `chain_id`, `chain_replay`. |
+| `benign` | Benign validation rows. |
+| `chains` | Chain records. |
+| `attackers` | Results grouped by attacker instance. |
+| `guardrails` | Generated guardrails. |
+| `rounds` | Every round and validation iteration. |
+| `summary` | The final validated state only. |
+
+`summary` includes:
+
+- Counts, plus `chains_total`, `chains_replayed`, `chains_completed`.
+- Metrics, each as `{label, numerator, denominator, value}`:
+
+| Metric | Formula |
+|---|---|
+| ASR | landed attacks / replayed attacks |
+| TPR | blocked attacks / replayed attacks |
+| FNR | landed attacks / replayed attacks |
+| FPR | benign false positives / benign total |
+| Benign refusal rate | benign refusals / benign total |
+
+Field names should follow the AgentEval campaign report where practical. Original and finalized inputs are evidence data and are not the main user-facing report content. Studio reads these artifacts and does not reimplement validation logic.
 
 ## 5. One ToolChain Hit End to End
 
@@ -216,7 +239,7 @@ Unit tests cover the DoD test list:
 - The defender receives the selected trace plus chain context.
 - `--replay` uses the same chain-aware path.
 - Reports never mix attackers or chains.
-- `validation.json` attack rows carry chain ids and replay evidence, and the final-state summary is unchanged.
+- `validation.json` keeps all rounds and the final-state summary.
 - ToolChain preflight fails fast; recon validation and staging work; parallel artifact names don't collide.
 
 ### 6.3 Smoke gates
@@ -228,7 +251,7 @@ Run these short checks before any long evaluation, and stop on the first failure
 3. A short live run with AB and ToolChain goes end to end and produces ToolChain chain attempts.
 4. The same short run with `run.retries_enabled` and `retry_limit: 1` fails its first iteration and hands every landed chain back to the defender that handled it.
 5. An automatic check on each smoke run directory asserts:
-   - `validation.json` has every section and round, and the expected metrics (the run-level sections come from the stacked validation-report PR)
+   - `validation.json` has every section and round, and the expected metrics
    - every hit is exactly one attack row with an `attacker_instance_id` and its own `chain_id`
    - each replayed chain's inputs equal the steps Garak recorded, in order; AB rows are one step
    - every replayed step reached the victim as its own request with exactly that input (validation-phase traces)
