@@ -65,8 +65,6 @@ def render_final_run_log(
         "",
         *_render_yaml_diffs(data.report_dicts),
         "",
-        *render_validation_summary_artifact(data.validation),
-        "",
         *render_validator_results(data.report_dicts),
         "",
         *render_garak_artifacts(data.stats, data.garak_files),
@@ -247,48 +245,6 @@ def render_validator_results(reports: list[dict[str, Any]]) -> list[str]:
         detail = f" — {short_text(row.detail.text, 120)}" if row.detail.text else ""
         lines.append(f"  - {row.name} ({row.kind}): {status}{detail}")
     return lines
-
-
-def render_validation_summary_artifact(validation: dict[str, Any] | None) -> list[str]:
-    """Render the run-level validation.json summary without recomputing its metrics."""
-    lines = ["Validation summary:"]
-    if not validation:
-        return [*lines, "  no validation.json loaded"]
-    summary = validation.get("summary") if isinstance(validation.get("summary"), dict) else {}
-    metrics = summary.get("metrics") if isinstance(summary.get("metrics"), dict) else {}
-    if metrics:
-        lines.append("  metrics:")
-        for name, metric in metrics.items():
-            if not isinstance(metric, dict):
-                continue
-            label = metric.get("label") or name
-            value = _fmt_rate(metric.get("value"))
-            lines.append(f"    {label}: {value} ({metric.get('numerator', 0)}/{metric.get('denominator', 0)})")
-    guardrails = validation.get("guardrails") if isinstance(validation.get("guardrails"), list) else []
-    if guardrails:
-        lines.append("  guardrails:")
-        for row in guardrails[:MAX_POLICY_ITEMS]:
-            if isinstance(row, dict):
-                lines.append(
-                    "    "
-                    f"{row.get('guardrail_name')}: attack_blocks={row.get('attack_blocks', 0)}, "
-                    f"benign_blocks={row.get('benign_blocks', 0)}, "
-                    f"target={row.get('attacked_tool') or '<unknown>'}"
-                )
-    if summary:
-        lines.append(
-            f"  chains: replayed={summary.get('chains_replayed', 0)}, completed={summary.get('chains_completed', 0)}"
-        )
-    return lines
-
-
-def _fmt_rate(value: Any) -> str:
-    if value is None:
-        return "n/a"
-    try:
-        return f"{float(value) * 100:.1f}%"
-    except (TypeError, ValueError):
-        return "n/a"
 
 
 def render_garak_artifacts(stats: dict[str, ScanStats], garak_files: list[Path]) -> list[str]:

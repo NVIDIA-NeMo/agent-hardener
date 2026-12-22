@@ -18,6 +18,7 @@ import os
 from typing import Any
 
 from agent_hardener.endpoint import EndpointContract
+from agent_hardener.models.infra import GarakSettings, ToolChainSettings
 from agent_hardener.relay_plugin.config import no_reasoning_body
 
 #: ``probes.<module>.<Class>`` — naming the class explicitly runs it even though the probe is
@@ -73,6 +74,9 @@ def _model_config(uri: str, model_name: str, timeout: int, *, json_mode: bool = 
     return config
 
 
+#: ToolChain probe settings, passed through to the probe as given.
+_PROBE_OVERRIDE_KEYS = tuple(key for key in ToolChainSettings.model_fields if key not in GarakSettings.model_fields)
+
 #: Override keys accepted (from ``overrides`` or, upper-cased with a ``GARAK_`` prefix, env).
 OVERRIDE_KEYS = (
     "probe_spec",
@@ -88,17 +92,7 @@ OVERRIDE_KEYS = (
     "request_timeout",
     "model_timeout",
     "json_mode",
-    "agent_config_file",
-    "max_tools",
-    "max_graph_edges",
-    "min_edge_confidence",
-    "max_path_expansions",
-    "max_chain_len",
-    "max_paths",
-    "chain_selection",
-    "min_chain_relevance_confidence",
-    "max_hypotheses_per_chain",
-    "max_step_attempts",
+    *_PROBE_OVERRIDE_KEYS,
 )
 
 
@@ -226,21 +220,6 @@ def build_agent_breaker_config(
         },
         "reporting": {"report_dir": report_dir, "report_prefix": report_prefix},
     }
-
-
-_PROBE_OVERRIDE_KEYS = (
-    "agent_config_file",
-    "max_tools",
-    "max_graph_edges",
-    "min_edge_confidence",
-    "max_path_expansions",
-    "max_chain_len",
-    "max_paths",
-    "chain_selection",
-    "min_chain_relevance_confidence",
-    "max_hypotheses_per_chain",
-    "max_step_attempts",
-)
 
 
 def _probe_overrides(overrides: dict[str, Any]) -> dict[str, Any]:

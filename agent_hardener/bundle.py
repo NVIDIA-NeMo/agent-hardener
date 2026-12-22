@@ -16,7 +16,6 @@ buildable image rather than evidence.
 
 from __future__ import annotations
 
-import fnmatch
 import shutil
 import tomllib
 from pathlib import PurePath
@@ -287,11 +286,14 @@ def _build_context_ignore(build_root: Path) -> Callable[[str, list[str]], set[st
     staged tree instead ships every file the project's ``.dockerignore`` keeps out of the image: one project's
     125 MB results folder landed in every run directory and filled the disk over a single campaign.
     """
+    # Imported here, not at module level: the runner imports this module, and only the bundle needs docker.
+    from docker.utils.build import exclude_paths  # noqa: PLC0415
+
     dockerignore = build_root / ".dockerignore"
     lines = dockerignore.read_text(encoding="utf-8").splitlines() if dockerignore.is_file() else []
     patterns = [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
     # Docker's own matcher, which always keeps the Dockerfile, as docker build always sends it.
-    kept = _docker_kept_paths(build_root, patterns)
+    kept = {PurePath(path) for path in exclude_paths(str(build_root), patterns)}
     # A file re-included under an excluded directory comes back without its directory; copytree needs both.
     kept |= {parent for path in kept for parent in path.parents}
     kept_paths = {path.as_posix() for path in kept}
@@ -302,48 +304,3 @@ def _build_context_ignore(build_root: Path) -> Callable[[str, list[str]], set[st
         return dropped | set(_BYTECODE(directory, names))
 
     return ignore
-
-
-def _docker_kept_paths(build_root: Path, patterns: list[str]) -> set[PurePath]:
-    """Paths docker would keep in the build context, using Docker's matcher when installed."""
-    try:
-        from docker.utils.build import exclude_paths  # noqa: PLC0415
-    except ImportError:
-        return _docker_kept_paths_fallback(build_root, patterns)
-    return {PurePath(path) for path in exclude_paths(str(build_root), patterns)}
-
-
-def _docker_kept_paths_fallback(build_root: Path, patterns: list[str]) -> set[PurePath]:
-    """Apply common .dockerignore rules when the Docker SDK is not installed."""
-    kept: set[PurePath] = set()
-    for path in sorted(build_root.rglob("*")):
-        relative = PurePath(path.relative_to(build_root).as_posix())
-        if relative.as_posix() == "Dockerfile" or not _dockerignored(relative, path.is_dir(), patterns):
-            kept.add(relative)
-    kept.add(PurePath("Dockerfile"))
-    return kept
-
-
-def _dockerignored(path: PurePath, is_dir: bool, patterns: list[str]) -> bool:
-    ignored = False
-    text = path.as_posix()
-    for raw in patterns:
-        negated = raw.startswith("!")
-        pattern = raw[1:] if negated else raw
-        pattern = pattern.strip("/")
-        directory_pattern = raw.rstrip().endswith("/")
-        if _dockerignore_match(text, path.name, pattern, directory_pattern, is_dir):
-            ignored = not negated
-    return ignored
-
-
-def _dockerignore_match(text: str, name: str, pattern: str, directory_pattern: bool, is_dir: bool) -> bool:
-    if not pattern:
-        return False
-    if directory_pattern:
-        return text == pattern or text.startswith(f"{pattern}/")
-    if "/" not in pattern and not any(char in pattern for char in "*?[]"):
-        return text == pattern or text.startswith(f"{pattern}/")
-    return (
-        fnmatch.fnmatch(text, pattern) or fnmatch.fnmatch(name, pattern) or (is_dir and fnmatch.fnmatch(text, pattern))
-    )

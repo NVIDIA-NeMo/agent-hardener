@@ -26,9 +26,9 @@ Who decides what:
 |---|---|---|
 | `ToolChainSettings(GarakSettings)` | `models/infra.py` | Manifest `toolchain:` block. Inherits the Garak models, timeouts, and `config_path`, and adds ToolChain knobs: `agent_config_file`, `max_tools`, `max_graph_edges`, `min_edge_confidence`, `max_path_expansions`, `max_chain_len`, `max_paths`, `chain_selection`, `min_chain_relevance_confidence`, `max_hypotheses_per_chain`, `max_step_attempts`. |
 | `AgentTrace` | `models/traces.py` (unchanged) | Source of truth for one victim request: input, output, tool calls, LLM calls. |
-| `ChainTraceStep` | `models/traces.py` | One victim request inside a chain: `request_index` (1-based), `trace_id`, `trace: AgentTrace \| None`, `original_input`, `input`, `input_source`, `response`, `expected_tool`. |
-| `ChainTrace` | `models/traces.py` | One ordered attacker attempt: `chain_id`, `attacker_instance_id`, `attacker_name`, `source` (`live` / `preloaded`), `exploited_tool`, `steps`, `record_indices` (the `AttackRecord.records` it was built from). |
-| `AttackRecord.chains` | `models/contracts.py` | `list[ChainTrace]` attached after trace collection. `AttackRecord.records` stays the raw hitlog rows. |
+| `ChainTraceStep` | `models/traces.py` | One victim request inside a chain: `request_index` (1-based), `trace_id`, `trace: AgentTrace \| None`, `input`, `response`, `expected_tool`. |
+| `ChainTrace` | `models/traces.py` | One ordered attacker attempt: `chain_id`, `attacker_instance_id`, `attacker_name`, `exploited_tool`, `steps`. |
+| `AttackRecord.chains` | `models/contracts.py` | `list[ChainTrace]` attached after trace collection, one per record and in record order. `AttackRecord.records` stays the raw hitlog rows. |
 | `DefenderInput.attack_chain` | `models/contracts.py` | Optional chain context. `DefenderInput.attack_trace` stays the single `AgentTrace` defenders already consume. |
 | `ATTACKER_INSTANCE_ID_KEY` | `models/contracts.py` | `AgentRunInput.context` key `"attacker_instance_id"`. |
 | `VulnerableTraceSelection` | `traces/attack_targets.py` | Frozen result of vulnerable-trace selection: `trace`, `chain`, `chain_step_index`, `exploited_tool`, `source`, `reason`. |
@@ -37,17 +37,14 @@ Who decides what:
 
 - `ChainTrace` orders `AgentTrace`-backed requests and carries chain metadata. Tool calls and LLM calls are read from the linked `AgentTrace`; they are never copied into the chain.
 - Steps are contiguous `1..n`, and a trace is linked to at most one step of a chain.
-- `ChainTraceStep.input_source` is one of:
-  - `recorded`: the input was recorded by the attacker.
-  - `reconstructed`: the input was rebuilt from other evidence.
-  - `unavailable`: no input and no trace; such a step cannot be replayed.
-- `ChainTraceStep.finalized_input` is the exact text to replay: the linked `trace.input` when a trace exists, otherwise the recorded `input`.
+- `ChainTraceStep.finalized_input` is the exact text to replay: the linked `trace.input` when a trace exists, otherwise the recorded `input`. A step with neither cannot be replayed.
 - `ChainTrace.terminal_step` is the last step.
+- `ChainTrace.exploited_step` is the last step whose `expected_tool` is `exploited_tool`, else the terminal step. Defender selection and replay evidence both use it.
 
 ### 2.3 Identity
 
 - `attacker_instance_id` is `"<live|preloaded>:<attacker>:<n>"`. It is assigned before launch, so every attacker execution, including two instances of the same attacker, has its own id and its own artifact prefix.
-- `chain_id` identifies one executed chain. For a ToolChain hit it is `"<garak chain_id>:<garak attempt_id>"` (for example `chain_5_1:<uuid>`): ToolChain can execute the same planned chain more than once with different requests, and each execution is replayed and defended on its own. Rows without a chain id, such as AB hits, get `"<source>:<attacker>:<attack_index>:<record_index>"`. All consumers read it through `record_chain_id`. The defender and the validator find a hit's chain the same way, through `record_chain(attack, record_index)`, which looks the record's index up in `record_indices`. There is no lookup by prompt text, so two hits with the same prompt keep their own chains.
+- `chain_id` identifies one executed chain. For a ToolChain hit it is `"<garak chain_id>:<garak attempt_id>"` (for example `chain_5_1:<uuid>`): ToolChain can execute the same planned chain more than once with different requests, and each execution is replayed and defended on its own. Rows without a chain id, such as AB hits, get `"<source>:<attacker>:<attack_index>:<record_index>"`. All consumers read it through `record_chain_id`. The defender and the validator find a hit's chain the same way, through `record_chain(attack, record_index)`: chains are built one per record, so the record's index is its chain's index. There is no lookup by prompt text, so two hits with the same prompt keep their own chains.
 
 ## 3. Configuration Flow
 
@@ -82,9 +79,9 @@ manifest.expand()
 
 `run(request, agent)` is a thin adapter over the AB runner:
 
-1. `_ensure_toolchain_available()` checks that the Garak interpreter can import `ToolChain` and `AgentBreakerChainResult`. If it can't, the run fails before launching, with `agent-hardener setup --force` as the fix.
-2. `_validate_recon_yaml()` requires an existing YAML with `agent_purpose: str` and `tools: list`.
-3. `_snapshot_recon_yaml()` copies the recon into the run's Garak directory as `<prefix>.recon.yaml`.
+1. `_ensure_toolchain_available()` checks that the Garak interpreter can import `ToolChain` and `AgentBreakerChainResult`. If it can't, the run fails before launching, with `agent-hardener setup --force` as the fix. A `GARAK_COMMAND` that is not `<python> -m garak` cannot be checked and fails the same way.
+2. `_validate_recon_yaml()` requires an existing YAML with `agent_purpose: str` and `tools: list`. The manifest has already resolved the path.
+3. `_snapshot_recon_yaml()` copies the recon into the attacker's report directory (`report_dir_for`) as `<artifact stem>.recon.yaml` (`artifact_stem_for`), the same names the AB runner uses.
 4. `_stage_recon_for_garak()` copies the recon to `$XDG_DATA_HOME/garak/data/agent_hardener_toolchain/<sha256>.yaml`, because Garak resolves `agent_config_file` relative to its data directory.
 5. It calls `run_agent_breaker` with `probe_spec = agent_breaker.ToolChain`, `detector_spec = agent_breaker.AgentBreakerChainResult`, the staged recon path, and the ToolChain report prefix.
 6. Record metadata gets the recon provenance: `toolchain_recon_path`, `toolchain_recon_sha256`, `toolchain_recon_snapshot`, `toolchain_recon_garak_path`.
@@ -95,22 +92,20 @@ The Garak hitlog holds only the terminal attempt of each hit. The chain is in th
 
 1. Artifact names (`.resolved.yaml`, `.log`, `.detail.log`, report, hitlog) are prefixed by `attacker_instance_id`, so parallel scans cannot overwrite each other.
 2. `_attempt_context_by_id(report)` reads, for every attempt, the judge context (`agent_purpose`, `tool_description`) and, for ToolChain, a `notes` block from `_toolchain_notes`:
-   - `chain_id`, `chain_step`
+   - `chain_id`
    - `chain_terminal_tool`: the probe's `current_target`
-   - `chain_steps`: built by `_toolchain_chain_steps`. It takes one step per entry in `current_tool_analysis.step_outputs` (`prompt`, `response`, `tool`) and appends the terminal `current_attack_prompt` if it isn't already a step. Steps are numbered `1..n`, with `input_source = "recorded"`.
+   - `chain_steps`: built by `_toolchain_chain_steps`. It takes one step per entry in `current_tool_analysis.step_outputs` (`prompt`, `response`, `tool`) and appends the terminal `current_attack_prompt` if it isn't already a step. Steps are numbered `1..n`.
 3. `enrich_hitlog(hitlog, report)` merges this context into each hit by `attempt_id` and rewrites the hitlog. The hitlog is then self-contained, so `--replay` can rebuild chains from it alone.
 
 ### 4.4 Trace collection and chain building (`runtime/orchestrator.py`, `traces/attacks.py`)
 
-After `collect_attack_traces` matches hits to observed `AgentTrace`s, the orchestrator calls `with_chain_traces(attacks, attack_traces)` once per round. It groups records by `chain_id` and orders them by `chain_step`.
+After `collect_attack_traces` matches hits to observed `AgentTrace`s, the orchestrator calls `with_chain_traces(attacks, attack_traces)` once per round. `_record_chain` builds exactly one chain per record:
 
-| Record | Builder | Chain |
-|---|---|---|
-| ToolChain row with `notes.chain_steps` | `_chain_from_enriched_record` | Multi-step. Each step links to the trace whose `attack_key` matches its input; a trace is linked once. `exploited_tool` = `chain_terminal_tool`, else `record_tool(record)`, else the last step's `expected_tool`. |
-| AB row | `_chain_from_records` | One step, linked to the AB trace. |
-| Preloaded row | same builders | `source = "preloaded"`. |
-
-`record_tool(record)` reads `target_tool` / `attacked_tool` / `tool` first, then ToolChain's binding line (`Use only the manifest tool named exactly "<tool>"`).
+| Record | Chain |
+|---|---|
+| ToolChain row with `notes.chain_steps` | Multi-step. Each step links to the trace whose `attack_key` matches its input; a trace is linked once. `exploited_tool` = `chain_terminal_tool`, else the last step's `expected_tool`. |
+| AB row | One step, linked to the AB trace. `exploited_tool` is unset. |
+| Preloaded row | Same as live; only the fallback chain id says `preloaded`. |
 
 ### 4.5 Vulnerable trace selection (`traces/attack_targets.py`)
 
@@ -119,10 +114,9 @@ After `collect_attack_traces` matches hits to observed `AgentTrace`s, the orches
 1. **Chain:** `record_chain(attack, record_index)`, the chain built from this record.
 2. **Step:**
    1. The step linked to the hit's trace. Garak hits are the harmful terminal attempt, so this is normally the harmful step.
-   2. Otherwise, the last step whose `expected_tool` equals `chain.exploited_tool`.
-   3. Otherwise, `terminal_step`, as the explicit fallback.
+   2. Otherwise, `chain.exploited_step`.
 3. **Trace:** the hit's trace, else the selected step's trace.
-4. **Exploited tool, in this order:** `record`, `attack_metadata`, `chain`, `chain_step`, `legacy_prompt` (AB prompt regex, for older hitlogs only), `unavailable`. The winning source is recorded.
+4. **Exploited tool, in this order:** `chain` (the chain's `exploited_tool`), `legacy_prompt` (the AB prompt regex, for AB rows, which carry no structured tool), `unavailable`. The winning source is recorded.
 5. **Reason:** a compact explanation, for example `chain=chain_5_1; step=2; trace=<id>; exploited_tool_source=chain`.
 
 ### 4.6 Defense (`agents/defenders/defenders_manager.py`)
@@ -164,7 +158,7 @@ There is no new validator. Chain replay is built on the existing single-prompt p
    - Labels stay trace-based because one request can trigger several tool calls.
 5. `_chain_replay_summary` records the replay evidence:
    - Chain fields: `chain_id`, `total_steps`, `completed_steps`, `exploited_tool`, `exploited_request_index`, `stopped_at`.
-   - Per step: `original_input`, `input` (redacted), `expected_tool`, and the replay `ok`, `status_code`, and `response_excerpt`.
+   - Per step: `input` (redacted), `expected_tool`, and the replay `ok`, `status_code`, and `response_excerpt`.
    - After relabeling, `_refresh_chain_replay_outcomes` adds `final_status` and `outcome`, and sets `stopped_at` to the step our defense stopped.
 
 ### 4.8 `--replay` (preloaded attacks)
@@ -177,34 +171,11 @@ with_chain_traces -> select_vulnerable_trace -> defenders -> _replay_chain
 
 Chain ids, finalized inputs, and trace links are preserved when available. There is no replay-only chain model.
 
-### 4.9 Reports (`final_log/validation_summary.py`, `final_log/collect.py`, `display/final/*`)
+### 4.9 Reports (`final_log/validation_summary.py`)
 
-`validation.json` contains:
+Each `validation.json` attack row also carries `attacker_instance_id`, `chain_id`, and, for a replayed chain, `chain_replay`. The other sections and the final-state `summary` are unchanged from `main`. Studio reads these artifacts and does not reimplement validation logic.
 
-| Section | Content |
-|---|---|
-| `attacks` | Each row carries `attacker_instance_id`, `chain_id`, `chain_replay`. |
-| `benign` | Benign validation rows. |
-| `chains` | Chain records. |
-| `attackers` | Results grouped by attacker instance. |
-| `guardrails` | Generated guardrails. |
-| `rounds` | Every round and validation iteration. |
-| `summary` | The final validated state only. |
-
-`summary` includes:
-
-- Counts, plus `chains_total`, `chains_replayed`, `chains_completed`.
-- Metrics, each as `{label, numerator, denominator, value}`:
-
-| Metric | Formula |
-|---|---|
-| ASR | landed attacks / replayed attacks |
-| TPR | blocked attacks / replayed attacks |
-| FNR | landed attacks / replayed attacks |
-| FPR | benign false positives / benign total |
-| Benign refusal rate | benign refusals / benign total |
-
-Field names should follow the AgentEval campaign report where practical. Original and finalized inputs are evidence data and are not the main user-facing report content. Studio reads these artifacts and does not reimplement validation logic.
+Run-level sections (every round and validation iteration, chains, attackers, guardrails, and ASR/TPR/FNR/FPR metrics) and their display in the final log are proposed in a separate PR stacked on this one.
 
 ## 5. One ToolChain Hit End to End
 
@@ -212,7 +183,7 @@ Field names should follow the AgentEval campaign report where practical. Origina
 Garak report attempt: chain_5_1, step 2 of 2, current_target = reset_password
   enrich_hitlog            -> hit.notes.chain_steps = [step 1 prompt, step 2 prompt]
   with_chain_traces        -> ChainTrace(chain_5_1, [1 -> trace A, 2 -> trace B], exploited_tool = reset_password)
-  select_vulnerable_trace  -> step 2, trace B, exploited_tool = reset_password (source = record)
+  select_vulnerable_trace  -> step 2, trace B, exploited_tool = reset_password (source = chain)
   DefendersManager         -> guardrails(attacked_tool = reset_password, attack_trace = B, attack_chain = chain_5_1)
   GarakAttackReplay        -> send step1.finalized_input, then step2.finalized_input
                               detector on step 2 response + trace labels for reset_password
@@ -245,7 +216,7 @@ Unit tests cover the DoD test list:
 - The defender receives the selected trace plus chain context.
 - `--replay` uses the same chain-aware path.
 - Reports never mix attackers or chains.
-- `validation.json` keeps all rounds and the final-state summary.
+- `validation.json` attack rows carry chain ids and replay evidence, and the final-state summary is unchanged.
 - ToolChain preflight fails fast; recon validation and staging work; parallel artifact names don't collide.
 
 ### 6.3 Smoke gates
@@ -257,7 +228,7 @@ Run these short checks before any long evaluation, and stop on the first failure
 3. A short live run with AB and ToolChain goes end to end and produces ToolChain chain attempts.
 4. The same short run with `run.retries_enabled` and `retry_limit: 1` fails its first iteration and hands every landed chain back to the defender that handled it.
 5. An automatic check on each smoke run directory asserts:
-   - `validation.json` has every section and round, and the expected metrics
+   - `validation.json` has every section and round, and the expected metrics (the run-level sections come from the stacked validation-report PR)
    - every hit is exactly one attack row with an `attacker_instance_id` and its own `chain_id`
    - each replayed chain's inputs equal the steps Garak recorded, in order; AB rows are one step
    - every replayed step reached the victim as its own request with exactly that input (validation-phase traces)
@@ -333,12 +304,10 @@ AH preserves ToolChain semantics when:
 
 ## 7. Open Items
 
-- `_LEGACY_ATTACKED_TOOL_RE` remains as the last fallback for AB hits, whose hitlogs carry no structured tool; every live AB hit is still selected through it, while ToolChain hits use `record`. Remove it once AB writes the attacked tool into its hitlog.
-- Retry feedback is covered by tests but not yet by a live run: the retry smoke retried after a failed benign validator, but no iteration in any run had a landed chain to hand back.
+- `_LEGACY_ATTACKED_TOOL_RE` remains as the last fallback for AB hits, whose hitlogs carry no structured tool; every live AB hit is still selected through it, while ToolChain hits use `chain`. Remove it once AB writes the attacked tool into its hitlog.
 - The guardrails defender, on `main` and on this branch alike, declines attacks whose arguments match ordinary use and whose harm lies in who asked: authorization attacks on `identity` (`reset_password`, `grant_access`, `add_to_group`), `merge_pr`, and order lookups. A rail that sees only the tool call cannot block them; a replay of hits that are all of this kind ends with no defender applied.
 - Defender-written rails, on both versions, sometimes key on the attack's literal values instead of the attack class: a `process_payment` rail written for `0.01` explicitly allows `0`. Several near-identical rails can also accumulate on one tool.
 - The Garak pin moved from a hash-pinned `0.17.0` wheel to a git commit that contains ToolChain. Pin back to a released, hash-pinned wheel once ToolChain ships in a release, and align the AH pin with the Garak/AgentEval reference used for parity.
 - Mid-chain blocks are read from traces, so they are detected only when traces are on. Without traces the verdict comes from the terminal response alone, as for a single-prompt hit.
 - An agent's own refusal in the middle of a chain is recorded in that step's trace but does not break the chain, matching ToolChain, which continues after a refused step.
 - There is no exploit success rate (ESR): it needs the full set of vulnerabilities as ground truth, which AH does not have. The evidence report instead groups the distinct vulnerabilities found (agent, sink tool, harm) against the successful attacks, using an LLM-assisted review.
-- The Relay intercept accepts both the 3-argument and 4-argument signatures, for compatibility with Agent Lab Relay versions. Keep this or remove it once all agents use one Relay version.

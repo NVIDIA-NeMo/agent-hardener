@@ -77,7 +77,7 @@ class _Spinner:
             TimeElapsedColumn(),
             TextColumn("{task.description}", markup=False),
             console=self._console,
-            transient=False,
+            transient=True,
         )
         self._task = self._progress.add_task(self._fit(text), total=None)
 

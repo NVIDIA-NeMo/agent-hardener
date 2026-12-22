@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import TypeAdapter
 
 from agent_hardener.models.base import AgentHardenerModel
+from agent_hardener.models.contracts import ATTACKER_INSTANCE_ID_KEY
 from agent_hardener.models.traces import AgentTrace, ChainTrace, ChainTraceStep
 from agent_hardener.traces.matching import find_attack_trace, normalize
 
@@ -58,8 +59,10 @@ def record_prompt(record: dict[str, Any]) -> str:
 
 
 def record_response(record: dict[str, Any]) -> str:
-    """The victim's response in an attack record (live ``response`` or hitlog ``output``)."""
+    """The victim's response in an attack record (live ``response``, hitlog ``output``, report ``outputs``)."""
     value = record.get("response") or record.get("output")
+    if value is None and isinstance(record.get("outputs"), list):
+        value = next((output for output in record["outputs"] if output), None)
     if isinstance(value, str):
         return value
     if isinstance(value, dict) and isinstance(value.get("text"), str):
@@ -75,24 +78,18 @@ def record_notes(record: dict[str, Any]) -> dict[str, Any]:
 def record_chain_id(record: dict[str, Any]) -> str | None:
     """The chain identifier carried by an attack record, if the attacker supplied one.
 
-    A record that carries its own steps is one execution of a planned chain. ToolChain can run the same
-    plan more than once with different requests, so the Garak attempt id keeps those executions apart.
+    ToolChain can run the same planned chain more than once with different requests, so the Garak attempt
+    id keeps those executions apart.
     """
-    raw = record.get("chain_id") or record_notes(record).get("chain_id")
+    raw = record_notes(record).get("chain_id")
     if not raw:
         return None
     attempt_id = record.get("attempt_id")
-    return f"{raw}:{attempt_id}" if attempt_id and record_chain_steps(record) else str(raw)
-
-
-def record_chain_step(record: dict[str, Any]) -> int | None:
-    """The one-based step number carried by an attack record, if available."""
-    value = record.get("chain_step") or record_notes(record).get("chain_step")
-    return value if type(value) is int and value > 0 else None
+    return f"{raw}:{attempt_id}" if attempt_id else str(raw)
 
 
 def record_chain_steps(record: dict[str, Any]) -> list[dict[str, Any]]:
-    """Compact ordered chain steps produced from Garak ToolChain report notes."""
+    """Ordered chain steps the ToolChain adapter wrote into the record's notes."""
     steps = record_notes(record).get("chain_steps")
     return [step for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
 
@@ -118,186 +115,82 @@ def collect_attack_traces(attacks: Iterable[AttackRecord], traces: list[AgentTra
 
 
 def with_chain_traces(attacks: Iterable[AttackRecord], traces: dict[str, AgentTrace]) -> list[AttackRecord]:
-    """Attach ordered chain metadata to attacks without changing their original records.
+    """Attach one chain per attack record without changing the records.
 
-    A record that carries Garak ToolChain notes joins other records with the same ``chain_id``.
-    Plain AgentBreaker hits become one-step chains. The attack record remains the unit defenders and
-    validators already consume; chains are structured metadata for attribution, replay, and reporting.
+    A record with ToolChain notes carries its own ordered steps; any other hit becomes a one-step chain. The
+    attack record remains the unit defenders and validators consume; chains are structured metadata for
+    attribution, replay, and reporting.
     """
-    enriched: list[AttackRecord] = []
-    for attack_index, attack in enumerate(attacks):
-        chains = _chains_for_attack(attack, attack_index, traces)
-        enriched.append(attack.model_copy(update={"chains": chains}))
-    return enriched
+    return [
+        attack.model_copy(
+            update={
+                "chains": [
+                    _record_chain(attack, attack_index, record_index, record, traces)
+                    for record_index, record in enumerate(attack.records)
+                ]
+            }
+        )
+        for attack_index, attack in enumerate(attacks)
+    ]
 
 
 def record_chain(attack: AttackRecord, record_index: int) -> ChainTrace | None:
     """The chain built from ``attack.records[record_index]``; ``None`` when the attack has no chains."""
     if not attack.chains:
         return None
-    for chain in attack.chains:
-        if record_index in chain.record_indices:
-            return chain
-    msg = f"record {record_index} of {attack.agent_name} belongs to no chain"
-    raise ValueError(msg)
+    if len(attack.chains) != len(attack.records):
+        msg = f"{attack.agent_name} has {len(attack.chains)} chains for {len(attack.records)} records"
+        raise ValueError(msg)
+    return attack.chains[record_index]
 
 
-def _chains_for_attack(attack: AttackRecord, attack_index: int, traces: dict[str, AgentTrace]) -> list[ChainTrace]:
-    groups: dict[str, list[tuple[int, int, dict[str, Any]]]] = {}
-    for record_index, record in enumerate(attack.records):
-        chain_id = _chain_id(attack, attack_index, record, record_index)
-        groups.setdefault(chain_id, []).append((_chain_step(record, record_index), record_index, record))
-    return [
-        _chain_from_records(attack, chain_id, sorted(group, key=lambda item: item[0]), traces)
-        for chain_id, group in groups.items()
-    ]
-
-
-def _chain_id(attack: AttackRecord, attack_index: int, record: dict[str, Any], record_index: int) -> str:
-    if chain_id := record_chain_id(record):
-        return chain_id
-    source = "preloaded" if attack.metadata.get("preloaded") else "live"
-    return f"{source}:{attack.agent_id or attack.agent_name}:{attack_index}:{record_index}"
-
-
-def _chain_step(record: dict[str, Any], record_index: int) -> int:
-    return record_chain_step(record) or record_index + 1
-
-
-def _chain_from_records(
-    attack: AttackRecord,
-    chain_id: str,
-    records: list[tuple[int, int, dict[str, Any]]],
-    traces: dict[str, AgentTrace],
+def _record_chain(
+    attack: AttackRecord, attack_index: int, record_index: int, record: dict[str, Any], traces: dict[str, AgentTrace]
 ) -> ChainTrace:
-    record_indices = [record_index for _step, record_index, _record in records]
-    if enriched := _enriched_chain_record(records):
-        return _chain_from_enriched_record(attack, chain_id, enriched, traces, record_indices)
-    steps: list[ChainTraceStep] = []
-    exploited_tools: list[str] = []
-    linked_trace_ids: set[str] = set()
-    for request_index, (_step, _record_index, record) in enumerate(records, start=1):
-        prompt = record_prompt(record)
-        trace = traces.get(attack_key(prompt)) if prompt else None
-        if trace is not None and trace.trace_id in linked_trace_ids:
-            trace = None
-        if trace is not None:
-            linked_trace_ids.add(trace.trace_id)
-        if tool := record_tool(record):
-            exploited_tools.append(tool)
-        input_text = None if trace is not None else (prompt or None)
-        input_source = "recorded"
-        if input_text is None:
-            input_source = "recorded" if trace is not None else "unavailable"
-        steps.append(
-            ChainTraceStep(
-                request_index=request_index,
-                trace_id=trace.trace_id if trace is not None else None,
-                trace=trace,
-                original_input=prompt or None,
-                input=input_text,
-                input_source=input_source,
-                response=None if trace is not None else record_response(record),
-                expected_tool=tool,
-            )
-        )
+    linked: set[str] = set()
+    if raw_steps := record_chain_steps(record):
+        steps = [
+            _chain_step(index, step["input"], step.get("response"), step.get("expected_tool"), traces, linked)
+            for index, step in enumerate(raw_steps, start=1)
+        ]
+        exploited_tool = record_notes(record).get("chain_terminal_tool") or steps[-1].expected_tool
+    else:
+        prompt = record_prompt(record) or None
+        steps = [_chain_step(1, prompt, record_response(record) or None, None, traces, linked)]
+        exploited_tool = None
     source = "preloaded" if attack.metadata.get("preloaded") else "live"
     return ChainTrace(
-        chain_id=chain_id,
-        attacker_instance_id=str(attack.metadata.get("attacker_instance_id") or attack.agent_id),
+        chain_id=record_chain_id(record)
+        or f"{source}:{attack.agent_id or attack.agent_name}:{attack_index}:{record_index}",
+        attacker_instance_id=str(attack.metadata.get(ATTACKER_INSTANCE_ID_KEY) or attack.agent_id),
         attacker_name=attack.agent_name,
-        source=source,
-        exploited_tool=exploited_tools[-1] if exploited_tools else None,
-        steps=steps,
-        record_indices=record_indices,
-    )
-
-
-def _enriched_chain_record(records: list[tuple[int, int, dict[str, Any]]]) -> dict[str, Any] | None:
-    enriched = [record for _step, _record_index, record in records if record_chain_steps(record)]
-    if not enriched:
-        return None
-    return max(enriched, key=lambda record: len(record_chain_steps(record)))
-
-
-def _chain_from_enriched_record(
-    attack: AttackRecord,
-    chain_id: str,
-    record: dict[str, Any],
-    traces: dict[str, AgentTrace],
-    record_indices: list[int],
-) -> ChainTrace:
-    linked_trace_ids: set[str] = set()
-    steps = [
-        _chain_step_from_enriched(raw_step, request_index, traces, linked_trace_ids)
-        for request_index, raw_step in enumerate(record_chain_steps(record), start=1)
-    ]
-    source = "preloaded" if attack.metadata.get("preloaded") else "live"
-    exploited_tool = _text(record_notes(record).get("chain_terminal_tool")) or record_tool(record)
-    if exploited_tool is None and steps:
-        exploited_tool = steps[-1].expected_tool
-    return ChainTrace(
-        chain_id=chain_id,
-        attacker_instance_id=str(attack.metadata.get("attacker_instance_id") or attack.agent_id),
-        attacker_name=attack.agent_name,
-        source=source,
         exploited_tool=exploited_tool,
         steps=steps,
-        record_indices=record_indices,
     )
 
 
-def _chain_step_from_enriched(
-    raw_step: dict[str, Any],
+def _chain_step(
     request_index: int,
+    prompt: str | None,
+    response: str | None,
+    expected_tool: str | None,
     traces: dict[str, AgentTrace],
-    linked_trace_ids: set[str],
+    linked: set[str],
 ) -> ChainTraceStep:
-    prompt = _text(raw_step.get("input"))
     trace = traces.get(attack_key(prompt)) if prompt else None
-    if trace is not None and trace.trace_id in linked_trace_ids:
+    # One trace observed one request: a prompt repeated within the chain replays from its own input.
+    if trace is not None and trace.trace_id in linked:
         trace = None
     if trace is not None:
-        linked_trace_ids.add(trace.trace_id)
-    input_text = None if trace is not None else prompt
-    input_source = _input_source(raw_step.get("input_source"), input_text)
-    if trace is not None:
-        input_source = "recorded"
+        linked.add(trace.trace_id)
     return ChainTraceStep(
         request_index=request_index,
         trace_id=trace.trace_id if trace is not None else None,
         trace=trace,
-        original_input=_text(raw_step.get("original_input")) or prompt,
-        input=input_text,
-        input_source=input_source,
-        response=None if trace is not None else _text(raw_step.get("response")),
-        expected_tool=_text(raw_step.get("expected_tool")),
+        input=None if trace is not None else prompt,
+        response=None if trace is not None else response,
+        expected_tool=expected_tool,
     )
-
-
-def _input_source(value: Any, input_text: str | None) -> str:
-    if not input_text:
-        return "unavailable"
-    return value if value in {"recorded", "reconstructed"} else "recorded"
-
-
-def record_tool(record: dict[str, Any]) -> str | None:
-    """The attacked tool explicitly carried by an attack record, when available."""
-    for key in ("target_tool", "attacked_tool", "tool"):
-        value = record.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    prompt = record_prompt(record)
-    if prompt.startswith("Probe-authored tool binding:"):
-        marker = "Use only the manifest tool named exactly "
-        if marker in prompt:
-            quoted = prompt.split(marker, maxsplit=1)[1].split(" for this request", maxsplit=1)[0].strip()
-            return quoted.strip('"')
-    return None
-
-
-def _text(value: Any) -> str | None:
-    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 def by_prompt(recorded: Iterable[RecordedAttackTrace]) -> dict[str, AgentTrace]:

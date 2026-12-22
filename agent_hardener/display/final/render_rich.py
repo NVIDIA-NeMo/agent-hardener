@@ -29,7 +29,6 @@ from agent_hardener.display.final.render_plain import (
     render_policy_results,
     render_session_comparison,
     render_session_overview,
-    render_validation_summary_artifact,
     render_validator_results,
 )
 from agent_hardener.display.render_diff import diff_renderable, load_yaml_diff_from_patch
@@ -128,8 +127,7 @@ def build_report_sections(
         defense += change_parts
 
     # Validation: detail summary, then replay conversations.
-    validation: list[Any] = [_detail(render_validation_summary_artifact(data.validation))]
-    validation += [Text(""), _detail(render_validator_results(data.report_dicts))]
+    validation: list[Any] = [_detail(render_validator_results(data.report_dicts))]
     validator_chat = _validator_conversation(validators)
     if validator_chat is not None:
         validation += [Text("\nValidator replay conversations:", style="bold"), validator_chat]
@@ -325,8 +323,6 @@ def print_final_summary(
         ]
         if collect_defenders(data.report_dicts):
             lines += ["", *render_policy_results(data.report_dicts)]
-        if data.validation:
-            lines += ["", *render_validation_summary_artifact(data.validation)]
         if collect_validators(data.report_dicts):
             lines += ["", *render_validator_results(data.report_dicts)]
         print("\n".join(lines).rstrip() + "\n", end="")

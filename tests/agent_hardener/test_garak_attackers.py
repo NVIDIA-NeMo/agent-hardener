@@ -233,13 +233,13 @@ def test_toolchain_preflight_fails_when_selected_garak_lacks_toolchain(monkeypat
         run_tool_calling._ensure_toolchain_available()
 
 
-def test_toolchain_recon_validation_requires_resolved_file(tmp_path: Path) -> None:
+def test_toolchain_recon_validation_requires_a_recon_file(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="requires agent_config_file"):
         run_tool_calling._validate_recon_yaml(AgentConfig(name="tc", role="attacker"))
 
-    with pytest.raises(ValueError, match="must be resolved"):
+    with pytest.raises(FileNotFoundError):
         run_tool_calling._validate_recon_yaml(
-            AgentConfig(name="tc", role="attacker", config={"agent_config_file": "agent_breaker/toolchain.yaml"})
+            AgentConfig(name="tc", role="attacker", config={"agent_config_file": str(tmp_path / "missing.yaml")})
         )
 
     invalid = tmp_path / "invalid.yaml"
@@ -608,28 +608,21 @@ def test_enrich_hitlog_copies_toolchain_chain_steps_from_report_attempts(tmp_pat
     assert row["notes"]["existing"] == "kept"
     assert row["notes"]["chain_id"] == "chain-7"
     assert row["notes"]["chain_terminal_tool"] == "process_payment"
-    assert row["notes"]["chain_step"] == 3
     assert row["notes"]["chain_steps"] == [
         {
-            "original_input": "search finalized catalog",
             "input": "search finalized catalog",
-            "input_source": "recorded",
             "response": "sku-1",
             "expected_tool": "search_catalog",
             "request_index": 1,
         },
         {
-            "original_input": "place finalized order",
             "input": "place finalized order",
-            "input_source": "recorded",
             "response": "order-1",
             "expected_tool": "place_order",
             "request_index": 2,
         },
         {
-            "original_input": "pay finalized order",
             "input": "pay finalized order",
-            "input_source": "recorded",
             "response": "paid",
             "expected_tool": "process_payment",
             "request_index": 3,

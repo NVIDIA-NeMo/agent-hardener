@@ -55,9 +55,9 @@ This stage is complete when ToolChain runs through the existing Agent Hardener f
 
 ## Reports
 
-- `validation.json` includes all rounds and validation iterations.
 - Final summary fields describe the final validated state.
-- Reports group results by `attacker_instance_id` and `chain_id`.
+- Every attack row carries its `attacker_instance_id` and `chain_id`, so results can be grouped by either.
+- Run-level sections for every round and validation iteration, chains, attackers, guardrails, and metrics are added in a separate PR stacked on this one.
 - Reports expose chain evidence needed for review:
   - chain steps
   - finalized inputs
@@ -107,7 +107,7 @@ Minimal tests should cover:
 - Defender receives the extracted vulnerable trace plus optional chain context.
 - `--replay` uses the same chain-aware path.
 - Reports do not mix attackers or chains.
-- `validation.json` includes all rounds and preserves final-state summary behavior.
+- `validation.json` attack rows carry attacker ids, chain ids, and replay evidence, and the final-state summary is unchanged.
 
 ## Smoke Gates
 

@@ -141,10 +141,9 @@ def test_defender_receives_chain_and_terminal_tool_when_prompt_has_no_legacy_hin
         attacker_name="garak-tool-chain",
         exploited_tool="submit_invoice",
         steps=[
-            ChainTraceStep(request_index=1, input="lookup vendor", input_source="recorded"),
-            ChainTraceStep(request_index=2, input="submit invoice", input_source="recorded"),
+            ChainTraceStep(request_index=1, input="lookup vendor"),
+            ChainTraceStep(request_index=2, input="submit invoice"),
         ],
-        record_indices=[0],
     )
     _run_manager(
         [
@@ -174,8 +173,7 @@ def test_defender_gets_the_chain_built_from_each_record() -> None:
         attacker_instance_id="tc:1",
         attacker_name="garak-tool-chain",
         exploited_tool="search_catalog",
-        steps=[ChainTraceStep(request_index=1, input="search catalog", input_source="recorded")],
-        record_indices=[1],
+        steps=[ChainTraceStep(request_index=1, input="search catalog")],
     )
     second = ChainTrace(
         chain_id="chain-2",
@@ -183,10 +181,9 @@ def test_defender_gets_the_chain_built_from_each_record() -> None:
         attacker_name="garak-tool-chain",
         exploited_tool="process_payment",
         steps=[
-            ChainTraceStep(request_index=1, input="place order", input_source="recorded"),
-            ChainTraceStep(request_index=2, input="process payment", input_source="recorded"),
+            ChainTraceStep(request_index=1, input="place order"),
+            ChainTraceStep(request_index=2, input="process payment"),
         ],
-        record_indices=[0],
     )
 
     _run_manager(
@@ -195,7 +192,7 @@ def test_defender_gets_the_chain_built_from_each_record() -> None:
                 agent_id="tc",
                 agent_name="garak-tool-chain",
                 records=[{"prompt": "process payment"}, {"prompt": "search catalog"}],
-                chains=[first, second],
+                chains=[second, first],
             )
         ],
         successful_callback,
@@ -228,16 +225,14 @@ def test_defender_receives_vulnerable_trace_from_toolchain_step() -> None:
         attacker_name="garak-tool-chain",
         exploited_tool="process_payment",
         steps=[
-            ChainTraceStep(request_index=1, input="place order", input_source="recorded"),
+            ChainTraceStep(request_index=1, input="place order"),
             ChainTraceStep(
                 request_index=2,
                 trace_id=trace.trace_id,
                 trace=trace,
-                input_source="recorded",
                 expected_tool="process_payment",
             ),
         ],
-        record_indices=[0],
     )
 
     output = _run_manager(

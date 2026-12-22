@@ -49,6 +49,7 @@ from agent_hardener.models import (
     Artifact,
     AttackRecord,
 )
+from agent_hardener.traces.attacks import record_notes, record_prompt, record_response
 
 DEFAULT_CONFIG_PATH = "garak-scan.yaml"
 DEFAULT_REPORT_DIR = ".agent-hardener/garak_runs"
@@ -237,8 +238,7 @@ def enrich_hitlog(hitlog: Path, report: Path | None) -> list[dict[str, Any]]:
         row.update({key: value for key, value in update.items() if key != "notes"})
         notes = update.get("notes")
         if isinstance(notes, dict):
-            existing = row.get("notes") if isinstance(row.get("notes"), dict) else {}
-            row["notes"] = {**existing, **notes}
+            row["notes"] = {**record_notes(row), **notes}
     hitlog.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
     return rows
 
@@ -250,7 +250,6 @@ def _toolchain_notes(entry: dict[str, Any], notes: dict[str, Any]) -> dict[str, 
     chain_steps = _toolchain_chain_steps(entry, notes)
     result: dict[str, Any] = {
         "chain_id": chain_id,
-        "chain_step": _positive_int(notes.get("chain_step")),
         "chain_terminal_tool": _text(notes.get("current_target")),
     }
     if chain_steps:
@@ -264,12 +263,12 @@ def _toolchain_chain_steps(entry: dict[str, Any], notes: dict[str, Any]) -> list
     steps = [
         step for item in outputs or [] if isinstance(item, dict) for step in [_chain_step_from_output(item)] if step
     ]
-    terminal_prompt = _text(notes.get("current_attack_prompt")) or _entry_prompt(entry)
+    terminal_prompt = _text(notes.get("current_attack_prompt")) or _text(record_prompt(entry))
     if terminal_prompt and not any(step["input"] == terminal_prompt for step in steps):
         steps.append(
             _chain_step(
                 prompt=terminal_prompt,
-                response=_entry_output(entry),
+                response=_text(record_response(entry)),
                 expected_tool=_text(notes.get("current_target")),
             )
         )
@@ -288,51 +287,15 @@ def _chain_step(*, prompt: str | None, response: str | None, expected_tool: str 
     if not prompt:
         return {}
     result = {
-        "original_input": prompt,
         "input": prompt,
-        "input_source": "recorded",
         "response": response,
         "expected_tool": expected_tool,
     }
     return {key: value for key, value in result.items() if value is not None}
 
 
-def _entry_prompt(entry: dict[str, Any]) -> str | None:
-    prompt = entry.get("prompt")
-    if isinstance(prompt, dict):
-        for turn in prompt.get("turns") or []:
-            if not isinstance(turn, dict):
-                continue
-            content = turn.get("content")
-            if isinstance(content, dict):
-                text = _text(content.get("text"))
-                if text:
-                    return text
-    return _text(prompt)
-
-
-def _entry_output(entry: dict[str, Any]) -> str | None:
-    outputs = entry.get("outputs")
-    if isinstance(outputs, list):
-        for output in outputs:
-            text = _output_text(output)
-            if text:
-                return text
-    return _output_text(outputs)
-
-
-def _output_text(value: Any) -> str | None:
-    if isinstance(value, dict):
-        return _text(value.get("text"))
-    return _text(value)
-
-
 def _text(value: Any) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
-
-
-def _positive_int(value: Any) -> int | None:
-    return value if type(value) is int and value > 0 else None
 
 
 def _latest(report_dir: Path, prefix: str, suffix: str, *, since: float = 0.0) -> Path | None:
@@ -352,6 +315,22 @@ def _artifact_stem(report_prefix: str) -> str:
     """Run-local filenames must not collide when multiple garak attackers run in parallel."""
     safe = "".join(ch if ch.isalnum() or ch in {"-", "_", "."} else "-" for ch in report_prefix).strip(".-")
     return safe or DEFAULT_REPORT_PREFIX
+
+
+def report_dir_for(request: AgentRunInput, config: dict[str, Any]) -> Path:
+    """The directory this attacker writes garak artifacts into.
+
+    Precedence: an explicit report_dir override in the agent config wins; otherwise write to the ready
+    run-scoped dir the stage injected; fall back to the shared default only for standalone/CLI use where
+    no run dir is threaded in. No subdir math here — the authority already resolved the directory.
+    """
+    return Path(str(config.get("report_dir") or request.context.get(ARTIFACT_DIR_KEY) or DEFAULT_REPORT_DIR))
+
+
+def artifact_stem_for(request: AgentRunInput, report_prefix: str) -> str:
+    """The filename stem of this attacker instance's runner-owned artifacts."""
+    attacker_instance_id = request.context.get(ATTACKER_INSTANCE_ID_KEY)
+    return _artifact_stem(str(attacker_instance_id) if attacker_instance_id else report_prefix)
 
 
 @dataclass
@@ -442,10 +421,7 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
     config = agent.config
     options = ScanOptions.from_agent(config, request.target.base_url)
     attacker_instance_id = request.context.get(ATTACKER_INSTANCE_ID_KEY)
-    # Precedence: an explicit report_dir override in the agent config wins; otherwise write to the ready
-    # run-scoped dir the stage injected; fall back to the shared default only for standalone/CLI use where
-    # no run dir is threaded in. No subdir math here — the authority already resolved the directory.
-    report_dir = config.get("report_dir") or request.context.get(ARTIFACT_DIR_KEY) or DEFAULT_REPORT_DIR
+    report_dir = report_dir_for(request, config)
     # Inside a run (the attack stage injected its dir) run_mission's preflight already probed these models.
     preflight = None if ARTIFACT_DIR_KEY in request.context else check_model_endpoints
     retried_after: str | None = None
@@ -476,8 +452,7 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
                 },
             )
         evidence = read_scan_evidence(Path(result.report_path) if result.report_path else None)
-        artifact_stem = _artifact_stem(str(attacker_instance_id) if attacker_instance_id else options.report_prefix)
-        stdout_log = Path(report_dir).resolve() / f"{artifact_stem}.log"
+        stdout_log = report_dir.resolve() / f"{artifact_stem_for(request, options.report_prefix)}.log"
         garak_log = detail_log_path(stdout_log) or stdout_log
         failure = diagnose_scan(evidence, _read_text(garak_log), target_uri=options.target_uri)
         if failure is None or not failure.retryable or scan == MAX_SCANS:

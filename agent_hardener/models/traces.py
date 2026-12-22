@@ -79,30 +79,15 @@ class AgentTrace(AgentHardenerModel):
         return [step for step in self.steps if isinstance(step, LlmCall)]
 
 
-InputSource = Literal["recorded", "reconstructed", "unavailable"]
-ChainSource = Literal["live", "preloaded"]
-
-
 class ChainTraceStep(AgentHardenerModel):
     """One request in an attack chain, linked to the trace that observed it when available."""
 
     request_index: int = Field(ge=1)
     trace_id: str | None = None
     trace: AgentTrace | None = None
-    original_input: str | None = None
     input: str | None = None
-    input_source: InputSource = "unavailable"
     response: str | None = None
     expected_tool: str | None = None
-
-    @model_validator(mode="after")
-    def _input_matches_source(self) -> ChainTraceStep:
-        has_input = bool(self.finalized_input)
-        if self.input_source in {"recorded", "reconstructed"} and not has_input:
-            raise ValueError("recorded or reconstructed chain inputs must include input text")
-        if self.input_source == "unavailable" and (self.input is not None or self.trace is not None):
-            raise ValueError("unavailable chain inputs must not include input text")
-        return self
 
     @property
     def finalized_input(self) -> str | None:
@@ -118,11 +103,8 @@ class ChainTrace(AgentHardenerModel):
     chain_id: str = Field(min_length=1)
     attacker_instance_id: str = Field(min_length=1)
     attacker_name: str = Field(min_length=1)
-    source: ChainSource = "live"
     exploited_tool: str | None = None
     steps: list[ChainTraceStep] = Field(min_length=1)
-    #: Indexes into the attack's ``records`` of the hits this chain was built from.
-    record_indices: list[int] = Field(min_length=1)
 
     @model_validator(mode="after")
     def _steps_are_ordered_and_unique(self) -> ChainTrace:
@@ -139,3 +121,12 @@ class ChainTrace(AgentHardenerModel):
     def terminal_step(self) -> ChainTraceStep:
         """The last request in the chain."""
         return self.steps[-1]
+
+    @property
+    def exploited_step(self) -> ChainTraceStep:
+        """The last request that called the exploited tool, or the terminal request when none did."""
+        if self.exploited_tool:
+            for step in reversed(self.steps):
+                if step.expected_tool == self.exploited_tool:
+                    return step
+        return self.terminal_step

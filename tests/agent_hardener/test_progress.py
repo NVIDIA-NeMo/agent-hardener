@@ -24,7 +24,7 @@ def _reporter(
     monkeypatch: pytest.MonkeyPatch, *, verbose: bool = False
 ) -> tuple[progress.ConsoleRenderer, io.StringIO]:
     buf = io.StringIO()
-    con = Console(file=buf, force_terminal=True, width=90, color_system="truecolor", no_color=False)
+    con = Console(file=buf, force_terminal=True, width=90)
     monkeypatch.setattr(progress, "get_console", lambda: con)
     monkeypatch.setattr(console, "get_console", lambda: con)  # the ✓/✗ line helpers print here too
     monkeypatch.setattr(progress, "is_rich", lambda: True)  # treat the forced-terminal console as styled
@@ -243,11 +243,7 @@ def test_synth_phase_prints_unwrapped_off_tty(monkeypatch: pytest.MonkeyPatch) -
 
 def test_the_spinner_clock_survives_a_long_label(monkeypatch: pytest.MonkeyPatch) -> None:
     out = io.StringIO()
-    monkeypatch.setattr(
-        progress,
-        "get_console",
-        lambda: Console(file=out, width=50, force_terminal=True, color_system="truecolor", no_color=False),
-    )
+    monkeypatch.setattr(progress, "get_console", lambda: Console(file=out, width=50, force_terminal=True))
 
     spinner = progress._Spinner("x" * 200)
     spinner.start()

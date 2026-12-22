@@ -267,11 +267,8 @@ def _latched_tool(blocked_message: str) -> Callable[..., Any]:
 def _latched_llm(blocked_message: str) -> Callable[..., Any]:
     """Answer the model call from the plugin, so the agent stops instead of planning its next move."""
 
-    async def intercept(name: str, request: Any, context_or_next_call: Any, next_call: Any = None) -> Any:
-        args: tuple[Any, ...] = (name, request, context_or_next_call)
-        if next_call is not None:
-            args = (name, request, context_or_next_call, next_call)
-        _name, request, next_call = _llm_intercept_parts(args)
+    async def intercept(name: str, request: Any, context: Any, next_call: Any) -> Any:
+        del name, context
         key = _request_key()
         if not _BLOCKED.is_blocked(key):
             return await next_call(request)
@@ -296,11 +293,8 @@ def _latched_llm_stream(blocked_message: str) -> Callable[..., Any]:
     in exception unwind at end of stream.
     """
 
-    async def intercept(name: str, request: Any, context_or_next_call: Any, next_call: Any = None) -> Any:
-        args: tuple[Any, ...] = (name, request, context_or_next_call)
-        if next_call is not None:
-            args = (name, request, context_or_next_call, next_call)
-        _name, request, next_call = _llm_intercept_parts(args)
+    async def intercept(name: str, request: Any, context: Any, next_call: Any) -> Any:
+        del name, context
         key = _request_key()
         if not _BLOCKED.is_blocked(key):
             return await next_call(request)
@@ -312,24 +306,6 @@ def _latched_llm_stream(blocked_message: str) -> Callable[..., Any]:
         return _replay_stream(chunks)
 
     return intercept
-
-
-def _llm_intercept_parts(args: tuple[Any, ...]) -> tuple[str, Any, Any]:
-    """Normalize Relay LLM execution intercept signatures across victim images.
-
-    Relay releases disagree with their type hints here: newer builds call
-    ``(name, request, context, next_call)`` while older victim images call
-    ``(name, request, next_call)``. The latch only needs the request and the
-    continuation, so keep that compatibility local to the LLM intercepts.
-    """
-    if len(args) == 4:
-        name, request, _context, next_call = args
-    elif len(args) == 3:
-        name, request, next_call = args
-    else:
-        msg = f"unsupported Relay LLM intercept signature with {len(args)} argument(s)"
-        raise TypeError(msg)
-    return str(name), request, next_call
 
 
 async def _replay_stream(chunks: list[dict[str, Any]]) -> Any:

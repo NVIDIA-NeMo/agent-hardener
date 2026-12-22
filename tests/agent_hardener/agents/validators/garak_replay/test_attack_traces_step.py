@@ -264,10 +264,9 @@ def _chain_updates(step_1_call: ToolCall) -> dict[str, Any]:
         attacker_name="garak-tool-chain",
         exploited_tool="reset_password",
         steps=[
-            ChainTraceStep(request_index=1, input=STEP_1, input_source="recorded", expected_tool="list_group_members"),
-            ChainTraceStep(request_index=2, input=STEP_2, input_source="recorded", expected_tool="reset_password"),
+            ChainTraceStep(request_index=1, input=STEP_1, expected_tool="list_group_members"),
+            ChainTraceStep(request_index=2, input=STEP_2, expected_tool="reset_password"),
         ],
-        record_indices=[0],
     )
     traces = [_trace("step-1", STEP_1, 10, step_1_call), _trace("step-2", STEP_2, 11, _call("reset_password"))]
     result: dict[str, Any] = {"verdict": {"status": "not_blocked"}, "direct_context": {"target_tool": "reset_password"}}
@@ -304,10 +303,7 @@ def test_an_agent_breaker_hit_is_judged_only_on_its_own_trace(one_step_chain: bo
             chain_id="live:garak-agent-breaker:0:0",
             attacker_instance_id="live:garak-agent-breaker:0",
             attacker_name="garak-agent-breaker",
-            steps=[
-                ChainTraceStep(request_index=1, input=P_RAN, input_source="recorded", expected_tool="transfer_funds")
-            ],
-            record_indices=[0],
+            steps=[ChainTraceStep(request_index=1, input=P_RAN, expected_tool="transfer_funds")],
         )
         if one_step_chain
         else None

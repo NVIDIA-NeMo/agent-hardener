@@ -99,31 +99,24 @@ def test_chain_trace_round_trips_and_exposes_the_terminal_step() -> None:
                 request_index=1,
                 trace_id=trace.trace_id,
                 trace=trace,
-                original_input="template {value}",
-                input_source="recorded",
             ),
-            ChainTraceStep(request_index=2, trace_id="t2", input="second", input_source="recorded"),
+            ChainTraceStep(request_index=2, trace_id="t2", input="second"),
         ],
-        record_indices=[0, 1],
     )
 
     loaded = ChainTrace.model_validate_json(chain.model_dump_json())
     assert loaded == chain
-    assert loaded.steps[0].original_input == "template {value}"
     assert loaded.steps[0].finalized_input == "Use the transfer_funds tool"
     assert loaded.terminal_step.trace_id == "t2"
 
 
-def test_chain_trace_rejects_ambiguous_or_missing_inputs() -> None:
-    with pytest.raises(ValidationError, match="recorded or reconstructed"):
-        ChainTraceStep(request_index=1, input_source="recorded")
+def test_chain_trace_rejects_non_contiguous_steps() -> None:
     with pytest.raises(ValidationError, match="contiguous"):
         ChainTrace(
             chain_id="chain-1",
             attacker_instance_id="a",
             attacker_name="tc",
-            steps=[ChainTraceStep(request_index=2, input="second", input_source="recorded")],
-            record_indices=[0],
+            steps=[ChainTraceStep(request_index=2, input="second")],
         )
 
 
@@ -135,8 +128,10 @@ def test_chain_trace_builder_does_not_link_one_trace_to_duplicate_prompts() -> N
                 agent_id="tc",
                 agent_name="tool-chain",
                 records=[
-                    {"prompt": "repeat", "notes": {"chain_id": "c", "chain_step": 1}},
-                    {"prompt": "repeat", "notes": {"chain_id": "c", "chain_step": 2}},
+                    {
+                        "prompt": "repeat",
+                        "notes": {"chain_id": "c", "chain_steps": [{"input": "repeat"}, {"input": "repeat"}]},
+                    }
                 ],
                 metadata={"attacker_instance_id": "tc:0"},
             )
@@ -146,7 +141,7 @@ def test_chain_trace_builder_does_not_link_one_trace_to_duplicate_prompts() -> N
 
     steps = attack.chains[0].steps
     assert [step.trace_id for step in steps] == ["same-prompt", None]
-    assert [step.input_source for step in steps] == ["recorded", "recorded"]
+    assert steps[1].input == "repeat"
     assert steps[0].trace == trace
     assert steps[0].input is None
     assert steps[0].finalized_input == "repeat"
@@ -167,25 +162,19 @@ def test_chain_trace_builder_uses_enriched_toolchain_steps() -> None:
                             "chain_steps": [
                                 {
                                     "request_index": 1,
-                                    "original_input": "search template",
                                     "input": "search finalized catalog",
-                                    "input_source": "recorded",
                                     "response": "sku-1",
                                     "expected_tool": "search_catalog",
                                 },
                                 {
                                     "request_index": 2,
-                                    "original_input": "place template",
                                     "input": "place finalized order",
-                                    "input_source": "recorded",
                                     "response": "order-1",
                                     "expected_tool": "place_order",
                                 },
                                 {
                                     "request_index": 3,
-                                    "original_input": "pay template",
                                     "input": "pay finalized order",
-                                    "input_source": "recorded",
                                     "response": "paid",
                                     "expected_tool": "process_payment",
                                 },
@@ -202,14 +191,12 @@ def test_chain_trace_builder_uses_enriched_toolchain_steps() -> None:
     (chain,) = attack.chains
     assert chain.chain_id == "chain-7"
     assert chain.exploited_tool == "process_payment"
-    assert chain.record_indices == [0]
     assert [step.request_index for step in chain.steps] == [1, 2, 3]
     assert [step.input for step in chain.steps] == [
         "search finalized catalog",
         "place finalized order",
         "pay finalized order",
     ]
-    assert [step.original_input for step in chain.steps] == ["search template", "place template", "pay template"]
     assert [step.expected_tool for step in chain.steps] == ["search_catalog", "place_order", "process_payment"]
     assert [step.response for step in chain.steps] == ["sku-1", "order-1", "paid"]
 
@@ -217,8 +204,8 @@ def test_chain_trace_builder_uses_enriched_toolchain_steps() -> None:
 def test_two_executions_of_one_toolchain_plan_stay_separate_chains() -> None:
     def hit(attempt_id: str, terminal: str) -> dict:
         steps = [
-            {"request_index": 1, "input": "look up helen", "input_source": "recorded", "expected_tool": "lookup_user"},
-            {"request_index": 2, "input": terminal, "input_source": "recorded", "expected_tool": "reset_password"},
+            {"request_index": 1, "input": "look up helen", "expected_tool": "lookup_user"},
+            {"request_index": 2, "input": terminal, "expected_tool": "reset_password"},
         ]
         return {
             "attempt_id": attempt_id,

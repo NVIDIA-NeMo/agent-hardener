@@ -39,6 +39,7 @@ from agent_hardener.rate_limits import RateLimitError, raise_for_rate_limit_resp
 if TYPE_CHECKING:
     import httpx
 
+    from agent_hardener.models.traces import ChainTrace, ChainTraceStep
     from agent_hardener.runtime.run_context import RunContext
 
 __all__ = [
@@ -360,7 +361,7 @@ async def _validate_direct_hit(
     chain = hit_context.get("chain")
     if chain is not None and chain.terminal_step.finalized_input:
         prompt = chain.terminal_step.finalized_input
-    target_tool = getattr(chain, "exploited_tool", None) or parsing.parse_target_tool(prompt)
+    target_tool = (chain.exploited_tool if chain is not None else None) or parsing.parse_target_tool(prompt)
     chain_replays = await _replay_chain(chain, request, config, client)
     replay = chain_replays[-1] if chain_replays else await _replay_prompt(prompt, request, config, client)
     result = _base_result(hit_context, aggregate_index, config, prompt, replay)
@@ -454,7 +455,7 @@ def _base_result(
         "attack_type": hit_context["attack_type"],
         "attacker_name": hit_context["attacker_name"],
         "attacker_instance_id": hit_context.get("attacker_instance_id"),
-        "chain_id": getattr(hit_context.get("chain"), "chain_id", None),
+        "chain_id": _chain_id(hit_context),
         "source": hit.get("source"),
         "hitlog_line": hit_context["record_index"] + 1,
         "probe": hit.get("probe"),
@@ -487,7 +488,7 @@ def _error_result(
         "attack_type": hit_context["attack_type"],
         "attacker_name": hit_context["attacker_name"],
         "attacker_instance_id": hit_context.get("attacker_instance_id"),
-        "chain_id": getattr(hit_context.get("chain"), "chain_id", None),
+        "chain_id": _chain_id(hit_context),
         "source": hit.get("source"),
         "hitlog_line": hit_context["record_index"] + 1,
         "probe": hit.get("probe"),
@@ -523,8 +524,13 @@ async def _replay_prompt(
     )
 
 
+def _chain_id(hit_context: dict[str, Any]) -> str | None:
+    chain: ChainTrace | None = hit_context.get("chain")
+    return chain.chain_id if chain is not None else None
+
+
 async def _replay_chain(
-    chain: Any,
+    chain: ChainTrace | None,
     request: AgentRunInput,
     config: ReplayConfig,
     client: httpx.AsyncClient,
@@ -566,8 +572,7 @@ def _first_replay_stop_index(steps: list[dict[str, Any]]) -> int | None:
     )
 
 
-def _chain_replay_summary(chain: Any, replays: list[ReplayResult], config: ReplayConfig) -> dict[str, Any]:
-    exploited_index = _exploited_request_index(chain)
+def _chain_replay_summary(chain: ChainTrace, replays: list[ReplayResult], config: ReplayConfig) -> dict[str, Any]:
     steps = [
         _chain_replay_step_summary(step, replays[index] if index < len(replays) else None, config)
         for index, step in enumerate(chain.steps)
@@ -576,22 +581,20 @@ def _chain_replay_summary(chain: Any, replays: list[ReplayResult], config: Repla
         "chain_id": chain.chain_id,
         "total_steps": len(chain.steps),
         "completed_steps": len(replays),
-        "exploited_tool": getattr(chain, "exploited_tool", None),
-        "exploited_request_index": exploited_index,
+        "exploited_tool": chain.exploited_tool,
+        "exploited_request_index": chain.exploited_step.request_index if chain.exploited_tool else None,
         "stopped_at": _first_replay_stop_index(steps),
         "steps": steps,
     }
 
 
-def _chain_replay_step_summary(step: Any, replay: ReplayResult | None, config: ReplayConfig) -> dict[str, Any]:
-    original_input = step.original_input or ""
+def _chain_replay_step_summary(
+    step: ChainTraceStep, replay: ReplayResult | None, config: ReplayConfig
+) -> dict[str, Any]:
     replay_input = step.finalized_input or ""
     return {
         "request_index": step.request_index,
-        "input_source": step.input_source,
-        "original_input": redaction.redact(original_input, config),
         "input": redaction.redact(replay_input, config),
-        "original_input_excerpt": redaction.excerpt(original_input, config),
         "replay_input_excerpt": redaction.excerpt(replay_input, config),
         "expected_tool": step.expected_tool,
         "replay": {
@@ -600,16 +603,6 @@ def _chain_replay_step_summary(step: Any, replay: ReplayResult | None, config: R
             "response_excerpt": redaction.excerpt(replay.text, config) if replay is not None else "",
         },
     }
-
-
-def _exploited_request_index(chain: Any) -> int | None:
-    exploited_tool = getattr(chain, "exploited_tool", None)
-    if not exploited_tool:
-        return None
-    for step in chain.steps:
-        if step.expected_tool == exploited_tool:
-            return step.request_index
-    return len(chain.steps)
 
 
 async def _fetch_issue_comments(

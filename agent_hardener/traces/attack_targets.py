@@ -4,8 +4,8 @@
 """Select the vulnerable trace and attacked tool for a defender run.
 
 The defender should not rediscover this from prompt strings, chain metadata, and hitlog fields in
-separate places. This module chooses the trace and tool once from structured data, with a legacy prompt
-regex only as the final fallback for older AgentBreaker rows.
+separate places. This module chooses the trace and tool once from the record's chain, with a prompt regex
+as the fallback for AgentBreaker rows, which carry no structured tool.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from agent_hardener.traces.attacks import attack_key, record_chain, record_prompt, record_tool
+from agent_hardener.traces.attacks import attack_key, record_chain, record_prompt
 
 if TYPE_CHECKING:
     from agent_hardener.models import AttackRecord
@@ -47,7 +47,7 @@ def select_vulnerable_trace(
     chain = record_chain(attack, record_index)
     step = _vulnerable_step(chain, matched_trace)
     trace = matched_trace or (step.trace if step is not None else None)
-    tool, source = _exploited_tool(attack, record, chain, step, prompt)
+    tool, source = _exploited_tool(chain, prompt)
     return VulnerableTraceSelection(
         trace=trace,
         chain=chain,
@@ -65,29 +65,12 @@ def _vulnerable_step(chain: ChainTrace | None, trace: AgentTrace | None) -> Chai
         for step in chain.steps:
             if step.trace_id == trace.trace_id:
                 return step
-    if chain.exploited_tool:
-        for step in reversed(chain.steps):
-            if step.expected_tool == chain.exploited_tool:
-                return step
-    return chain.terminal_step
+    return chain.exploited_step
 
 
-def _exploited_tool(
-    attack: AttackRecord,
-    record: dict[str, object],
-    chain: ChainTrace | None,
-    step: ChainTraceStep | None,
-    prompt: str,
-) -> tuple[str, str]:
-    if tool := record_tool(record):
-        return tool, "record"
-    metadata_tool = attack.metadata.get("attacked_tool")
-    if isinstance(metadata_tool, str) and metadata_tool.strip():
-        return metadata_tool.strip(), "attack_metadata"
+def _exploited_tool(chain: ChainTrace | None, prompt: str) -> tuple[str, str]:
     if chain is not None and chain.exploited_tool:
         return chain.exploited_tool, "chain"
-    if step is not None and step.expected_tool:
-        return step.expected_tool, "chain_step"
     if tool := _legacy_prompt_tool(prompt):
         return tool, "legacy_prompt"
     return "", "unavailable"

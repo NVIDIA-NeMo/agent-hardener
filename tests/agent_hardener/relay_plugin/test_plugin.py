@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterator
 
 from agent_hardener.relay_plugin.config import PLUGIN_KIND
-from agent_hardener.relay_plugin.plugin import AgentHardenerGuardrailPlugin, _latched_llm, _record_judge_error
+from agent_hardener.relay_plugin.plugin import AgentHardenerGuardrailPlugin, _record_judge_error
 from agent_hardener.traces.signals import JUDGE_ERROR_EVENT
 
 nemo_relay = pytest.importorskip("nemo_relay")
@@ -191,22 +191,3 @@ def test_validate_reports_a_malformed_config_as_an_error_diagnostic() -> None:
     assert diagnostic["level"] == "error"
     assert diagnostic["code"] == "agent_hardener.invalid_guardrails"
     assert diagnostic["message"].startswith("invalid Agent Hardener guardrail config")
-
-
-@pytest.mark.parametrize("with_context", [False, True])
-def test_latched_llm_accepts_relay_signatures(with_context: bool) -> None:
-    calls: list[Any] = []
-
-    async def next_call(request: Any) -> dict[str, Any]:
-        calls.append(request)
-        return {"ok": True}
-
-    async def run() -> Any:
-        intercept = _latched_llm("blocked")
-        request = {"messages": []}
-        if with_context:
-            return await intercept("model", request, object(), next_call)
-        return await intercept("model", request, next_call)
-
-    assert asyncio.run(run()) == {"ok": True}
-    assert calls == [{"messages": []}]
