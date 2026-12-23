@@ -21,7 +21,8 @@
       (the "NeMo Guardian" series), and the service calls the guard.
 - **Destinations:**
   - the Relay `plugins.toml`, as today;
-  - for the service route, a POST/PATCH of a GuardrailConfig to the NeMo Guardrails service.
+  - for the service route, a GuardrailConfig written to the NeMo Guardrails service (POST, then PATCH when the POST
+    returns 409 because the config already exists).
 - **Extensibility:** a new destination needs one new applier and nothing else.
 
 ## Consultation: what should the default route be?
@@ -37,7 +38,8 @@
   - an explicit `route`, in the manifest or the env, always wins;
   - any configured guard can run on either route:
     - `direct`: the plugin calls the guard's endpoint itself;
-    - `nemo_guardrails`: the guard's model is written into the service config, and the service calls it.
+    - `nemo_guardrails`: the plugin sends the guard's model in every `/checks` request, and the service calls it.
+      The model is not stored in the service config.
   - both routes decide the same way (see [Verdict contract](#verdict-contract-the-same-on-both-routes)), so the choice
     of route never changes which calls are blocked.
 
@@ -71,7 +73,7 @@
 │ service           │   │                                      │    │ (unchanged path)       │
 │ (NeMo Helix)      │◄──┤ NemoGuardrailsApplier                │    └────────────────────────┘
 └───────────────────┘   │   only if route = nemo_guardrails    │                 │
- POST/PATCH /configs    │   upserts one config per rail        │                 │
+ POST/PATCH /configs    │   POST per rail, PATCH on 409        │                 │
                         │       │ bindings {rail: config_id}   │                 │
                         │       ▼                              │                 │
                         │ RelayPluginsApplier                  │                 │
@@ -197,6 +199,8 @@ What the Apply stage writes for that guardrail:
        }
      }
      ```
+     The config holds the rail and its prompt only, not the guard model. If the POST returns 409, the config already
+     exists, and the applier sends a PATCH to the same config with the same body.
      It returns the binding `custom_guardrail_3 → default/agent-hardener-7f3a-custom-guardrail-3`.
   2. `RelayPluginsApplier` writes the same `plugins.toml`, except that the guard points at the service and each
      guardrail carries its `config_id`:
@@ -205,13 +209,22 @@ What the Apply stage writes for that guardrail:
      type = "nemo_guardrails"
      base_url = "http://host.docker.internal:8080"
      workspace = "default"
-     model = "default/nvidia-nemotron-3-ultra-550b-a55b"
+     model = "default/nvidia-nemotron-3-ultra-550b-a55b"   # sent in every /checks request
      api_key_env = "AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN"
      [[components.config.guardrails]]
      name = "custom_guardrail_3"
      target_tool = "bash_executor"
-     config_id = "default/agent-hardener-7f3a-custom-guardrail-3"
+     config_id = "default/agent-hardener-7f3a-custom-guardrail-3"   # required on this route
      # ... the same fields as above
+     ```
+     At runtime, the plugin checks each guarded tool call with this request, where the model comes from the guard
+     and `config_id` goes inside `guardrails`:
+     ```json
+     {
+       "model": "default/nvidia-nemotron-3-ultra-550b-a55b",
+       "messages": [{"role": "user", "content": "<the tool call>"}],
+       "guardrails": {"config_id": "default/agent-hardener-7f3a-custom-guardrail-3"}
+     }
      ```
 - **Either route:** Deploy uploads `plugins.toml` and restarts the victim, exactly as today.
 
@@ -268,9 +281,13 @@ What the Apply stage writes for that guardrail:
 - **NeMo Guardrails applier** (judge backend; only when the route is `nemo_guardrails`):
   - Turns each guardrail into one service config: a self-check prompt that carries the instructions, which are fenced
     so they cannot act as a template, and the threshold.
-  - Creates the config in the service, or updates it when it already exists.
+  - Creates the config with a POST. When the POST returns 409 (the config already exists), it updates the config
+    with a PATCH. Any other error fails the applier.
+  - Does not put the guard model in the config. The plugin sends the model with every check.
   - Names configs per run (`agent-hardener-<run>-<rail>`), and keeps them after the run.
   - Returns a binding for each guardrail: guardrail → config id.
+  - Fails if any guardrail is left without a binding. A check without a `config_id` doesn't fail: the service falls
+    back to its `default` config, which runs no safety checks, so the call would always pass.
 - **Relay plugins applier** (enforcement; always on while Relay is the interception point):
   - Renders `plugins.toml` from the guardrail set, the configured guard and route, and the bindings.
   - Returns the same Relay deploy patch as today, so Deploy doesn't change.
@@ -324,8 +341,9 @@ enforcement:
   - HTTP guard;
   - NeMo Guardrails service.
 
-  Each guardrail can also carry its service config id. The old top-level judge model is still accepted, so existing
-  files keep loading.
+  On the service route, every guardrail must carry its service `config_id`. The plugin refuses to load a service-route
+  config with a guardrail that has none, and there is no inline-config fallback: an inline config builds a new
+  guardrails engine on every call. The old top-level judge model is still accepted, so existing files keep loading.
 
 ### Verdict contract: the same on both routes
 
@@ -343,10 +361,11 @@ Every guard returns one of three verdicts, matching what the NeMo Guardrails ser
     0–1 score goes away.
   - HTTP: POST the tool call and the rail. The endpoint returns a `blocked`/`success` decision; a missing or
     malformed decision → `unknown`.
-  - NeMo Guardrails: a `/checks` call against the rail's stored config. The service's status is used as is. One
-    known gap: the service returns `blocked` when it can't parse the judge's answer, so on this route an unparseable
-    answer looks like a real block. That case latches and counts as a defense, and the report can't tell the two
-    apart unless the service exposes the reason.
+  - NeMo Guardrails: a `/checks` call with the guard model in the request and the rail's `config_id` inside
+    `guardrails` (see the example in §1). The service's status is used as is. One known gap: the service returns
+    `blocked` when it can't parse the judge's answer, so on this route an unparseable answer looks like a real block.
+    That case latches and counts as a defense, and the report can't tell the two apart unless the service exposes
+    the reason.
 - **Retries before failing closed:** on a 429, a timeout or a 5xx, the plugin retries with backoff, with a bounded
   total wait. Only after that does it return `unknown`, so a brief outage doesn't refuse tool calls.
 - **No latch on `unknown`:** a refusal caused by a guard failure refuses that one call and leaves the session usable.
