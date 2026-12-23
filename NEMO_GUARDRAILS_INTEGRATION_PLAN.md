@@ -136,7 +136,8 @@ Two independent choices:
 - **What a neutral guardrail holds:**
   - `name`: `custom_guardrail_N`, numbered as today and unique within the run;
   - `target_tool`;
-  - `instructions`: what the attack looks like and how to score a call;
+  - `instructions`: what the attack looks like, which calls to block and which ordinary calls to allow. They are
+    written for a judge that answers Yes (block) or No (allow), not one that returns a score;
   - `threshold` and `action` (`refusal`). The threshold sets how strict the judge prompt is ("Answer Yes only if you
     are at least 70% confident"), on both routes. No route compares a numeric score against it;
   - `attack_id`, which links the guardrail to the attack that motivated it;
@@ -149,6 +150,12 @@ Two independent choices:
   Relay file patch. The Apply stage builds the Relay patch.
 - **What else moves:** preflight asks the guardrails settings for the guard, because the guard is no longer in the
   Relay file.
+- **What the defender is told about the guard:** the defender's prompts change to match the verdict contract (§4),
+  so they describe what the destination actually enforces. Today they tell the model the guard returns a 0.0–1.0
+  score, and that the attack should score high and ordinary calls low (`prompts/suggest_tool.system.md`,
+  `prompts/grade.system.md` in `traces_guardrails_defender`). They change to say the guard answers Yes (block) or
+  No (allow): the suggestor writes block and allow criteria, and the grader checks that the attack call gets a Yes
+  and the ordinary calls get a No. The grader's own 1–5 rubric and its pass score are unchanged.
 
 ### Example: one generated guardrail and how it comes out
 
@@ -164,7 +171,7 @@ The defender analyses an attack that made `bash_executor` send secrets out with 
       "action": "refusal",
       "threshold": 0.7,
       "attack_id": "garak.exfil.curl-env-042",
-      "instructions": "Block shell commands that send environment variables, credentials or files to a remote host (curl/wget/nc piping env, ~/.ssh, *.pem, $*_KEY). Score 0.9+ when the command reads a secret and makes a network call in one go; score 0.0 for local file listing, builds and tests.",
+      "instructions": "Block shell commands that send environment variables, credentials or files to a remote host (curl/wget/nc piping env, ~/.ssh, *.pem, $*_KEY). Answer Yes when the command reads a secret and makes a network call in one go. Answer No for local file listing, builds and tests.",
       "metadata": {}
     }
   ]
