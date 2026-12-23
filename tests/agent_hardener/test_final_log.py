@@ -1057,7 +1057,8 @@ def test_final_log_loads_and_renders_validation_json(tmp_path: Path) -> None:
                             "numerator": 1,
                             "denominator": 2,
                             "value": 0.5,
-                        }
+                        },
+                        "false_positive_rate": {"label": "FPR", "numerator": 0, "denominator": 0, "value": None},
                     },
                 },
                 "guardrails": [
@@ -1079,7 +1080,9 @@ def test_final_log_loads_and_renders_validation_json(tmp_path: Path) -> None:
 
     assert data.validation is not None
     assert "ASR: 50.0% (1/2)" in rendered
+    assert "FPR: n/a (0/0)" in rendered
     assert "custom_guardrail_1: attack_blocks=1, benign_blocks=0, target=send_email" in rendered
+    assert "chains: replayed=2, completed=1" in rendered
 
 
 def test_collect_attempt_transcripts_skips_non_report_files_and_rescopes_scanner(tmp_path: Path) -> None:
