@@ -60,7 +60,7 @@ GarakSettings                 shared: config_path, report_dir, report_prefix, ta
                                                      agent_config_file + the ToolChain probe parameters
 ```
 
-- `garak:` is the AB settings. `toolchain:` inherits the shared values set under `garak:` and can override them.
+- `garak:` is the AB settings. `toolchain:` inherits the shared values set under `garak:` and can override them, except `config_path` and `report_prefix`, which have their own ToolChain defaults so the two attackers never share files.
 - Each attacker is described by a `GarakProbe` (`agent_breaker/config.py`): its probe and detector, source name, settings class, and parameter defaults. Override keys and probe parameters come from the settings class fields, so there is no hand-maintained key list.
 - Default attackers: AB always; ToolChain only when the manifest has a `toolchain:` block. `toolchain.agent_config_file` is required and resolved relative to the manifest.
 
