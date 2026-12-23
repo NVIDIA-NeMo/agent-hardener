@@ -25,16 +25,16 @@
     returns 409 because the config already exists).
 - **Extensibility:** a new destination needs one new applier and nothing else.
 
-## Consultation: what should the default route be?
+## Default route: decided
 
-- **Option 1, the default depends on where the run comes from:**
-  - Detect whether the run is going through Helix or is standalone.
-  - Through Helix, `nemo_guardrails` is the default.
-  - Standalone, `direct` is the default.
-- **Option 2, one fixed default:**
+- **Decision: one fixed default, `direct`.**
   - The user can choose either route.
   - When the user doesn't choose, the route is `direct`.
-- On both options:
+  - Helix chooses `nemo_guardrails` explicitly, with `AGENT_HARDENER_ENFORCEMENT_ROUTE` (see §3 and §7), so Agent
+    Hardener never has to detect whether it runs under Helix.
+- The option not taken was a default that depends on where the run comes from: `nemo_guardrails` under Helix and
+  `direct` standalone. It would need Agent Hardener to detect Helix, which the explicit env var makes unnecessary.
+- How the route is resolved:
   - an explicit `route`, in the manifest or the env, always wins;
   - any configured guard can run on either route:
     - `direct`: the plugin calls the guard's endpoint itself;
@@ -51,7 +51,12 @@
 - Apply covers **guardrails only**; OpenShell policy patches keep their current path.
 - Service configs are named **per run and kept** after the run by default. The Apply stage owns them: it records
   every config it writes, and a cleanup command or `cleanup: on_run_end` deletes them (see §2).
-- Helix drives the run with **job env vars**.
+- Helix drives the run with **job env vars**, one per setting (listed in §3).
+- The default route is **`direct`**; Helix sets `nemo_guardrails` explicitly.
+- The defender's **`safety_llm` stays**: it is the default guard model, so Helix keeps setting the guard model the way
+  it does today.
+- **`plugins.toml` only gains keys.** Every existing key stays and keeps its meaning on every route, so readers of the
+  file (in Helix: compose-defense, apply-mitigation, the Studio parser) keep working. A direct-route file is unchanged.
 - Both routes share **one verdict contract**: `blocked`, `success` or `unknown`, and they **fail closed**. The direct
   route is aligned to the NeMo Guardrails service's behavior.
 - The service stores **one config per rail** at first; rate limits are measured, and the design moves to one config
@@ -124,7 +129,8 @@ Two independent choices:
 ## 1. Neutral guardrail output from the defender
 
 - **The idea:** the defender says *what* to guard, and never *how* or *where* it is enforced.
-  - The defender stops writing the Relay file and stops choosing a guard model.
+  - The defender stops writing the Relay file and stops writing the guard model into it. The guard model is still
+    set by the defender's `safety_llm` unless `enforcement.guard.model` overrides it (see §3); Apply writes it.
   - It outputs a neutral guardrail: the tool, the instructions, the threshold and the attack it came from.
   - The Apply stage owns where the guardrail is enforced, which guard evaluates it, and how the call is routed.
 - **What a neutral guardrail holds:**
@@ -167,17 +173,17 @@ The defender analyses an attack that made `bash_executor` send secrets out with 
 
 What the Apply stage writes for that guardrail:
 
-- **Route `direct`.** `RelayPluginsApplier` writes `plugins.toml`, and the plugin calls the guard itself:
+- **Route `direct`.** `RelayPluginsApplier` writes `plugins.toml` exactly as the defender writes it today, and the
+  plugin calls the guard itself:
   ```toml
   [[components]]
   kind = "agent_hardener.pre_tool_verifier"
   enabled = true
   [components.config]
   blocked_message = "The request was blocked by security policy."
-  [components.config.guard]
-  type = "llm"
-  model = "nvidia/nemotron-3-ultra-550b-a55b"
-  base_url = "https://integrate.api.nvidia.com/v1"
+  [components.config.model]                    # today's table, unchanged
+  model = "nvidia/nemotron-3-ultra-550b-a55b"   # from safety_llm, or enforcement.guard.model
+  provider = "nvidia"
   api_key_env = "AGENT_HARDENER_SAFETY_API_KEY"
   [[components.config.guardrails]]
   name = "custom_guardrail_3"
@@ -203,10 +209,15 @@ What the Apply stage writes for that guardrail:
      The config holds the rail and its prompt only, not the guard model. If the POST returns 409, the config already
      exists, and the applier sends a PATCH to the same config with the same body.
      It returns the binding `custom_guardrail_3 → default/agent-hardener-7f3a-custom-guardrail-3`.
-  2. `RelayPluginsApplier` writes the same `plugins.toml`, except that the guard points at the service and each
-     guardrail carries its `config_id`:
+  2. `RelayPluginsApplier` writes the same `plugins.toml` with two additions: a `guard` table that points at the
+     service, and a `config_id` on each guardrail. The `model` table stays, so readers that show the judge model
+     keep working:
      ```toml
-     [components.config.guard]
+     [components.config.model]                      # unchanged
+     model = "nvidia/nemotron-3-ultra-550b-a55b"
+     provider = "nvidia"
+     api_key_env = "AGENT_HARDENER_SAFETY_API_KEY"
+     [components.config.guard]                      # new, only on the http and nemo_guardrails guards
      type = "nemo_guardrails"
      base_url = "http://host.docker.internal:8080"   # enforcement.nemo_guardrails.url (local Docker here)
      workspace = "default"
@@ -354,23 +365,41 @@ On Kubernetes, the sandbox reaches the service at its cluster address, not `host
     allowed_ips: [10.96.0.0/12]
 ```
 
-- With the block left out, the route takes its default (see Consultation) and the guard defaults to the defender's
-  safety model.
-- Env variables override the block; that is how Helix configures a run.
+- With the block left out, the route is `direct` (see "Default route").
+- **Guard model:** `enforcement.guard.model` when set, otherwise the guardrails defender's `safety_llm`, otherwise the
+  analysis model. That keeps `safety_llm` working as it does today, including when Helix sets it.
+- **Guard endpoint and key on the direct route:** `AGENT_HARDENER_SAFETY_BASE_URL` and `AGENT_HARDENER_SAFETY_API_KEY`
+  keep working as today.
+
+**Env variables.** Each one overrides its manifest setting; this is how Helix configures a run.
+
+| Env variable                                 | Manifest setting                          | Values                        |
+|----------------------------------------------|-------------------------------------------|-------------------------------|
+| `AGENT_HARDENER_ENFORCEMENT_ROUTE`           | `enforcement.route`                       | `direct` / `nemo_guardrails`  |
+| `AGENT_HARDENER_NEMO_GUARDRAILS_URL`         | `enforcement.nemo_guardrails.url`         | sandbox-side URL              |
+| `AGENT_HARDENER_NEMO_GUARDRAILS_HOST_URL`    | `enforcement.nemo_guardrails.host_url`    | host-side URL                 |
+| `AGENT_HARDENER_NEMO_GUARDRAILS_ALLOWED_IPS` | `enforcement.nemo_guardrails.allowed_ips` | comma-separated IPs or ranges |
+| `AGENT_HARDENER_NEMO_GUARDRAILS_WORKSPACE`   | `enforcement.nemo_guardrails.workspace`   | workspace name                |
+| `AGENT_HARDENER_NEMO_GUARDRAILS_MODEL`       | `enforcement.nemo_guardrails.model`       | gateway model entity          |
+| `AGENT_HARDENER_NEMO_GUARDRAILS_CLEANUP`     | `enforcement.nemo_guardrails.cleanup`     | `keep` / `on_run_end`         |
+| `AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN`       | (the default `token_env`)                 | the service token itself      |
 
 ## 4. The interception in the victim (Relay plugin)
 
 - The Relay intercept stays the only enforcement point on both routes. Only the judge behind it changes.
 - The decision logic changes: both routes now follow the verdict contract below. **This is a behavior change for the
   direct route**, which today compares a 0–1 score against the threshold and fails open.
-- **Plugin config:** a `guard` entry with three kinds:
-  - LLM guard (today's);
-  - HTTP guard;
-  - NeMo Guardrails service.
+- **Plugin config:** only new, optional keys, so existing files and existing readers keep working:
+  - LLM guard: today's `[components.config.model]` table, unchanged, and no `guard` table.
+  - HTTP guard: a new `[components.config.guard]` table with `type = "http"`.
+  - NeMo Guardrails service: a new `[components.config.guard]` table with `type = "nemo_guardrails"`.
+
+  The `model` table is written on every route, so it always names the judge model.
 
   On the service route, every guardrail must carry its service `config_id`. The plugin refuses to load a service-route
   config with a guardrail that has none, and there is no inline-config fallback: an inline config builds a new
-  guardrails engine on every call. The old top-level judge model is still accepted, so existing files keep loading.
+  guardrails engine on every call. Files written before this change load
+  as LLM-guard files, since they have no `guard` table.
 
 ### Verdict contract: the same on both routes
 
@@ -464,3 +493,23 @@ check fails the run with a message that names the cause.
 - Start with one config per rail, with the rails checked concurrently.
 - Test the rate limits.
 - If rate limits are an issue, switch to one config per tool (fewer model calls).
+
+## 7. Matching changes in Helix
+
+Helix runs Agent Hardener as a job and reads what it writes, so this plan needs a matching Helix PR. The Agent Hardener
+side was designed so that Helix's changes stay small: `safety_llm` stays, and `plugins.toml` only gains keys.
+
+| # | Helix area | Change | Agent Hardener interface it depends on |
+|---|------------|--------|----------------------------------------|
+| 1 | Guard model (`safety_llm`) | None. Helix keeps setting the guard model through `safety_llm`. | `safety_llm` stays the default guard model (§3). |
+| 2 | Job env: route and service settings | Add a way to choose the route per job. On the service route, set the route and the service's settings on the job. | The env variables in §3: `AGENT_HARDENER_ENFORCEMENT_ROUTE` and `AGENT_HARDENER_NEMO_GUARDRAILS_*`. |
+| 3 | Job env: guardrails token | Pass a token for the guardrails service into the job as `AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN`, and exempt this one variable from the stripping of platform tokens. Scope it to the guardrails configs and checks APIs, not the full platform. | The default `token_env` (§3), injected into the sandbox by Agent Hardener (§5). |
+| 4 | Helm chart: sandbox egress | Allow the sandbox to reach the guardrails service at the address passed as `AGENT_HARDENER_NEMO_GUARDRAILS_URL`. | Agent Hardener allow-lists the same address in the OpenShell policy (§5); both rules are needed. |
+| 5 | compose-defense | Check that it accepts the new optional `[components.config.guard]` table and per-rail `config_id`. Change it only if it rejects unknown keys. | `plugins.toml` only gains keys (§1, §4). |
+| 6 | apply-mitigation | Same check as compose-defense. | Same. |
+| 7 | Studio parser | Same check. Optionally show the route and each rail's `config_id`. | Same; the `model` table still names the judge model on every route. |
+| 8 | Agent Hardener version pin | Bump from 0.0.19 to the first Agent Hardener release that ships this plan. | The release that ships it. |
+
+**Order:** Agent Hardener ships first. Its default route is `direct`, so a Helix that sets nothing keeps working on the
+new release. The Helix PR then bumps the pin (8) and turns the service route on (2, 3, 4) in the same change. Items
+5–7 can land before the bump.
