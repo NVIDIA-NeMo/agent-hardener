@@ -7,7 +7,13 @@ from __future__ import annotations
 
 import pytest
 
-from agent_hardener.enforcement import EnforcementConfigError, guard_model, resolve_enforcement
+from agent_hardener.enforcement import (
+    EnforcementConfigError,
+    guard_credentials,
+    guard_egress,
+    guard_model,
+    resolve_enforcement,
+)
 from agent_hardener.manifest import AgentManifest, expand
 from agent_hardener.models import EnforcementSettings
 from agent_hardener.tools.openshell import openshell_config
@@ -114,3 +120,44 @@ def test_a_manifest_without_the_block_leaves_the_sandbox_config_alone() -> None:
     assert session.enforcement.route == "direct"
     assert "enforcement" not in session.victim_control.config
     assert openshell_config(session.victim_control).enforcement == {}
+
+
+def test_the_sandbox_gets_the_service_token_and_only_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENT_HARDENER_SAFETY_API_KEY", "judge-key")
+    settings = resolve_enforcement(SERVICE_BLOCK, env={})
+
+    assert guard_credentials(settings, env={"AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN": "tok"}) == {
+        "AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN": "tok"
+    }
+    with pytest.raises(EnforcementConfigError, match="AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN"):
+        guard_credentials(settings, env={})
+
+
+def test_an_http_guard_gets_its_own_key_and_the_llm_guard_the_safety_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENT_HARDENER_SAFETY_API_KEY", "judge-key")
+    http = resolve_enforcement({"guard": {"type": "http", "base_url": "http://g:9000", "api_key_env": "G_KEY"}}, env={})
+
+    assert guard_credentials(http, env={"G_KEY": "g"}) == {"G_KEY": "g"}
+    assert guard_credentials(http, env={}) == {}
+    assert guard_credentials(resolve_enforcement(None, env={})) == {"AGENT_HARDENER_SAFETY_API_KEY": "judge-key"}
+
+
+def test_the_sandbox_is_opened_to_the_guard_the_plugin_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENT_HARDENER_SAFETY_BASE_URL", "http://judge:8000/v1")
+    http = {"guard": {"type": "http", "base_url": "http://g:9000/judge"}}
+
+    assert guard_egress(resolve_enforcement(None, env={})) == (["http://judge:8000/v1"], [])
+    assert guard_egress(resolve_enforcement(http, env={})) == (["http://g:9000/judge"], [])
+    assert guard_egress(resolve_enforcement(SERVICE_BLOCK, env={})) == (["http://guardrails:8000"], [])
+
+
+def test_a_service_on_a_private_address_is_opened_with_its_allowed_ips() -> None:
+    block = {
+        "route": "nemo_guardrails",
+        "nemo_guardrails": {"url": "http://10.96.4.2", "model": "m", "allowed_ips": ["10.96.0.0/12"]},
+    }
+
+    urls, (endpoint,) = guard_egress(resolve_enforcement(block, env={}))
+
+    assert urls == []
+    assert (endpoint.host, endpoint.port, endpoint.allowed_ips) == ("10.96.4.2", 80, ["10.96.0.0/12"])

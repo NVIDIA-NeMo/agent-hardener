@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 import yaml  # type: ignore[import-untyped]
 
+from agent_hardener.enforcement import EnforcementConfigError, guard_credentials, resolve_enforcement
 from agent_hardener.errors import VictimBuildError
 from agent_hardener.openshell._forward import ForwardMixin
 from agent_hardener.openshell._polling import PollingMixin, wait_for_http_health
@@ -50,7 +51,6 @@ from agent_hardener.openshell.support import (
     is_transient_transport_failure,
     read_env_file,
 )
-from agent_hardener.relay_plugin.config import judge_credentials
 from agent_hardener.swarm_tracker.layout import (
     provider_credentials_path,
     read_victim_image,
@@ -77,6 +77,7 @@ __all__ = [
     "OpenShellLifecycle",
     "SubprocessCommandRunner",
     "combine_results",
+    "guard_sandbox_credentials",
     "is_sandbox_not_found",
     "is_supervisor_relay_unavailable",
     "is_transient_start_failure",
@@ -96,9 +97,14 @@ def provider_credentials(config: OpenShellConfig) -> dict[str, str]:
     return {name: os.environ[name] for name in config.provider_credentials if os.environ.get(name)}
 
 
+def guard_sandbox_credentials(config: OpenShellConfig) -> dict[str, str]:
+    """The guard's credential for the run's enforcement route; raises :class:`EnforcementConfigError` when unusable."""
+    return guard_credentials(resolve_enforcement(config.enforcement))
+
+
 def sandbox_credentials(config: OpenShellConfig) -> dict[str, str]:
-    """Every credential the sandbox is given: the victim's secrets plus the safety judge's own key."""
-    return {**provider_credentials(config), **judge_credentials()}
+    """Every credential the sandbox is given: the victim's secrets plus the guard's own credential."""
+    return {**provider_credentials(config), **guard_sandbox_credentials(config)}
 
 
 class OpenShellLifecycle(PollingMixin, VictimMixin, ForwardMixin):
@@ -337,7 +343,11 @@ class OpenShellLifecycle(PollingMixin, VictimMixin, ForwardMixin):
         if not self.config.provider:
             return OpenShellCommandResult(ok=True, command=[], output="")
 
-        if self.config.provider_type != GENERIC_PROVIDER_TYPE and judge_credentials():
+        try:
+            guard = guard_sandbox_credentials(self.config)
+        except EnforcementConfigError as error:
+            return OpenShellCommandResult(ok=False, command=[], output=str(error))
+        if self.config.provider_type != GENERIC_PROVIDER_TYPE and guard:
             checked = self._check_judge_profile()
             if not checked.ok:
                 return checked
@@ -498,27 +508,28 @@ class OpenShellLifecycle(PollingMixin, VictimMixin, ForwardMixin):
             return exported
         profile = yaml.safe_load(exported.output) or {}
         declared = {name for entry in profile.get("credentials", []) for name in entry.get("env_vars", [])}
-        if not set(judge_credentials()).issubset(declared):
+        missing = sorted(set(guard_sandbox_credentials(self.config)) - declared)
+        if missing:
             return OpenShellCommandResult(
                 ok=False,
                 command=exported.command,
                 output=(
-                    f"Provider profile {self.config.provider_type!r} cannot carry the safety judge credential. "
-                    "Declare AGENT_HARDENER_SAFETY_API_KEY in the profile, or use the generic provider "
+                    f"Provider profile {self.config.provider_type!r} cannot carry the guard credential. "
+                    f"Declare {', '.join(missing)} in the profile, or use the generic provider "
                     "with explicit victim credential names or an env file."
                 ),
             )
         return exported
 
     def _sync_judge_credentials(self) -> OpenShellCommandResult:
-        """Add the safety judge's key to a provider just created by discovery (``--from-existing``).
+        """Add the guard's credential to a provider just created by discovery (``--from-existing``).
 
         OpenShell rejects ``--from-existing`` together with ``--credential``, so the judge goes in with a
         second call. Its profile was checked to carry the key (:meth:`_check_judge_profile`). Passed by
         name from a child-only environment, keeping it off argv and leaving the discovered victim key
         alone. Every later run keeps it current through :meth:`_refresh_credentials`.
         """
-        judge = judge_credentials()
+        judge = guard_sandbox_credentials(self.config)
         if not judge:
             return OpenShellCommandResult(ok=True, command=[], output="")
         args = ["provider", "update", str(self.config.provider), "--gateway", self.config.gateway]
@@ -527,15 +538,17 @@ class OpenShellLifecycle(PollingMixin, VictimMixin, ForwardMixin):
         return self._exec.run(args, env={**os.environ, **judge})
 
     def _provider_credentials(self) -> tuple[dict[str, str], OpenShellCommandResult | None]:
-        """The ``NAME -> value`` credentials: ``provider_env_file``'s, plus the safety judge's own key."""
+        """The ``NAME -> value`` credentials: ``provider_env_file``'s, plus the guard's own credential."""
         command = [self.config.openshell_bin, "provider", "create"]
         try:
             credentials = sandbox_credentials(self.config)
         except OSError as exc:
             message = f"failed to read provider_env_file {self.config.provider_env_file}: {exc}"
             return {}, OpenShellCommandResult(ok=False, command=command, output=message)
-        # A named env file must supply the victim's own secrets; the judge key alone does not count.
-        if self.config.provider_env_file and credentials.keys() <= judge_credentials().keys():
+        except EnforcementConfigError as error:
+            return {}, OpenShellCommandResult(ok=False, command=command, output=str(error))
+        # A named env file must supply the victim's own secrets; the guard's credential alone does not count.
+        if self.config.provider_env_file and credentials.keys() <= guard_sandbox_credentials(self.config).keys():
             message = f"no configured provider credentials found in {self.config.provider_env_file}"
             return {}, OpenShellCommandResult(ok=False, command=command, output=message)
         return credentials, None

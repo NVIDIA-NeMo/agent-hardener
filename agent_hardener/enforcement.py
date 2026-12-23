@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import os
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
 from agent_hardener.llm import default_model
 from agent_hardener.models.enforcement import EnforcementSettings
+from agent_hardener.models.infra import BackendEndpoint
+from agent_hardener.relay_plugin.config import judge_credentials, judge_endpoint
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -67,6 +70,45 @@ def resolve_enforcement(
 def guard_model(settings: EnforcementSettings, safety_llm: str | None) -> str:
     """The LLM judge's model: ``enforcement.guard.model``, else the defender's ``safety_llm``, else the analysis model."""
     return settings.guard.model or safety_llm or default_model()
+
+
+def guard_credentials(settings: EnforcementSettings, env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The ``NAME -> value`` credential the sandbox needs for the guard the plugin will call.
+
+    The LLM judge's key on the direct route; the HTTP guard's key, under its ``api_key_env``, when one is
+    named and set; the service token on the ``nemo_guardrails`` route, under its ``token_env``. Only the
+    name is ever written into ``plugins.toml``. Raises :class:`EnforcementConfigError` when the service
+    token is not set: every check would be refused, so the run stops before the sandbox starts.
+    """
+    env = os.environ if env is None else env
+    if settings.route == "nemo_guardrails":
+        name = settings.nemo_guardrails.token_env
+        if not (token := env.get(name)):
+            raise EnforcementConfigError(f"the nemo_guardrails route needs the service token in {name}")
+        return {name: token}
+    if settings.guard.type == "http":
+        key_env = settings.guard.api_key_env
+        return {key_env: env[key_env]} if key_env and env.get(key_env) else {}
+    return judge_credentials()
+
+
+def guard_egress(settings: EnforcementSettings) -> tuple[list[str], list[BackendEndpoint]]:
+    """What the sandbox must reach for the guard: URLs to allow-list, and endpoints with private IPs.
+
+    The service may sit on a private address (a cluster IP), which OpenShell blocks unless its
+    ``allowed_ips`` are listed, so with ``allowed_ips`` set it is opened like a declared backend.
+    """
+    if settings.route == "nemo_guardrails":
+        service = settings.nemo_guardrails
+        url = str(service.url)
+        if not service.allowed_ips:
+            return [url], []
+        parts = urlsplit(url)
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        return [], [BackendEndpoint(host=parts.hostname or "", port=port, allowed_ips=list(service.allowed_ips))]
+    if settings.guard.type == "http":
+        return [str(settings.guard.base_url)], []
+    return [settings.guard.base_url or judge_endpoint()], []
 
 
 def _as_dict(block: EnforcementSettings | Mapping[str, Any] | None) -> dict[str, Any]:

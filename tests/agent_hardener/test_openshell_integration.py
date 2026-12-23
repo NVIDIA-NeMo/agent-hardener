@@ -413,6 +413,48 @@ def test_provider_carries_the_safety_judge_key_without_a_victim_env_file(
     assert lifecycle._provider_credentials() == ({"AGENT_HARDENER_SAFETY_API_KEY": "safety-key"}, None)
 
 
+_SERVICE = {"route": "nemo_guardrails", "nemo_guardrails": {"url": "http://guardrails:8000", "model": "m"}}
+
+
+def test_on_the_service_route_the_provider_carries_the_service_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("INFERENCE_API_KEY", "analysis-key")
+    monkeypatch.setenv("AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN", "tok")
+    runner = SequenceRunner([(1, "provider missing"), (0, "profile imported"), (0, "provider created")])
+    config = OpenShellConfig(
+        gateway="gw",
+        sandbox="sb",
+        policy_path=tmp_path / "policy.yaml",
+        provider="p",
+        provider_credentials=["INFERENCE_API_KEY"],
+        enforcement=_SERVICE,
+    )
+
+    assert OpenShellLifecycle(config, runner=runner, log_dir=tmp_path).ensure_provider().ok
+
+    assert runner.commands[2][-4:] == [
+        "--credential",
+        "INFERENCE_API_KEY",
+        "--credential",
+        "AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN",
+    ]
+
+
+def test_without_the_service_token_the_provider_is_not_touched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN", raising=False)
+    runner = SequenceRunner([])
+    config = OpenShellConfig(
+        gateway="gw", sandbox="sb", policy_path=tmp_path / "policy.yaml", provider="p", enforcement=_SERVICE
+    )
+
+    result = OpenShellLifecycle(config, runner=runner, log_dir=tmp_path).ensure_provider()
+
+    assert not result.ok
+    assert "AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN" in result.output
+    assert runner.commands == []
+
+
 def test_provider_without_env_file_keeps_declared_host_credential_when_judge_inherits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

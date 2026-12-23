@@ -15,7 +15,7 @@ import yaml
 from pydantic import ValidationError
 
 from agent_hardener.config import load_config
-from agent_hardener.errors import SandboxProvisioningError, VictimBuildError
+from agent_hardener.errors import ConfigError, SandboxProvisioningError, VictimBuildError
 from agent_hardener.models import BackendEndpoint, BackendServiceSpec, RelayVictimSpec
 from agent_hardener.openshell.egress import DockerfileEnvEgressSource
 from agent_hardener.openshell.lifecycle import OpenShellCommandResult, OpenShellConfig
@@ -620,6 +620,47 @@ def test_the_judges_endpoint_is_always_allowed_out(tmp_path: Path) -> None:
     }
     assert any("nvidia.com" in host for host in hosts)
     assert prepared.build_context.exists()
+
+
+def test_on_the_service_route_the_sandbox_reaches_the_service_not_the_judge(tmp_path: Path) -> None:
+    spec = RelayVictimSpec(
+        project_dir=_make_project(tmp_path), dockerfile="Dockerfile.byo", victim_binaries=["/app/.venv/bin/**"]
+    )
+    enforcement = {
+        "route": "nemo_guardrails",
+        "nemo_guardrails": {"url": "http://10.96.4.2:8000", "model": "m", "allowed_ips": ["10.96.0.0/12"]},
+    }
+    base = OpenShellConfig(
+        gateway="g",
+        sandbox="sbx",
+        policy_path=_policy(tmp_path),
+        cwd=tmp_path,
+        relay_victim=spec,
+        enforcement=enforcement,
+    )
+
+    patched = yaml.safe_load(prepare_relay_victim(base).policy_path.read_text(encoding="utf-8"))
+
+    endpoints = [e for block in patched["network_policies"].values() for e in block.get("endpoints", [])]
+    service = next(e for e in endpoints if e["host"] == "10.96.4.2")
+    assert (service["port"], service["allowed_ips"]) == (8000, ["10.96.0.0/12"])
+    assert not any("nvidia.com" in e["host"] for e in endpoints)
+
+
+def test_unusable_enforcement_settings_stop_the_sandbox_build(tmp_path: Path) -> None:
+    spec = RelayVictimSpec(
+        project_dir=_make_project(tmp_path), dockerfile="Dockerfile.byo", victim_binaries=["/app/.venv/bin/**"]
+    )
+    base = OpenShellConfig(
+        gateway="g",
+        sandbox="sbx",
+        policy_path=_policy(tmp_path),
+        cwd=tmp_path,
+        relay_victim=spec,
+        enforcement={"route": "nemo_guardrails"},
+    )
+    with pytest.raises(ConfigError, match="nemo_guardrails route needs"):
+        prepare_relay_victim(base)
 
 
 def test_prepare_relay_victim_injects_discovered_egress(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

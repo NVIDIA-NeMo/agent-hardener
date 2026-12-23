@@ -23,6 +23,7 @@ from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.agents.defenders.openshell_defender_v2.policy.schema import parse_policy
 from agent_hardener.config import load_config
 from agent_hardener.display.console import failure_excerpt, hint, warn
+from agent_hardener.enforcement import EnforcementConfigError, guard_egress, resolve_enforcement
 from agent_hardener.errors import AgentHardenerError, ConfigError, SandboxProvisioningError
 from agent_hardener.loggers import CLI_LOGS_DIR
 from agent_hardener.openshell._forward import port_in_use_error
@@ -45,7 +46,6 @@ from agent_hardener.openshell.policy_egress import (
 )
 from agent_hardener.openshell.relay_victim import IMAGE_SHIM_PATH, dockerfile_env, stage_relay_victim_build
 from agent_hardener.preflight.relay import RELAY_PROBE_PROMPT, RELAY_PROBE_TIMEOUT_SECONDS, check_relay_instrumentation
-from agent_hardener.relay_plugin.config import judge_endpoint
 from agent_hardener.relay_plugin.victim import ARTIFACTS_ENV, SANDBOX_ARTIFACTS_DIR
 
 logger = logging.getLogger(__name__)
@@ -214,13 +214,19 @@ def prepare_relay_victim(config: OpenShellConfig) -> OpenShellConfig:
 
     project_dir = spec.project_dir if spec.project_dir.is_absolute() else cwd / spec.project_dir
     project_dir = project_dir.resolve()
-    # Agent Hardener's own injected dependency, allow-listed unconditionally: the guardrail plugin runs
-    # a safety judge *inside* the victim, against the same analysis endpoint the rest of the run
-    # uses. Discovery cannot find it — it is in no file the user wrote — and the sandbox is
-    # default-deny, so without this the judge's call is dropped, the guardrail fails open, and the
-    # run reports an attack landing against a guardrail that was installed and never consulted.
+    # Agent Hardener's own injected dependency, allow-listed unconditionally: the guardrail plugin calls
+    # a guard from *inside* the victim (the LLM judge's endpoint, an HTTP guard, or the NeMo Guardrails
+    # service, per the run's enforcement route). Discovery cannot find it — it is in no file the user
+    # wrote — and the sandbox is default-deny, so without this every guarded call gets no verdict and
+    # is refused, and the run reports a guardrail that was installed and never consulted.
+    try:
+        guard_urls, guard_endpoints = guard_egress(resolve_enforcement(config.enforcement))
+    except EnforcementConfigError as error:
+        raise ConfigError(
+            str(error), remediation="Fix the manifest's enforcement block or its env overrides."
+        ) from error
     sources: list[EgressSource] = [
-        ManualEgressSource([*spec.egress, judge_endpoint()]),
+        ManualEgressSource([*spec.egress, *guard_urls]),
         # The composed Dockerfile carries the author's ENV plus the manifest's agent.env, so it is
         # where a backend URL the agent was configured with actually appears.
         DockerfileEnvEgressSource(staged_dockerfile),
@@ -229,7 +235,7 @@ def prepare_relay_victim(config: OpenShellConfig) -> OpenShellConfig:
         sources.insert(0, CodeEgressSource(project_dir))
     discovered = EgressDiscoverer(sources).policy_endpoints()
 
-    backend_endpoints = [endpoint for backend in spec.backends for endpoint in backend.allowlist]
+    backend_endpoints = [endpoint for backend in spec.backends for endpoint in backend.allowlist] + guard_endpoints
     dest = cwd / ".agent-hardener" / "policies" / f"{config.sandbox}.yaml"
     inject_backend_egress(config.policy_path, backend_endpoints, spec.victim_binaries, dest)
     inject_discovered_egress(dest, discovered, spec.victim_binaries, dest)
