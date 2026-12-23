@@ -14,10 +14,16 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
+from agent_hardener.agents.attackers.agent_breaker.config import AGENT_BREAKER
 from agent_hardener.agents.attackers.agent_breaker.preflight import model_uses
 from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import DEFAULT_REPORT_DIR, ScanOptions
+from agent_hardener.agents.attackers.toolchain.run_toolchain import TOOLCHAIN
 from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer import planned_judge
-from agent_hardener.manifest import GARAK_ATTACKER_IMPLEMENTATIONS, GUARDRAILS_DEFENDER_IMPLEMENTATION
+from agent_hardener.manifest import (
+    AGENT_BREAKER_IMPLEMENTATION,
+    GUARDRAILS_DEFENDER_IMPLEMENTATION,
+    TOOLCHAIN_IMPLEMENTATION,
+)
 from agent_hardener.model_check import ModelUse, analysis_model_use, require_answers, require_inference_key
 from agent_hardener.openshell.lifecycle import sandbox_credentials
 from agent_hardener.relay_plugin.config import judge_credentials, judge_endpoint, no_reasoning_body
@@ -27,6 +33,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from agent_hardener.models import SessionConfig
+
+_GARAK_PROBES = {AGENT_BREAKER_IMPLEMENTATION: AGENT_BREAKER, TOOLCHAIN_IMPLEMENTATION: TOOLCHAIN}
 
 
 def preflight_run_models(session: SessionConfig) -> None:
@@ -64,8 +72,8 @@ def _attacker_uses(session: SessionConfig) -> list[ModelUse]:
     return [
         use
         for attacker in session.attackers
-        if attacker.implementation in GARAK_ATTACKER_IMPLEMENTATIONS
+        if (probe := _GARAK_PROBES.get(attacker.implementation or "")) is not None
         for use in model_uses(
-            ScanOptions.from_agent(attacker.config, session.target.base_url).garak_config(DEFAULT_REPORT_DIR)
+            ScanOptions.from_agent(attacker.config, session.target.base_url, probe).garak_config(DEFAULT_REPORT_DIR)
         )
     ]

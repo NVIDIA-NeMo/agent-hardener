@@ -188,7 +188,7 @@ class VictimControlResult(AgentHardenerModel):
 # Well-known ``AgentRunInput.context`` key: the ready-to-use directory an agent writes its artifacts into,
 # resolved by the authority and injected as a string (agents cross a serializable boundary, so no Path).
 ARTIFACT_DIR_KEY = "artifact_dir"
-# Well-known ``AgentRunInput.context`` key identifying one concrete attacker invocation in a round.
+# Well-known ``AttackRecord.metadata`` key: the attack's id, unique in its round (stamped by the attack stage).
 ATTACKER_INSTANCE_ID_KEY = "attacker_instance_id"
 
 # Well-known context key carrying the current victim policy YAML (text) the policy defender edits — seeded

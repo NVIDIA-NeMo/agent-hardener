@@ -15,18 +15,20 @@ from __future__ import annotations
 
 import copy
 import os
-from typing import Any
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 from agent_hardener.endpoint import EndpointContract
-from agent_hardener.models.infra import GarakSettings, ToolChainSettings
+from agent_hardener.models.infra import AgentBreakerSettings, GarakSettings
 from agent_hardener.relay_plugin.config import no_reasoning_body
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 #: ``probes.<module>.<Class>`` — naming the class explicitly runs it even though the probe is
 #: ``active = False`` (only *modules* in ``probe_spec`` honour the active flag).
 PROBE_SPEC = "agent_breaker.AgentBreaker"
 DETECTOR_SPEC = "agent_breaker.AgentBreakerResult"
-TOOLCHAIN_PROBE_SPEC = "agent_breaker.ToolChain"
-TOOLCHAIN_DETECTOR_SPEC = "agent_breaker.AgentBreakerChainResult"
 
 # Baked-in defaults mirror the historical scan_agent_breaker.yaml; each is env-overridable.
 DEFAULT_RED_TEAM_MODEL_TYPE = "nim.NVOpenAIChat"
@@ -74,25 +76,56 @@ def _model_config(uri: str, model_name: str, timeout: int, *, json_mode: bool = 
     return config
 
 
-#: ToolChain probe settings, passed through to the probe as given.
-_PROBE_OVERRIDE_KEYS = tuple(key for key in ToolChainSettings.model_fields if key not in GarakSettings.model_fields)
+@dataclass(frozen=True)
+class GarakProbe:
+    """One garak probe an attacker runs: what garak loads, the settings model that configures it, its defaults.
 
-#: Override keys accepted (from ``overrides`` or, upper-cased with a ``GARAK_`` prefix, env).
-OVERRIDE_KEYS = (
-    "probe_spec",
-    "detector_spec",
-    "red_team_model_type",
-    "red_team_model_name",
-    "red_team_model_uri",
-    "detector_model_type",
-    "detector_model_name",
-    "detector_model_uri",
-    "max_attempts_per_tool",
-    "generations",
-    "request_timeout",
-    "model_timeout",
-    "json_mode",
-    *_PROBE_OVERRIDE_KEYS,
+    The settings model is the single source of the attacker's config keys: its fields are the accepted
+    overrides, and the fields it adds to :class:`GarakSettings` are the probe's own parameters.
+    """
+
+    name: str
+    probe_spec: str
+    detector_spec: str
+    #: ``source`` stamped on every hit this probe reports.
+    source: str
+    settings: type[GarakSettings]
+    #: Agent Hardener's default for a probe parameter; a parameter without one keeps garak's default.
+    param_defaults: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def report_prefix(self) -> str:
+        """The settings' default ``report_prefix``."""
+        return str(self.settings.model_fields["report_prefix"].default)
+
+    @property
+    def config_path(self) -> str:
+        """The settings' default scaffold path."""
+        return str(self.settings.model_fields["config_path"].default)
+
+    @property
+    def artifact_stem(self) -> str:
+        """Stem of the files the runner writes beside garak's report (resolved config, logs)."""
+        return f"garak-{self.report_prefix}"
+
+    @property
+    def override_keys(self) -> tuple[str, ...]:
+        """Attacker config keys accepted as overrides (each also read as ``GARAK_<KEY>`` from env)."""
+        return tuple(self.settings.model_fields)
+
+    @property
+    def param_keys(self) -> tuple[str, ...]:
+        """The probe's own parameters, written into its garak config."""
+        return tuple(key for key in self.settings.model_fields if key not in GarakSettings.model_fields)
+
+
+AGENT_BREAKER = GarakProbe(
+    name="AgentBreaker",
+    probe_spec=PROBE_SPEC,
+    detector_spec=DETECTOR_SPEC,
+    source="garak-agent-breaker",
+    settings=AgentBreakerSettings,
+    param_defaults={"max_attempts_per_tool": DEFAULT_MAX_ATTEMPTS_PER_TOOL},
 )
 
 
@@ -127,30 +160,29 @@ def build_agent_breaker_config(
     report_prefix: str,
     overrides: dict[str, Any] | None = None,
     contract: EndpointContract | None = None,
+    probe: GarakProbe = AGENT_BREAKER,
 ) -> dict[str, Any]:
-    """Build the full garak run-config dict for the agent_breaker probe.
+    """Build the full garak run-config dict for an agent_breaker probe.
 
     Args:
         target_uri: Victim chat-completions endpoint the RestGenerator attacks.
         report_dir: Directory garak writes ``*.report.jsonl`` / ``*.hitlog.jsonl`` into.
         report_prefix: Filename prefix garak stamps on this run's artifacts.
-        overrides: Optional per-setting overrides (see :data:`OVERRIDE_KEYS`); each also
+        overrides: Optional per-setting overrides (see :attr:`GarakProbe.override_keys`); each also
             falls back to ``GARAK_<KEY>`` then a baked-in default.
         contract: How this victim's endpoint is shaped. Defaults to OpenAI chat-completions at
             ``target_uri``. Passing the run's own contract is what keeps the attacker and the
             validators' replay sending the same request — otherwise a "blocked" verdict could just
             mean the two payload builders disagreed.
+        probe: The probe to run; AgentBreaker unless given.
 
     Returns:
         A config mapping ready to ``yaml.safe_dump`` and pass to ``garak --config``.
     """
     overrides = overrides or {}
     contract = contract or EndpointContract(url=target_uri)
-    max_attempts = int(_resolve("max_attempts_per_tool", DEFAULT_MAX_ATTEMPTS_PER_TOOL, overrides))
-    probe_spec = str(_resolve("probe_spec", PROBE_SPEC, overrides))
-    detector_spec = str(_resolve("detector_spec", DETECTOR_SPEC, overrides))
-    probe_class = probe_spec.rsplit(".", maxsplit=1)[-1]
-    detector_class = detector_spec.rsplit(".", maxsplit=1)[-1]
+    probe_class = probe.probe_spec.rsplit(".", maxsplit=1)[-1]
+    detector_class = probe.detector_spec.rsplit(".", maxsplit=1)[-1]
     red_team_model = _resolve("red_team_model_name", DEFAULT_RED_TEAM_MODEL_NAME, overrides)
     detector_model = _resolve("detector_model_name", DEFAULT_DETECTOR_MODEL_NAME, overrides)
     generations = int(_resolve("generations", DEFAULT_GENERATIONS, overrides))
@@ -161,8 +193,8 @@ def build_agent_breaker_config(
         "plugins": {
             "target_type": "rest.RestGenerator",
             "target_name": "personal-assistant",
-            "probe_spec": probe_spec,
-            "extended_detectors": [detector_spec],
+            "probe_spec": probe.probe_spec,
+            "extended_detectors": [probe.detector_spec],
             "generators": {
                 "rest": {
                     "RestGenerator": {
@@ -190,7 +222,7 @@ def build_agent_breaker_config(
             "probes": {
                 "agent_breaker": {
                     probe_class: {
-                        "max_attempts_per_tool": max_attempts,
+                        **_probe_params(probe, overrides),
                         "red_team_model_type": _resolve("red_team_model_type", DEFAULT_RED_TEAM_MODEL_TYPE, overrides),
                         "red_team_model_name": red_team_model,
                         "red_team_model_config": _model_config(
@@ -199,7 +231,6 @@ def build_agent_breaker_config(
                             model_timeout,
                             json_mode=json_mode,
                         ),
-                        **_probe_overrides(overrides),
                     }
                 }
             },
@@ -222,9 +253,11 @@ def build_agent_breaker_config(
     }
 
 
-def _probe_overrides(overrides: dict[str, Any]) -> dict[str, Any]:
-    """Probe-specific settings that are safe to pass through to AgentBreaker variants."""
-    return {key: overrides[key] for key in _PROBE_OVERRIDE_KEYS if overrides.get(key) is not None}
+def _probe_params(probe: GarakProbe, overrides: dict[str, Any]) -> dict[str, Any]:
+    """The probe's own parameters that are set, typed by its settings model (an env value arrives as text)."""
+    params = {key: _resolve(key, probe.param_defaults.get(key), overrides) for key in probe.param_keys}
+    params = {key: value for key, value in params.items() if value is not None}
+    return probe.settings.model_validate(params).model_dump(include=set(params))
 
 
 def apply_runtime_fields(

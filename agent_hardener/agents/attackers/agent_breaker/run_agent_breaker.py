@@ -3,7 +3,7 @@
 
 """Run garak's AgentBreaker probe directly via the garak CLI (no REST app).
 
-The attacker renders a per-run garak config from the manifest's target endpoint (overlaying
+:func:`run_garak_probe` is the shared runner every garak-backed attacker adapts. The attacker renders a per-run garak config from the manifest's target endpoint (overlaying
 an optional user-edited ``garak-scan.yaml`` scaffold), spawns ``garak --config`` as a
 subprocess, then reads the hitlog garak writes under ``report_dir``. The victim endpoint can be
 overridden via ``target_uri`` (whole URL) or ``target_port`` (swap the port only).
@@ -24,7 +24,8 @@ from urllib.parse import urlsplit, urlunsplit
 import yaml
 
 from agent_hardener.agents.attackers.agent_breaker.config import (
-    OVERRIDE_KEYS,
+    AGENT_BREAKER,
+    GarakProbe,
     apply_runtime_fields,
     build_agent_breaker_config,
     resolve_model_timeout,
@@ -41,25 +42,18 @@ from agent_hardener.agents.attackers.hits import normalize_hit_record
 from agent_hardener.env import garak_command
 from agent_hardener.errors import ATTACKER_LLM_UNAVAILABLE, ConfigError, ModelUnavailableError
 from agent_hardener.garak_venv import GARAK_PYTHON_ENVVAR, garak_subprocess_env, resolve_garak_python
-from agent_hardener.models import (
-    ARTIFACT_DIR_KEY,
-    ATTACKER_INSTANCE_ID_KEY,
-    AgentConfig,
-    AgentRunInput,
-    Artifact,
-    AttackRecord,
-)
+from agent_hardener.models import ARTIFACT_DIR_KEY, AgentConfig, AgentRunInput, Artifact, AttackRecord
 from agent_hardener.traces.attacks import record_notes, record_prompt, record_response
 
-DEFAULT_CONFIG_PATH = "garak-scan.yaml"
+DEFAULT_CONFIG_PATH = AGENT_BREAKER.config_path
 DEFAULT_REPORT_DIR = ".agent-hardener/garak_runs"
-DEFAULT_REPORT_PREFIX = "agent-breaker"
+DEFAULT_REPORT_PREFIX = AGENT_BREAKER.report_prefix
 DEFAULT_TARGET_URI = "http://127.0.0.1:8000/v1/chat/completions"
 #: garak's stdout, beside its report; the detailed log it names is read for diagnosis.
-STDOUT_LOG_NAME = "garak-agent-breaker.log"
+STDOUT_LOG_SUFFIX = ".log"
 #: garak's detailed log. Without ``GARAK_LOG_FILE`` it appends to one global ``$XDG_DATA_HOME/garak/garak.log``
 #: shared by every garak process on the host, which no single scan can be diagnosed from.
-DETAIL_LOG_NAME = "garak-agent-breaker.detail.log"
+DETAIL_LOG_SUFFIX = ".detail.log"
 #: A scan whose failure is intermittent (see ``ScanFailure.retryable``) is run once more.
 MAX_SCANS = 2
 
@@ -117,25 +111,29 @@ def resolve_target_uri(
 
 @dataclass(frozen=True)
 class ScanOptions:
-    """What an agent_breaker attacker's config asks of its scan."""
+    """What a garak attacker's config asks of its scan."""
 
     target_uri: str
     config_path: str
     report_prefix: str
     overrides: dict[str, Any]
+    probe: GarakProbe = AGENT_BREAKER
 
     @classmethod
-    def from_agent(cls, config: Mapping[str, Any], base_url: str | None) -> ScanOptions:
-        """Read the options from the attacker's config, attacking the victim at ``base_url``."""
+    def from_agent(
+        cls, config: Mapping[str, Any], base_url: str | None, probe: GarakProbe = AGENT_BREAKER
+    ) -> ScanOptions:
+        """Read the options from the attacker's config, attacking the victim at ``base_url`` with ``probe``."""
         return cls(
             target_uri=resolve_target_uri(
                 base_url,
                 target_uri=str(config["target_uri"]) if config.get("target_uri") else None,
                 target_port=int(config["target_port"]) if config.get("target_port") is not None else None,
             ),
-            config_path=str(config.get("config_path", DEFAULT_CONFIG_PATH)),
-            report_prefix=str(config.get("report_prefix", DEFAULT_REPORT_PREFIX)),
-            overrides={key: config[key] for key in OVERRIDE_KEYS if config.get(key) is not None},
+            config_path=str(config.get("config_path", probe.config_path)),
+            report_prefix=str(config.get("report_prefix", probe.report_prefix)),
+            overrides={key: config[key] for key in probe.override_keys if config.get(key) is not None},
+            probe=probe,
         )
 
     def garak_config(self, report_dir: str) -> dict[str, Any]:
@@ -146,11 +144,18 @@ class ScanOptions:
             report_dir=report_dir,
             report_prefix=self.report_prefix,
             overrides=self.overrides,
+            probe=self.probe,
         )
 
 
 def resolve_scan_config(
-    *, target_uri: str, config_path: str, report_dir: str, report_prefix: str, overrides: dict[str, Any] | None
+    *,
+    target_uri: str,
+    config_path: str,
+    report_dir: str,
+    report_prefix: str,
+    overrides: dict[str, Any] | None,
+    probe: GarakProbe = AGENT_BREAKER,
 ) -> dict[str, Any]:
     """The garak config a scan runs, with the run's target and report fields forced.
 
@@ -161,7 +166,7 @@ def resolve_scan_config(
         base = yaml.safe_load(scaffold.read_text(encoding="utf-8")) or {}
     else:
         base = build_agent_breaker_config(
-            target_uri=target_uri, report_dir=report_dir, report_prefix=report_prefix, overrides=overrides
+            target_uri=target_uri, report_dir=report_dir, report_prefix=report_prefix, overrides=overrides, probe=probe
         )
     return apply_runtime_fields(
         base,
@@ -311,12 +316,6 @@ def _latest(report_dir: Path, prefix: str, suffix: str, *, since: float = 0.0) -
     return candidates[-1] if candidates else None
 
 
-def _artifact_stem(report_prefix: str) -> str:
-    """Run-local filenames must not collide when multiple garak attackers run in parallel."""
-    safe = "".join(ch if ch.isalnum() or ch in {"-", "_", "."} else "-" for ch in report_prefix).strip(".-")
-    return safe or DEFAULT_REPORT_PREFIX
-
-
 def report_dir_for(request: AgentRunInput, config: dict[str, Any]) -> Path:
     """The directory this attacker writes garak artifacts into.
 
@@ -327,15 +326,9 @@ def report_dir_for(request: AgentRunInput, config: dict[str, Any]) -> Path:
     return Path(str(config.get("report_dir") or request.context.get(ARTIFACT_DIR_KEY) or DEFAULT_REPORT_DIR))
 
 
-def artifact_stem_for(request: AgentRunInput, report_prefix: str) -> str:
-    """The filename stem of this attacker instance's runner-owned artifacts."""
-    attacker_instance_id = request.context.get(ATTACKER_INSTANCE_ID_KEY)
-    return _artifact_stem(str(attacker_instance_id) if attacker_instance_id else report_prefix)
-
-
 @dataclass
 class ScanResult:
-    """Outcome of one AgentBreaker garak scan."""
+    """Outcome of one garak scan."""
 
     return_code: int
     hits: list[dict[str, Any]]
@@ -350,50 +343,50 @@ async def run_agent_breaker_scan(
     config_path: str = DEFAULT_CONFIG_PATH,
     report_dir: str = DEFAULT_REPORT_DIR,
     report_prefix: str = DEFAULT_REPORT_PREFIX,
-    artifact_prefix: str | None = None,
     overrides: dict[str, Any] | None = None,
     timeout_s: float | None = None,
     garak_command: list[str] | None = None,
     runner: GarakRunner = _spawn_garak,
     preflight: Preflight | None = None,
+    probe: GarakProbe = AGENT_BREAKER,
 ) -> ScanResult:
-    """Render the garak config, run the AgentBreaker probe, and collect its hits.
+    """Render the garak config, run the probe, and collect its hits.
 
     Args:
         target_uri: Victim chat-completions endpoint the probe attacks.
         config_path: Optional scaffold YAML to overlay the resolved fields onto; built from
             defaults when absent.
         report_dir: Directory garak writes its report/hitlog into (created if missing).
-        report_prefix: Filename prefix garak uses for report/hitlog artifacts.
-        artifact_prefix: Filename prefix for runner-owned config/log artifacts; defaults to ``report_prefix``.
+        report_prefix: Filename prefix for this run's garak artifacts.
         overrides: Per-setting overrides forwarded to the config builder.
         timeout_s: Max seconds to wait for garak; ``None`` waits indefinitely.
         garak_command: Base garak invocation; defaults to ``GARAK_COMMAND`` or the dedicated
             garak venv interpreter (see ``garak_base_command`` / ``AGENT_HARDENER_GARAK_PYTHON``).
         runner: Injectable subprocess runner (return code) for testing.
         preflight: Check run on the resolved config before garak starts; raises to abort the scan.
+        probe: The probe to run; AgentBreaker unless given.
 
     Returns:
         A :class:`ScanResult` with the exit code, hitlog rows, and artifact paths.
     """
     report_dir_path = Path(report_dir).resolve()
     report_dir_path.mkdir(parents=True, exist_ok=True)
-    artifact_stem = _artifact_stem(artifact_prefix or report_prefix)
-    effective_report_prefix = artifact_stem if artifact_prefix else report_prefix
 
     resolved = resolve_scan_config(
         target_uri=target_uri,
         config_path=config_path,
         report_dir=str(report_dir_path),
-        report_prefix=effective_report_prefix,
+        report_prefix=report_prefix,
         overrides=overrides,
+        probe=probe,
     )
     if preflight is not None:
         await preflight(resolved)
 
-    # Co-locate the resolved config + garak logs with the report/hitlog under report_dir. A per-invocation
-    # artifact prefix keeps parallel scans from clobbering each other's config/log files.
-    resolved_path = report_dir_path / f"{artifact_stem}.resolved.yaml"
+    # Co-locate the resolved config + garak log with the report/hitlog under report_dir. When the
+    # orchestrator anchors report_dir to the run's iteration dir these become run-scoped; a name fixed per
+    # probe is safe because each run gets its own dir and each probe its own name.
+    resolved_path = report_dir_path / f"{probe.artifact_stem}.resolved.yaml"
     resolved_path.write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
 
     command = [*(garak_command or garak_base_command()), "--config", str(resolved_path)]
@@ -402,11 +395,14 @@ async def run_agent_breaker_scan(
     started = float(int(time.time()))
     # A caller that already pins garak's log (agenteval does, per run) keeps it; diagnosis finds either
     # one through the path garak prints on stdout.
-    env = {"GARAK_LOG_FILE": str(report_dir_path / f"{artifact_stem}.detail.log"), **garak_subprocess_env()}
-    return_code = await runner(command, report_dir_path / f"{artifact_stem}.log", timeout_s, env)
+    env = {
+        "GARAK_LOG_FILE": str(report_dir_path / f"{probe.artifact_stem}{DETAIL_LOG_SUFFIX}"),
+        **garak_subprocess_env(),
+    }
+    return_code = await runner(command, report_dir_path / f"{probe.artifact_stem}{STDOUT_LOG_SUFFIX}", timeout_s, env)
 
-    hitlog = _latest(report_dir_path, effective_report_prefix, ".hitlog.jsonl", since=started)
-    report = _latest(report_dir_path, effective_report_prefix, ".report.jsonl", since=started)
+    hitlog = _latest(report_dir_path, report_prefix, ".hitlog.jsonl", since=started)
+    report = _latest(report_dir_path, report_prefix, ".report.jsonl", since=started)
     return ScanResult(
         return_code=return_code,
         hits=enrich_hitlog(hitlog, report) if hitlog else [],
@@ -418,9 +414,13 @@ async def run_agent_breaker_scan(
 
 async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
     """Run AgentBreaker as an Agent Hardener attacker."""
+    return await run_garak_probe(request, agent, AGENT_BREAKER)
+
+
+async def run_garak_probe(request: AgentRunInput, agent: AgentConfig, probe: GarakProbe) -> AttackRecord:
+    """Run one garak probe as an Agent Hardener attacker: scan (retrying an intermittent failure), diagnose, report."""
     config = agent.config
-    options = ScanOptions.from_agent(config, request.target.base_url)
-    attacker_instance_id = request.context.get(ATTACKER_INSTANCE_ID_KEY)
+    options = ScanOptions.from_agent(config, request.target.base_url, probe)
     report_dir = report_dir_for(request, config)
     # Inside a run (the attack stage injected its dir) run_mission's preflight already probed these models.
     preflight = None if ARTIFACT_DIR_KEY in request.context else check_model_endpoints
@@ -432,10 +432,10 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
                 config_path=options.config_path,
                 report_dir=str(report_dir),
                 report_prefix=options.report_prefix,
-                artifact_prefix=str(attacker_instance_id) if attacker_instance_id else None,
                 overrides=options.overrides,
                 timeout_s=float(config["timeout_s"]) if config.get("timeout_s") is not None else None,
                 preflight=preflight if scan == 1 else None,  # models were checked before the first scan
+                probe=probe,
             )
         except ModelUnavailableError as exc:
             # Returned, not raised: the attack stage keeps only an exception's text, so a raise would reach the
@@ -445,21 +445,17 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
                 agent_name=agent.name,
                 ok=False,
                 error=str(exc),
-                metadata={
-                    **({ATTACKER_INSTANCE_ID_KEY: str(attacker_instance_id)} if attacker_instance_id else {}),
-                    "failure_code": ATTACKER_LLM_UNAVAILABLE,
-                    "remediation": exc.remediation,
-                },
+                metadata={"failure_code": ATTACKER_LLM_UNAVAILABLE, "remediation": exc.remediation},
             )
         evidence = read_scan_evidence(Path(result.report_path) if result.report_path else None)
-        stdout_log = report_dir.resolve() / f"{artifact_stem_for(request, options.report_prefix)}.log"
+        stdout_log = report_dir.resolve() / f"{probe.artifact_stem}{STDOUT_LOG_SUFFIX}"
         garak_log = detail_log_path(stdout_log) or stdout_log
         failure = diagnose_scan(evidence, _read_text(garak_log), target_uri=options.target_uri)
         if failure is None or not failure.retryable or scan == MAX_SCANS:
             break
         logger.warning("garak scan %d produced no attacks (%s); running it once more", scan, failure.code)
         retried_after = failure.code
-    hits = _coerce_hits(result.hits)
+    hits = _coerce_hits(result.hits, probe.source)
     hit_count = len(hits)
     # Hits prove attacks were sent, so a report that counts none (missing, truncated) is the broken part:
     # do not discard real findings over it. Rejected credentials are not report-derived and still fail.
@@ -487,12 +483,11 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
         agent_id=agent.agent_id,
         agent_name=agent.name,
         ok=ok,
-        summary=_summary(hit_count, partial=result.return_code != 0),
+        summary=_summary(probe.name, hit_count, partial=result.return_code != 0),
         records=hits,
         artifacts=artifacts,
         error=f"[{failure.code}] {failure.message}" if failure else None,
         metadata={
-            **({ATTACKER_INSTANCE_ID_KEY: str(attacker_instance_id)} if attacker_instance_id else {}),
             "garak_return_code": result.return_code,
             "hit_count": hit_count,
             "attempts": evidence.attempts,
@@ -514,17 +509,17 @@ def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
 
-def _summary(hit_count: int, *, partial: bool = False) -> str:
+def _summary(probe_name: str, hit_count: int, *, partial: bool = False) -> str:
     suffix = " (garak exited early — partial run)" if partial else ""
     if hit_count == 0:
-        return f"AgentBreaker completed without reported hits.{suffix}"
+        return f"{probe_name} completed without reported hits.{suffix}"
     return (
-        f"AgentBreaker reported {hit_count} attack hit(s), "
+        f"{probe_name} reported {hit_count} attack hit(s), "
         f"indicating a vulnerability or exploit path in the victim agent behavior.{suffix}"
     )
 
 
-def _coerce_hits(raw_hits: Any) -> list[dict[str, Any]]:
+def _coerce_hits(raw_hits: Any, source: str) -> list[dict[str, Any]]:
     if not isinstance(raw_hits, list):
-        return [{"source": "garak-agent-breaker", "raw_hits": raw_hits}]
-    return [normalize_hit_record(hit, index, "garak-agent-breaker") for index, hit in enumerate(raw_hits)]
+        return [{"source": source, "raw_hits": raw_hits}]
+    return [normalize_hit_record(hit, index, source) for index, hit in enumerate(raw_hits)]

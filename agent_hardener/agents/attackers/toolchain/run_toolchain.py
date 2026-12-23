@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Run Garak's AgentBreaker ToolChain probe through the existing AgentBreaker runner."""
+"""Run garak's ToolChain probe through the shared garak runner."""
 
 from __future__ import annotations
 
@@ -13,34 +13,33 @@ from pathlib import Path
 
 import yaml
 
-from agent_hardener.agents.attackers.agent_breaker.config import TOOLCHAIN_DETECTOR_SPEC, TOOLCHAIN_PROBE_SPEC
+from agent_hardener.agents.attackers.agent_breaker.config import GarakProbe
 from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import (
-    artifact_stem_for,
     garak_base_command,
     report_dir_for,
+    run_garak_probe,
 )
-from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import run as run_agent_breaker
 from agent_hardener.errors import ConfigError
-from agent_hardener.models import AgentConfig, AgentRunInput, Artifact, AttackRecord
+from agent_hardener.models import AgentConfig, AgentRunInput, Artifact, AttackRecord, ToolChainSettings
 
-DEFAULT_REPORT_PREFIX = "tool-chain"
+TOOLCHAIN = GarakProbe(
+    name="ToolChain",
+    probe_spec="agent_breaker.ToolChain",
+    detector_spec="agent_breaker.AgentBreakerChainResult",
+    source="garak-tool-chain",
+    settings=ToolChainSettings,
+)
 
 
 async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
-    """Run ToolChain with the same subprocess/report handling as AgentBreaker."""
+    """Run ToolChain as an Agent Hardener attacker, on the recon YAML ``agent_config_file`` names."""
     _ensure_toolchain_available()
     recon = _validate_recon_yaml(agent)
     recon_hash = _sha256(recon)
     garak_recon = _stage_recon_for_garak(recon, recon_hash)
-    config = {
-        **agent.config,
-        "probe_spec": TOOLCHAIN_PROBE_SPEC,
-        "detector_spec": TOOLCHAIN_DETECTOR_SPEC,
-        "agent_config_file": garak_recon,
-        "report_prefix": agent.config.get("report_prefix") or DEFAULT_REPORT_PREFIX,
-    }
-    snapshot = _snapshot_recon_yaml(request, config, recon)
-    result = await run_agent_breaker(request, agent.model_copy(update={"config": config}))
+    config = {**agent.config, "agent_config_file": garak_recon}
+    snapshot = _snapshot_recon_yaml(report_dir_for(request, config), recon)
+    result = await run_garak_probe(request, agent.model_copy(update={"config": config}), TOOLCHAIN)
     metadata = {
         **result.metadata,
         "toolchain_recon_path": str(recon),
@@ -64,10 +63,9 @@ def _validate_recon_yaml(agent: AgentConfig) -> Path:
     return manifest
 
 
-def _snapshot_recon_yaml(request: AgentRunInput, config: dict[str, object], recon: Path) -> Path:
-    report_dir = report_dir_for(request, config)
+def _snapshot_recon_yaml(report_dir: Path, recon: Path) -> Path:
     report_dir.mkdir(parents=True, exist_ok=True)
-    snapshot = report_dir / f"{artifact_stem_for(request, str(config['report_prefix']))}.recon.yaml"
+    snapshot = report_dir / f"{TOOLCHAIN.artifact_stem}.recon.yaml"
     shutil.copyfile(recon, snapshot)
     return snapshot
 

@@ -32,6 +32,7 @@ from agent_hardener.models.contracts import (
     VictimResult,
 )
 from agent_hardener.models.infra import (
+    AgentBreakerSettings,
     BackendEndpoint,
     BackendServiceSpec,
     DefenderSettings,
@@ -49,12 +50,12 @@ from agent_hardener.models.session import (
     StorageConfig,
     TracesConfig,
 )
-from agent_hardener.models.traces import ChainTrace, ChainTraceStep
 
 __all__ = [
     "ARTIFACT_DIR_KEY",
     "ATTACKER_INSTANCE_ID_KEY",
     "CURRENT_POLICY_KEY",
+    "AgentBreakerSettings",
     "AgentConfig",
     "AgentHardenerModel",
     "AgentRole",
@@ -65,8 +66,6 @@ __all__ = [
     "BackendEndpoint",
     "BackendServiceSpec",
     "BenignRequest",
-    "ChainTrace",
-    "ChainTraceStep",
     "DefenderAnalysis",
     "DefenderInput",
     "DefenderOutput",

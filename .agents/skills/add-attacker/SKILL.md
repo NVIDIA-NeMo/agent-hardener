@@ -134,10 +134,14 @@ Each hit becomes its own `AttackRecord` named `preloaded-<name>-<index>`.
 
 ## Step 6: Changing the garak attacker
 
-- Settings live in `GarakSettings` (`agent_hardener/models/infra.py`). Every field maps one-to-one to
-  a key the attacker reads, so a new field reaches `agent.config` without extra plumbing. Model fields
-  also read `GARAK_<FIELD>` env vars (resolution in
+- Settings live in `agent_hardener/models/infra.py`: `GarakSettings` holds what every garak attacker
+  shares, and `AgentBreakerSettings` (manifest `garak:`) and `ToolChainSettings` (manifest `toolchain:`)
+  add each probe's own parameters. Every field maps one-to-one to a key the attacker reads, so a new
+  field reaches `agent.config` without extra plumbing, and a field a subclass adds is written into that
+  probe's garak config. Fields also read `GARAK_<FIELD>` env vars (resolution in
   `agent_hardener/agents/attackers/agent_breaker/config.py`).
+- Another garak probe is a `GarakProbe` (same `config.py`) plus a thin adapter that calls
+  `run_garak_probe` (`run_agent_breaker.py`) with it; `agent_hardener/agents/attackers/toolchain` is one.
 - `agent-hardener init` writes an editable `garak-scan.yaml`; each run overlays only the target URI and
   reporting keys on it.
 - To test a garak fork: `just garak-dev ../garak` installs it editable into the garak venv.

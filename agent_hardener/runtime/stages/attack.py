@@ -86,32 +86,28 @@ class AttackStage:
                 count=len(preloaded_attacks),
                 record_count=sum(len(attack.records) for attack in preloaded_attacks),
             )
-        # Hand file-producing attackers their round-scoped output dir plus a concrete invocation id.
-        base_context = {**self.invoker.request_context(), ARTIFACT_DIR_KEY: str(store.round_artifact_dir(GARAK))}
-        request = AgentRunInput(round_id=recorder.round_id, target=self.config.target, context=base_context)
-        live_attackers = list(
-            zip(self.config.attackers, _live_attacker_instance_ids(self.config.attackers), strict=True)
+        # Hand file-producing attackers (e.g. the garak agent breaker) their ready round-scoped output dir.
+        request = AgentRunInput(
+            round_id=recorder.round_id,
+            target=self.config.target,
+            context={**self.invoker.request_context(), ARTIFACT_DIR_KEY: str(store.round_artifact_dir(GARAK))},
         )
         phase_started_at = perf_counter()
         recorder.emit(EventType.PHASE_STARTED, phase="attackers", count=len(self.config.attackers))
         results = await gather_limited_ordered(
-            live_attackers,
+            self.config.attackers,
             len(self.config.attackers) or 1,
-            lambda item: self.invoker.run_agent(
-                item[0],
-                request.model_copy(update={"context": {**base_context, ATTACKER_INSTANCE_ID_KEY: item[1]}}),
-                "attackers",
-                recorder.mission_id,
-                recorder.logger,
-                recorder.events,
+            lambda agent: self.invoker.run_agent(
+                agent, request, "attackers", recorder.mission_id, recorder.logger, recorder.events
             ),
             return_exceptions=True,
         )
-        outputs = [
-            *preloaded_attacks,
-            *collect_outputs(results, self.config.attackers, request, AttackRecord, recorder.logger),
-        ]
-        outputs = _with_attacker_instance_ids(outputs)
+        outputs = _with_attacker_instance_ids(
+            [
+                *preloaded_attacks,
+                *collect_outputs(results, self.config.attackers, request, AttackRecord, recorder.logger),
+            ]
+        )
         phase_duration = perf_counter() - phase_started_at
         recorder.emit(
             EventType.PHASE_COMPLETED,
@@ -137,7 +133,7 @@ class AttackStage:
         # Attackers run once for the round; their component files live at the round dir.
         live_outputs = outputs[len(outputs) - len(self.config.attackers) :]
         for agent, output in zip(self.config.attackers, live_outputs, strict=False):
-            store.write_component(store.round_dir, "attacker", _attacker_component_name(agent, output), output)
+            store.write_component(store.round_dir, "attacker", agent.name, output)
 
         # A live attacker that failed (e.g. timed out) leaves no valid attack corpus — surface it as a
         # hard error rather than a spurious "0 hits". Artifacts above are already written for post-mortem.
@@ -177,37 +173,19 @@ def raise_on_attacker_failure(attackers: list[Any], live_outputs: list[AttackRec
 
 
 def _with_attacker_instance_ids(outputs: list[AttackRecord]) -> list[AttackRecord]:
-    """Stamp every attacker output with a stable per-round instance id for reporting and attribution."""
+    """Stamp each attack with an id unique in the round: ``<preloaded|live>:<attacker>:<n>``.
+
+    An attack loaded from a recording keeps the id it was recorded with.
+    """
     counts: dict[str, int] = {}
-    enriched: list[AttackRecord] = []
+    stamped: list[AttackRecord] = []
     for output in outputs:
-        metadata = dict(output.metadata)
-        if metadata.get("attacker_instance_id"):
-            enriched.append(output)
+        if output.metadata.get(ATTACKER_INSTANCE_ID_KEY):
+            stamped.append(output)
             continue
-        source = "preloaded" if metadata.get("preloaded") else "live"
-        base = output.agent_id or output.agent_name
-        key = f"{source}:{base}"
+        key = f"{'preloaded' if output.metadata.get('preloaded') else 'live'}:{output.agent_id or output.agent_name}"
         index = counts.get(key, 0)
         counts[key] = index + 1
-        metadata["attacker_instance_id"] = f"{key}:{index}"
-        enriched.append(output.model_copy(update={"metadata": metadata}))
-    return enriched
-
-
-def _live_attacker_instance_ids(attackers: list[Any]) -> list[str]:
-    """Return stable per-round ids before launch so artifacts cannot collide."""
-    counts: dict[str, int] = {}
-    instance_ids: list[str] = []
-    for agent in attackers:
-        base = agent.agent_id or agent.name
-        key = f"live:{base}"
-        index = counts.get(key, 0)
-        counts[key] = index + 1
-        instance_ids.append(f"{key}:{index}")
-    return instance_ids
-
-
-def _attacker_component_name(agent: Any, output: AttackRecord) -> str:
-    """Persist duplicate attacker types separately by naming snapshots with their invocation id."""
-    return str(output.metadata.get(ATTACKER_INSTANCE_ID_KEY) or agent.name)
+        metadata = {**output.metadata, ATTACKER_INSTANCE_ID_KEY: f"{key}:{index}"}
+        stamped.append(output.model_copy(update={"metadata": metadata}))
+    return stamped

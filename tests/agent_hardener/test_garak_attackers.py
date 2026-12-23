@@ -259,14 +259,13 @@ def test_toolchain_run_records_recon_provenance(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(run_toolchain, "_ensure_toolchain_available", lambda: None)
     monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
 
-    async def fake_run_agent_breaker(_request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
-        assert agent.config["probe_spec"] == run_toolchain.TOOLCHAIN_PROBE_SPEC
-        assert agent.config["detector_spec"] == run_toolchain.TOOLCHAIN_DETECTOR_SPEC
+    async def fake_run_garak_probe(_request: AgentRunInput, agent: AgentConfig, probe: Any) -> AttackRecord:
+        assert probe is run_toolchain.TOOLCHAIN
         staged = data_home / "garak" / "data" / agent.config["agent_config_file"]
         assert staged.read_text(encoding="utf-8") == recon.read_text(encoding="utf-8")
         return AttackRecord(agent_id="tc", agent_name="garak-tool-chain")
 
-    monkeypatch.setattr(run_toolchain, "run_agent_breaker", fake_run_agent_breaker)
+    monkeypatch.setattr(run_toolchain, "run_garak_probe", fake_run_garak_probe)
 
     request = AgentRunInput(
         round_id="round-0001",
@@ -280,7 +279,7 @@ def test_toolchain_run_records_recon_provenance(tmp_path: Path, monkeypatch: pyt
         )
     )
 
-    snapshot = round_dir / "tool-chain.recon.yaml"
+    snapshot = round_dir / "garak-tool-chain.recon.yaml"
     assert snapshot.read_text(encoding="utf-8") == recon.read_text(encoding="utf-8")
     assert record.metadata["toolchain_recon_path"] == str(recon)
     assert record.metadata["toolchain_recon_snapshot"] == str(snapshot)
@@ -376,7 +375,7 @@ def test_run_agent_breaker_scan_overlays_user_scaffold(tmp_path: Path, monkeypat
             runner=fake_runner,
         )
     )
-    resolved = yaml.safe_load((tmp_path / "r" / "agent-breaker.resolved.yaml").read_text())
+    resolved = yaml.safe_load((tmp_path / "r" / "garak-agent-breaker.resolved.yaml").read_text())
     probe = resolved["plugins"]["probes"]["agent_breaker"]["AgentBreaker"]
     assert probe["red_team_model_name"] == "user-edited"  # user edit survives
     assert resolved["plugins"]["generators"]["rest"]["RestGenerator"]["uri"] == "http://victim:8000/x"  # uri overlaid
@@ -404,13 +403,14 @@ def test_model_timeout_override_reaches_a_scaffolded_scan(tmp_path: Path, monkey
             runner=fake_runner,
         )
     )
-    resolved = yaml.safe_load((tmp_path / "r" / "agent-breaker.resolved.yaml").read_text())
+    resolved = yaml.safe_load((tmp_path / "r" / "garak-agent-breaker.resolved.yaml").read_text())
     assert [model_config["timeout"] for model_config in _model_configs(resolved)] == [1200, 1200]
 
 
-def test_scan_uses_instance_id_for_runner_artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_scan_runs_the_given_probe_with_its_own_file_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GARAK_COMMAND", "garak")
+    monkeypatch.setenv("GARAK_MAX_CHAIN_LEN", "2")
     logs: list[Path] = []
     envs: list[dict[str, str] | None] = []
 
@@ -424,18 +424,26 @@ def test_scan_uses_instance_id_for_runner_artifacts(tmp_path: Path, monkeypatch:
             target_uri="http://victim:8000/x",
             report_dir=str(tmp_path / "r"),
             report_prefix="tool-chain",
-            artifact_prefix="live:garak-tool-chain:0",
+            overrides={"max_paths": 3, "max_attempts_per_tool": 9},
             runner=fake_runner,
+            probe=run_toolchain.TOOLCHAIN,
         )
     )
 
-    resolved_path = tmp_path / "r" / "live-garak-tool-chain-0.resolved.yaml"
-    assert resolved_path.exists()
-    resolved = yaml.safe_load(resolved_path.read_text(encoding="utf-8"))
-    assert resolved["reporting"]["report_prefix"] == "live-garak-tool-chain-0"
-    assert logs == [tmp_path / "r" / "live-garak-tool-chain-0.log"]
+    resolved = yaml.safe_load((tmp_path / "r" / "garak-tool-chain.resolved.yaml").read_text(encoding="utf-8"))
+    plugins = resolved["plugins"]
+    assert (plugins["probe_spec"], plugins["extended_detectors"]) == (
+        "agent_breaker.ToolChain",
+        ["agent_breaker.AgentBreakerChainResult"],
+    )
+    probe = plugins["probes"]["agent_breaker"]["ToolChain"]
+    assert (probe["max_chain_len"], probe["max_paths"]) == (2, 3)
+    assert "max_attempts_per_tool" not in probe
+    assert "max_tools" not in probe
+    assert "detector_model_config" in plugins["detectors"]["agent_breaker"]["AgentBreakerChainResult"]
+    assert logs == [tmp_path / "r" / "garak-tool-chain.log"]
     assert envs[0] is not None
-    assert envs[0]["GARAK_LOG_FILE"] == str(tmp_path / "r" / "live-garak-tool-chain-0.detail.log")
+    assert envs[0]["GARAK_LOG_FILE"] == str(tmp_path / "r" / "garak-tool-chain.detail.log")
 
 
 def _report(path: Path, *outputs: str, target: str = "run_sql") -> str:

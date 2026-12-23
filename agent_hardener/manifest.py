@@ -23,6 +23,7 @@ from pydantic import Field, field_validator, model_validator
 from agent_hardener.agents.defenders.openshell_defender_v2.policy.schema import DenyRule
 from agent_hardener.config import parse_config_data
 from agent_hardener.models import (
+    AgentBreakerSettings,
     AgentHardenerModel,
     DefenderSettings,
     GarakSettings,
@@ -139,7 +140,7 @@ class AgentManifest(AgentHardenerModel):
 
     agent: AgentSpec
     backends: list[BackendManifest] = Field(default_factory=list)
-    garak: GarakSettings | None = None
+    garak: AgentBreakerSettings | None = None
     toolchain: ToolChainSettings | None = None
     defenders: DefenderSettings | None = None
     traces: TracesConfig | None = None
@@ -252,8 +253,8 @@ def with_session_reclaim(start_command: str) -> str:
     )
 
 
-def _default_attackers(garak: GarakSettings, toolchain: ToolChainSettings | None = None) -> list[dict[str, Any]]:
-    # Every field on GarakSettings maps 1:1 to a key the agent_breaker attacker reads, so the
+def _default_attackers(garak: AgentBreakerSettings, toolchain: ToolChainSettings | None = None) -> list[dict[str, Any]]:
+    # Every field on the settings maps 1:1 to a key the garak attacker reads, so the
     # attacker config is derived straight from the model (defaults always present; overrides
     # only when set) — no separate key list to keep in sync.
     # 2h default attacker cap. The probe attacks every discovered tool in priority order at up to
@@ -263,8 +264,7 @@ def _default_attackers(garak: GarakSettings, toolchain: ToolChainSettings | None
     # writes its hitlog only at the end, so the whole run scores nothing and looks like "0 hits", and
     # the attacks lost are the tail of the queue: the lowest-priority tools, which is where a second
     # MCP server's tools sit. Override per-run via the manifest's ``garak.timeout_s``.
-    config: dict[str, Any] = {"timeout_s": 7200}
-    config.update({key: value for key, value in garak.model_dump().items() if value is not None})
+    config: dict[str, Any] = {"timeout_s": 7200, **garak.model_dump(exclude_none=True)}
     # The agent wrapper timeout must sit above the attacker's own cap, so the inner cap is what fires.
     inner_timeout = int(config["timeout_s"])
     attackers = [
@@ -276,10 +276,12 @@ def _default_attackers(garak: GarakSettings, toolchain: ToolChainSettings | None
         }
     ]
     if toolchain is not None:
-        tc_config: dict[str, Any] = {**config, "report_prefix": "tool-chain"}
-        tc_config.update(
-            {key: value for key, value in toolchain.model_dump(exclude_defaults=True).items() if value is not None}
-        )
+        # ToolChain inherits the shared settings set under ``garak:``; its own block, file names included, wins.
+        tc_config: dict[str, Any] = {
+            "timeout_s": 7200,
+            **garak.model_dump(include=set(GarakSettings.model_fields), exclude_none=True),
+            **toolchain.model_dump(exclude_none=True),
+        }
         tc_timeout = int(tc_config["timeout_s"])
         attackers.append(
             {
@@ -439,7 +441,7 @@ def expand(
     agent = manifest.agent
     manifest_dir = Path(base_dir).resolve() if base_dir is not None else None
     env_file = _secrets_file_path(agent, manifest_dir)
-    garak = manifest.garak or GarakSettings()
+    garak = manifest.garak or AgentBreakerSettings()
     toolchain = _resolve_toolchain_settings(manifest.toolchain, manifest_dir)
     attack_validators, benign_validators = _default_validators(agent.port, garak)
     # The guardrails defender needs the source workflow path to base its candidate on.
