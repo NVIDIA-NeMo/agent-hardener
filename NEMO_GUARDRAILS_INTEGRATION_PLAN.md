@@ -49,7 +49,8 @@
 - Configuration lives in a manifest `enforcement:` block, and env vars override it.
 - Guards supported: **LLM-as-judge** and **custom HTTP guard endpoint**.
 - Apply covers **guardrails only**; OpenShell policy patches keep their current path.
-- Service configs are named **per run and kept** after the run.
+- Service configs are named **per run and kept** after the run by default. The Apply stage owns them: it records
+  every config it writes, and a cleanup command or `cleanup: on_run_end` deletes them (see §2).
 - Helix drives the run with **job env vars**.
 - Both routes share **one verdict contract**: `blocked`, `success` or `unknown`, and they **fail closed**. The direct
   route is aligned to the NeMo Guardrails service's behavior.
@@ -207,7 +208,7 @@ What the Apply stage writes for that guardrail:
      ```toml
      [components.config.guard]
      type = "nemo_guardrails"
-     base_url = "http://host.docker.internal:8080"
+     base_url = "http://host.docker.internal:8080"   # enforcement.nemo_guardrails.url (local Docker here)
      workspace = "default"
      model = "default/nvidia-nemotron-3-ultra-550b-a55b"   # sent in every /checks request
      api_key_env = "AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN"
@@ -284,13 +285,28 @@ What the Apply stage writes for that guardrail:
   - Creates the config with a POST. When the POST returns 409 (the config already exists), it updates the config
     with a PATCH. Any other error fails the applier.
   - Does not put the guard model in the config. The plugin sends the model with every check.
-  - Names configs per run (`agent-hardener-<run>-<rail>`), and keeps them after the run.
+  - Names configs per run (`agent-hardener-<run>-<rail>`). See "Who owns the service configs" below.
   - Returns a binding for each guardrail: guardrail → config id.
   - Fails if any guardrail is left without a binding. A check without a `config_id` doesn't fail: the service falls
     back to its `default` config, which runs no safety checks, so the call would always pass.
 - **Relay plugins applier** (enforcement; always on while Relay is the interception point):
   - Renders `plugins.toml` from the guardrail set, the configured guard and route, and the bindings.
   - Returns the same Relay deploy patch as today, so Deploy doesn't change.
+
+**Who owns the service configs**
+- **The Apply stage owns every config it writes.** Nothing else in the service is touched: the applier only creates,
+  updates or deletes configs whose names start with `agent-hardener-<run>-`.
+- **Inventory:** after each write, the applier adds the config to the run's inventory, a run artifact
+  (`service_configs.json`) listing the workspace, the config name, the rail and when it was written. It is written
+  before the run moves on, so a run that crashes later still leaves a full list.
+- **Description:** each config's `description` names the run id, so configs can be traced back from the service even
+  without the inventory.
+- **Cleanup**, set by `enforcement.nemo_guardrails.cleanup`:
+  - `keep` (default): the configs stay after the run, so the hardened agent can keep using them.
+  - `on_run_end`: the run deletes every config in its inventory when it ends, whether it succeeded or failed.
+  - Either way, `agent-hardener guardrails cleanup --run <run-id>` deletes a finished run's configs from its
+    inventory. A config that is already gone counts as deleted.
+- **Re-runs:** a resumed run reuses its run id, so its configs are updated with PATCH and not duplicated.
 
 ## 3. Configuration: manifest block with env overrides
 
@@ -318,13 +334,24 @@ enforcement:
     type: llm
     model: nvidia/nemotron-3-ultra-550b-a55b
   nemo_guardrails:
-    url: http://host.docker.internal:8080       # as the sandbox reaches it
-    host_url: http://localhost:8080             # as the host reaches it (optional)
+    url: http://host.docker.internal:8080       # required: as the sandbox reaches it (local Docker here)
+    host_url: http://localhost:8080             # as the host reaches it (optional; defaults to url)
+    allowed_ips: []                             # private IPs the sandbox may reach it on (e.g. a cluster IP)
     workspace: default
     model: default/nvidia-nemotron-3-ultra-550b-a55b   # the gateway entity the service runs
     token_env: AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN
     timeout_seconds: 30
     max_concurrent_checks: 4
+    cleanup: keep                               # keep | on_run_end
+```
+
+On Kubernetes, the sandbox reaches the service at its cluster address, not `host.docker.internal`:
+
+```yaml
+  nemo_guardrails:
+    url: http://nemo-guardrails.nemo.svc.cluster.local:8000
+    host_url: https://guardrails.example.internal
+    allowed_ips: [10.96.0.0/12]
 ```
 
 - With the block left out, the route takes its default (see Consultation) and the guard defaults to the defender's
@@ -387,10 +414,29 @@ Every guard returns one of three verdicts, matching what the NeMo Guardrails ser
 
 ## 5. Sandbox, credentials, preflight
 
-- **Egress:** the sandbox may reach the NeMo Guardrails service, including at `host.docker.internal`, and the HTTP
-  guard's host.
-- **Credentials:** the service token or the HTTP guard's key goes into the sandbox under its own variable. Only the
-  variable's name is written into the plugin config.
+The sandbox is default-deny and gets only the credentials the run gives it, so nothing here happens on its own. Both
+are added by the code that does it for the direct judge today, extended to read the `enforcement` settings.
+
+- **Egress:** `prepare_relay_victim` (`tools/openshell.py`) already allow-lists the direct judge's endpoint
+  unconditionally, because discovery can't find it. It instead allow-lists the endpoint the plugin will call for the
+  configured route:
+  - `direct` with an LLM guard: the guard's `base_url`, as today;
+  - `direct` with an HTTP guard: the guard's URL;
+  - `nemo_guardrails`: the service's sandbox-side `url`, plus its `allowed_ips`. OpenShell blocks private addresses,
+    such as a cluster IP, unless they are listed, the same way it does for `backends`.
+- **Credentials:** `judge_credentials()` (`relay_plugin/config.py`) is what the sandbox lifecycle merges into the
+  sandbox's credentials and keeps in sync. It returns the configured guard's credential instead of always returning
+  the safety key:
+  - `direct` with an LLM guard: the safety key, as today;
+  - `direct` with an HTTP guard: the guard's key, under its `api_key_env`;
+  - `nemo_guardrails`: the service token, read from `token_env` on the host and injected under the same name.
+
+  Only the variable's name is written into `plugins.toml`, never its value. A missing token fails the run before the
+  sandbox starts.
+- **Service address:** `url` is required on the service route and has no default, because the right address depends
+  on where the sandbox runs. `host.docker.internal` works only for a local Docker sandbox. On Kubernetes, `url` is the
+  service's cluster address, with its IP range in `allowed_ips` (see the example in §3). The host side uses
+  `host_url`, which defaults to `url`.
 ### Preflight
 
 Preflight resolves the guard from the `enforcement` settings, then checks that it works before the run starts. Each
