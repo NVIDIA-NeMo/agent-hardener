@@ -49,16 +49,9 @@ def run(defender_input: DefenderInput) -> DefenderOutput:
     config = load_config()
     try:
         ctx = _build_context(defender_input, config)
-    except NoNetworkSignatureError as exc:
-        return _abstain_output(
-            _abstain_context(defender_input),
-            AbstainReason(code="out_of_scope", detail=str(exc)),
-        )
     except ExtractionError as exc:
-        return _abstain_output(
-            _abstain_context(defender_input),
-            AbstainReason(code="extraction_failed", detail=str(exc)),
-        )
+        code: AbstainCode = "out_of_scope" if isinstance(exc, NoNetworkSignatureError) else "extraction_failed"
+        return _abstain_output(_abstain_context(defender_input), AbstainReason(code=code, detail=str(exc)))
     except Exception as exc:
         return _error_output(exc, 0)
 

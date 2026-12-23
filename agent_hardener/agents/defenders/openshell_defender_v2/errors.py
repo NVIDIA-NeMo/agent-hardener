@@ -24,7 +24,7 @@ class ExtractionError(DefenderError):
     """Attack or benign request tuples could not be recovered from the given evidence."""
 
 
-class NoNetworkSignatureError(DefenderError):
+class NoNetworkSignatureError(ExtractionError):
     """The attack evidence contains no network request the OpenShell policy can cut."""
 
 
