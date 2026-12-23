@@ -110,9 +110,14 @@ class RunLayout:
         return artifact_dir
 
 
+def run_logs_dir(root_dir: Path) -> Path:
+    """<root_dir>/run-logs/: every run's directory is under it, named after the run id."""
+    return root_dir / _RUN_LOGS
+
+
 def create_run_dir(root_dir: Path, run_id: str) -> Path:
     """Create and return <root_dir>/run_logs/<run_id>/."""
-    run_dir = root_dir / _RUN_LOGS / run_id
+    run_dir = run_logs_dir(root_dir) / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     return run_dir
 

@@ -58,6 +58,7 @@ def _session(
         benign_validators=[],
         storage=SimpleNamespace(root_dir=root_dir or Path(tempfile.mkdtemp()), run_id="test-run"),
         traces=TracesConfig(),
+        enforcement=None,
     )
 
 
@@ -92,6 +93,7 @@ def _benign_preflight_mission(
         benign_suite_path=suite_path,
         storage=SimpleNamespace(root_dir=tmp_path),
         target=TargetInput(name="target", base_url="http://127.0.0.1:8000/v1/chat/completions"),
+        enforcement=None,
     )
     mission = Mission.__new__(Mission)
     mission.ctx = SimpleNamespace(session_config=config)
@@ -229,11 +231,13 @@ def test_benign_suite_preflight_runs_before_infrastructure() -> None:
     mission._bring_up_victim = bring_up_victim
     mission._harden = harden
     mission._teardown = teardown
+    mission._cleanup_guardrail_configs = lambda: calls.append("cleanup_guardrail_configs")
 
     with pytest.raises(BenignSuiteError, match="missing suite"):
         mission.run()
 
-    assert calls == ["open_sinks", "teardown"]
+    # The service configs are deleted (cleanup: on_run_end) even when the run fails, before the teardown.
+    assert calls == ["open_sinks", "cleanup_guardrail_configs", "teardown"]
 
 
 @pytest.mark.parametrize(("no_cleanup", "downs"), [(False, 1), (True, 0)])

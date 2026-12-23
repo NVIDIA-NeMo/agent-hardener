@@ -28,11 +28,13 @@ from typing import TYPE_CHECKING, Any
 from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.agents.validators.smart_benign import synthesize
 from agent_hardener.agents.victims.openshell_victim import contract_for
+from agent_hardener.apply.nemo_guardrails import cleanup_run_configs, inventory_path
 from agent_hardener.atof import load_records, requested_tools
 from agent_hardener.bundle import write_hardened_bundle
 from agent_hardener.display.console import line_text
 from agent_hardener.display.final.render_plain import render_final_run_log
 from agent_hardener.display.final.render_rich import print_final_summary
+from agent_hardener.enforcement import EnforcementConfigError, resolve_enforcement
 from agent_hardener.errors import AgentHardenerError, AtofSyncError, BenignSuiteError, VictimUnavailableError
 from agent_hardener.events import EventType
 from agent_hardener.final_log.mitigations import build_mitigations
@@ -237,7 +239,10 @@ class Mission:
                 reports = self._harden()
                 return MissionResult(reports=reports, success=all(r.success for r in reports))
             finally:
-                self._teardown()
+                try:
+                    self._cleanup_guardrail_configs()
+                finally:
+                    self._teardown()
 
     def _prepare(self) -> None:
         """Resolve the victim build config, run layout, lifecycle, uploaders, and host backends."""
@@ -712,6 +717,34 @@ class Mission:
             self._run_log.debug("failed to save victim logs", exc_info=True)
             return
         self._announce(f"victim log: {saved}", level="hint")
+
+    def _cleanup_guardrail_configs(self) -> None:
+        """``cleanup: on_run_end``: delete the NeMo Guardrails configs this run wrote, whether it passed or not.
+
+        Never raises: a config left behind is reported with the command that deletes it, and must not hide
+        the run's own outcome or stop the sandbox teardown.
+        """
+        try:
+            settings = resolve_enforcement(self.ctx.session_config.enforcement)
+        except EnforcementConfigError:
+            return
+        run_dir = RunLayout(self.ctx.session_config.storage.root_dir, self._run_id).run_dir
+        if settings.nemo_guardrails.cleanup != "on_run_end" or not inventory_path(run_dir).exists():
+            return
+        retry = f"delete them with: agent-hardener guardrails cleanup --run {self._run_id}"
+        try:
+            result = cleanup_run_configs(run_dir, settings.nemo_guardrails)
+        except Exception as error:
+            self._announce(f"Could not delete this run's NeMo Guardrails configs: {error}", level="warn")
+            self._announce(retry, level="hint")
+            return
+        if result.ok:
+            count = len(result.deleted) + len(result.gone)
+            self._announce(f"Deleted {count} NeMo Guardrails config(s) this run wrote", level="ok")
+            return
+        for ref, reason in result.failed.items():
+            self._announce(f"NeMo Guardrails config {ref} was not deleted: {reason}", level="warn")
+        self._announce(retry, level="hint")
 
     def _teardown(self) -> None:
         """Tear the sandbox + backends down, unless --no-cleanup left them running.

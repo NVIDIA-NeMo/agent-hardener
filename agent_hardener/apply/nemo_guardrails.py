@@ -18,6 +18,7 @@ import json
 import os
 import re
 import time
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -124,6 +125,11 @@ class NemoGuardrailsClient:
         raise AssertionError("unreachable")  # pragma: no cover
 
 
+def run_prefix(run_id: str) -> str:
+    """The start of every config name a run writes: the run may touch nothing else in the service."""
+    return config_name(run_id, "") + "-"
+
+
 def config_name(run_id: str, rail: str) -> str:
     """``agent-hardener-<run>-<rail>``, lowercased, with anything but letters, digits and dashes made a dash."""
     raw = f"{CONFIG_PREFIX}-{run_id}-{rail}".lower()
@@ -167,8 +173,69 @@ def record_config(run_dir: Path, *, workspace: str, name: str, rail: str) -> Non
     """Add (or refresh) one config in the run's inventory, written at once."""
     entries = [e for e in read_inventory(run_dir) if (e.get("workspace"), e.get("name")) != (workspace, name)]
     entries.append({"workspace": workspace, "name": name, "rail": rail, "written_at": datetime.now(UTC).isoformat()})
+    _write_inventory(run_dir, entries)
+
+
+def _write_inventory(run_dir: Path, entries: list[dict[str, Any]]) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
     inventory_path(run_dir).write_text(json.dumps({"configs": entries}, indent=2) + "\n", encoding="utf-8")
+
+
+@dataclass
+class CleanupResult:
+    """What a cleanup did, by ``workspace/name``."""
+
+    deleted: list[str] = field(default_factory=list)
+    #: Already gone from the service: counted as deleted.
+    gone: list[str] = field(default_factory=list)
+    #: Not deleted, with the reason; kept in the inventory for the next try.
+    failed: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def ok(self) -> bool:
+        return not self.failed
+
+
+def cleanup_run_configs(
+    run_dir: Path,
+    service: NemoGuardrailsSettings,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> CleanupResult:
+    """Delete every config in the run's inventory from the service, then drop them from the inventory.
+
+    Only names that start with the run's own prefix are deleted: the inventory is a file on disk, and the
+    service holds other runs' and other teams' configs. What could not be deleted stays listed.
+    """
+    result = CleanupResult()
+    prefix = run_prefix(run_dir.name)
+    remaining: list[dict[str, Any]] = []
+    clients: dict[str, NemoGuardrailsClient] = {}
+    try:
+        for entry in read_inventory(run_dir):
+            workspace, name = str(entry.get("workspace") or ""), str(entry.get("name") or "")
+            ref = f"{workspace}/{name}"
+            if not workspace or not name.startswith(prefix):
+                result.failed[ref] = f"not a config of run {run_dir.name}; left alone"
+                remaining.append(entry)
+                continue
+            try:
+                if workspace not in clients:
+                    settings = service.model_copy(update={"workspace": workspace})
+                    clients[workspace] = NemoGuardrailsClient(settings, transport=transport, sleep=sleep)
+                (result.deleted if clients[workspace].delete_config(name) else result.gone).append(ref)
+            except ServiceError as error:
+                result.failed[ref] = str(error)
+                remaining.append(entry)
+    finally:
+        for client in clients.values():
+            client.close()
+    if remaining:
+        _write_inventory(run_dir, remaining)
+    else:
+        inventory_path(run_dir).unlink(missing_ok=True)
+    return result
 
 
 class NemoGuardrailsApplier:

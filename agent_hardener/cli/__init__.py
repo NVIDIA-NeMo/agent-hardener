@@ -18,9 +18,21 @@ from __future__ import annotations
 import sys
 
 from agent_hardener.cli._app import app
-from agent_hardener.cli import run, synth_benign, serve, lifecycle, setup, preflight, init, inspect, skills
+from agent_hardener.cli import run, synth_benign, serve, lifecycle, setup, preflight, init, inspect, skills, guardrails
 
-__all__ = ["app", "init", "inspect", "lifecycle", "main", "run", "serve", "setup", "skills", "synth_benign"]
+__all__ = [
+    "app",
+    "guardrails",
+    "init",
+    "inspect",
+    "lifecycle",
+    "main",
+    "run",
+    "serve",
+    "setup",
+    "skills",
+    "synth_benign",
+]
 
 
 def main(argv: list[str] | None = None) -> None:
