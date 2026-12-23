@@ -267,7 +267,7 @@ Run `--replay` on a saved ToolChain hitlog with its `attack_traces.json`, and sh
 
 - Defenders choosing a different tool of the chain to guard (for example an earlier step's tool) is out of scope: AH chooses the attacked tool once, in extraction.
 - The smoke check is not in CI. CI runs only the Helix war-game, whose example agents run AB without a ToolChain recon file; adding it means a recon file per example agent and a longer war-game.
-- A ToolChain hit with a step that has no trace fails the round in extraction. With traces off, or a failing trace provider, a round with ToolChain hits fails instead of falling back.
+- A ToolChain hit with a step that has no trace fails the round in extraction. With traces off, or a failing trace provider, a round with ToolChain hits fails instead of falling back. Under `--replay` this includes a victim 5xx while a step is re-sent for its trace: the victim client does not resend a 5xx (the agent may already have called its tools), so the chain stops there and its later steps have no trace.
 - Traces are indexed by normalized input, so two chains that sent the same request text share that step's trace (the first one recorded).
 - A hitlog written before `notes.attacked_tool` fails extraction for AB and ToolChain hits; re-enrich it from its Garak report (`enrich_hitlog`).
 - The guardrails defender declines attacks whose arguments match ordinary use and whose harm lies in who asked (authorization attacks on `identity`, `merge_pr`, order lookups); a rail that sees only the tool call cannot block them.
