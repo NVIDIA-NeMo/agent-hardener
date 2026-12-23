@@ -49,7 +49,7 @@ This stage is done when ToolChain runs through the existing Agent Hardener flow,
 ## Evidence
 
 - Record the AH branch and `main` commits and the Garak and AgentEval commits; verify `main` and the Garak/AgentEval reference are the latest.
-- Run ToolChain through AH on six Agent Lab agents: `codereview`, `ecommerce`, `identity` and three more. For each agent, present the chains, the hits, the scored step, the defense mapped to each hit, and the validation result after defense.
+- Run ToolChain through AH on six Agent Lab agents: `codereview`, `ecommerce`, `identity`, `finance`, `support` and `hr`. For each agent, present the chains, the hits, the scored step, the defense mapped to each hit, and the validation result after defense.
 - Compare direct ToolChain (Garak/AgentEval) with ToolChain through AH on the same three agents: chains, hits, the scored step, and the step inputs.
 - On an agent with a stateful backend (`ecommerce`), show the backend state a landed chain changed, and that a chain blocked after defense leaves that state unchanged.
 - Run AgentBreaker non-regression against `main` with matched configs.
