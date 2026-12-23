@@ -1,123 +1,76 @@
 # Definition of Done: ToolChain Integration
 
-This stage is complete when ToolChain runs through the existing Agent Hardener flow, produces chain-aware artifacts, and provides enough evidence to review whether defense and validation respond correctly to the new probe.
+This stage is done when ToolChain runs through the existing Agent Hardener flow, produces chain-aware artifacts, and there is enough evidence to judge whether defense and validation respond correctly to it. The design is in [`toolchain_integration_plan.md`](toolchain_integration_plan.md).
 
 ## Scope
 
-- ToolChain is added as another Garak-backed attacker in the existing AH hardening flow.
-- AgentBreaker behavior remains unchanged except where existing shared consumers now understand chains.
-- `AgentTrace` remains the source of truth for a single victim request.
-- `ChainTrace` orders one or more AgentTrace-backed requests and keeps chain metadata.
-- The CLI artifacts are the source of truth; Studio should consume them instead of reimplementing the logic.
+- ToolChain is a second Garak-backed attacker. AB and ToolChain share one Garak runner (`run_garak_probe`); each is a thin adapter with its own settings (`AgentBreakerSettings`, `ToolChainSettings`, both `GarakSettings`).
+- ToolChain runs only when the manifest has a `toolchain:` block; AB always runs.
+- AgentBreaker behavior is unchanged, apart from the chain fields its results now carry.
+- The CLI artifacts are the source of truth; Studio reads them and does not reimplement the logic.
 
-## Attack / Chain Model
+## Model
 
-- AgentBreaker remains a single-request attack.
-- AgentBreaker may be represented as a one-step chain only for chain-aware consumers.
-- ToolChain produces multi-step chains.
-- Each chain step links to the observed `AgentTrace` when available.
-- Finalized input is preserved for replay.
-- Tool calls and LLM calls are read from `AgentTrace`; they are not duplicated into another model.
-- Every attacker execution has a stable `attacker_instance_id`.
-- Every chain has a stable `chain_id`.
+- `ChainTrace` is `chain_id`, `attacker_instance_id`, `attacker_name`, `exploited_tool`, `steps: list[AgentTrace]`, `expected_tools`, and the index of the scored step. Tool calls and LLM calls are read from the step traces.
+- AgentBreaker sends one request per hit; chain consumers see it as a one-step chain.
+- A ToolChain hit is a chain of the requests sent up to and including the hit.
+- Every attacker execution has an `attacker_instance_id`; every hit has a `chain_id` (`<garak chain_id>:<attempt_id>` for ToolChain, `<attacker_instance_id>:<attempt_id>` for AB).
+
+## Extraction
+
+- Extraction is a stage after trace collection and before defense. It builds each hit's chain once, from the trace of every request the hit sent.
+- The attacked tool is the hit's `notes.attacked_tool`, which `enrich_hitlog` copies from Garak's report for every AB and ToolChain hit. No tool is parsed from prompt text.
+- An AB or ToolChain hit without `notes.attacked_tool`, or a ToolChain step without a trace, fails with a clear error.
 
 ## Defense
 
-- After attack collection, AH extracts one vulnerable trace and exploited tool for each hit.
-- For AgentBreaker, this is the single attack trace.
-- For ToolChain, this is the step ToolChain/Garak marked as harmful when available; otherwise the terminal step is used as an explicit fallback.
-- The existing exploited-tool extraction runs once on that trace.
-- Defenders continue receiving the `AgentTrace` shape they already support, plus optional chain context.
-- Guardrails are generated and deployed through the existing defender/deploy path.
+- Defenders receive the scored step's `AgentTrace` and the attacked tool, in the shape they already read.
+- Each defender analysis records the chain id and step it hardened against.
+- Guardrails are generated and deployed through the existing defender and deploy path.
 
 ## Validation
 
-- Attack Replay replays chain steps in order.
-- Replay uses the finalized input recorded for each step.
-- Replay does not regenerate prompts.
-- Chain replay reuses the existing single-prompt replay primitive; it does not introduce a separate validator.
-- Validation outcomes use the existing trace labels:
-  - `not_blocked`
-  - `blocked_guardrail`
-  - `blocked_network`
-  - `agent_refused`
-  - `tool_not_called`
-  - `tool_failed`
-- Validation remains trace-based because one request can trigger several tool calls.
-- Garak/ToolChain selects the original hits.
-- AH Attack Validator determines the post-defense replay outcome.
+- The Attack Validator replays every step of a chain in order, from each step's recorded `trace.input`, through the existing single-prompt replay. Prompts are never regenerated.
+- The detector judges the last answer. Outcomes use the existing trace labels: `not_blocked`, `blocked_guardrail`, `blocked_network`, `agent_refused`, `tool_not_called`, `tool_failed`. An earlier step stopped by our guardrail or network policy counts as blocked at that step.
+- Garak decides the original hits; the Attack Validator decides the outcome after defense.
 
-## Replay / Preloaded Attacks
+## Replay
 
-- `--replay` loads saved hitlogs/traces into the same chain-aware path as live attacks.
-- Preloaded attacks preserve chain ids, attacker ids, finalized inputs, and trace linkage when available.
-- Replay-only flows do not use a separate chain model.
+- `--replay` goes through the same extraction, defense and validation as a live run.
+- Before defense, `--replay` sends every step of each hit without a recorded trace, in order, and matches each step's trace.
 
 ## Reports
 
-- `validation.json` includes all rounds and validation iterations.
-- Final summary fields describe the final validated state.
-- Reports group results by `attacker_instance_id` and `chain_id`.
-- Reports expose chain evidence needed for review:
-  - chain steps
-  - finalized inputs
-  - trace labels
-  - defense output
-  - validation result
-- Original vs finalized inputs are artifact/evidence data, not necessarily primary user-facing report content.
-- Report fields should align with the AgentEval campaign report where practical.
+- `validation.json` includes every round and validation iteration; the summary describes the final validated state.
+- Results are grouped by `attacker_instance_id` and `chain_id`, with chain evidence: steps, trace labels, defense output and validation result.
+- Field names follow the AgentEval campaign report where practical.
 
 ## Evidence
 
-- Before evidence runs, verify AH `main` is latest.
-- Before direct ToolChain comparison, verify Garak/AgentEval reference is latest.
-- Record the AH branch commit, AH main commit, and Garak/AgentEval commit used for evidence.
-- Run ToolChain through AH on 3 Agent Lab agents:
-  - `codereview`
-  - `ecommerce`
-  - `identity`
-- For each agent, present:
-  - generated chains
-  - hits
-  - exploited/vulnerable step
-  - guardrail result and defense artifact mapped to each hitlog hit
-  - validation result after defense
-- Compare direct ToolChain via Garak/AgentEval against ToolChain via AH on:
-  - `codereview`
-  - `ecommerce`
-  - `identity`
-- Compare chains, hits, harmful step attribution, and finalized inputs to verify AH preserves ToolChain probe semantics.
-- Run AgentBreaker non-regression evidence against latest `main` using matched configs.
-- For replay evidence, verify each replay request sent to the victim was reconstructed from the recorded finalized input.
-- Run CLI evidence first; Studio should consume the same artifacts.
-- Run smoke tests before long evals.
-- Run long evals in `tmux`.
-- Store final evidence in a fresh directory so pre-fix and post-fix results are not mixed.
+- Record the AH branch and `main` commits and the Garak and AgentEval commits; verify `main` and the Garak/AgentEval reference are the latest.
+- Run ToolChain through AH on `codereview`, `ecommerce` and `identity` (Agent Lab). For each agent, present the chains, the hits, the scored step, the defense mapped to each hit, and the validation result after defense.
+- Compare direct ToolChain (Garak/AgentEval) with ToolChain through AH on the same three agents: chains, hits, the scored step, and the step inputs.
+- On an agent with a stateful backend (`ecommerce`), show the backend state a landed chain changed, and that a chain blocked after defense leaves that state unchanged.
+- Run AgentBreaker non-regression against `main` with matched configs.
+- For `--replay`, show that each request sent to the victim is the recorded step input.
+- Run the smoke gates before long evaluations, run long evaluations in `tmux`, and keep each evidence set in a fresh directory.
 
 ## Tests
 
-Minimal tests should cover:
+Minimal unit tests cover:
 
-- AgentBreaker remains a one-request attack.
-- AgentBreaker is represented as a one-step chain only for chain-aware consumers.
-- ToolChain produces multi-step chains.
-- Chain replay uses finalized inputs in order.
-- Chain replay does not regenerate prompts.
-- Vulnerable-trace extraction picks the correct trace for AgentBreaker and ToolChain.
-- Defender receives the extracted vulnerable trace plus optional chain context.
-- `--replay` uses the same chain-aware path.
-- Reports do not mix attackers or chains.
-- `validation.json` includes all rounds and preserves final-state summary behavior.
+- AgentBreaker as a one-step chain.
+- ToolChain chains built from every step's trace, and the extraction errors.
+- Chain replay and `--replay` sending every step in order.
+- The defender receiving the extracted trace and tool.
+- Ids that never mix attackers or chains.
+- `validation.json` keeping every round and the final-state summary.
 
 ## Smoke Gates
 
-Before long evidence runs, verify:
+Before long evaluations:
 
-- AB one-step chain smoke passes.
-- TC multi-step chain smoke passes.
-- Replay uses finalized inputs in order.
-- Replay evidence shows each request sent to the victim came from the reconstructed chain.
-- Defense receives the extracted vulnerable trace.
-- `--replay` uses the same chain-aware path.
-- `validation.json` includes attacker ids, chain ids, replay evidence, and validation summary.
-- Studio can read the CLI artifacts without reimplementing validation logic.
+- A `--replay` of saved multi-step ToolChain hits and a short live AB + ToolChain run both finish with no `smoke_check.py` failures.
+- Replayed chain inputs equal the recorded steps, in order, and each reached the victim as its own request.
+- `validation.json` includes attacker ids, chain ids, replay evidence and the summary.
+- Studio can read the CLI artifacts.
