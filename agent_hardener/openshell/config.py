@@ -112,6 +112,9 @@ class OpenShellConfig:
     command_timeout_s: float = DEFAULT_COMMAND_TIMEOUT_S
     cwd: Path | None = None
     relay_victim: RelayVictimSpec | None = None
+    #: The run's ``enforcement`` block as written (env overrides apply where it is resolved), so the
+    #: sandbox's egress and the guard's credential follow the configured route.
+    enforcement: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any]) -> OpenShellConfig:
@@ -148,6 +151,7 @@ class OpenShellConfig:
             command_timeout_s=float(data.get("command_timeout_s", DEFAULT_COMMAND_TIMEOUT_S)),
             cwd=cwd,
             relay_victim=relay_victim,
+            enforcement=dict(data.get("enforcement") or {}),
         )
 
 

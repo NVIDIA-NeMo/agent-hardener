@@ -12,6 +12,7 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from agent_hardener.models.agent import AgentConfig, TargetInput
 from agent_hardener.models.base import AgentHardenerModel, AgentRole
+from agent_hardener.models.enforcement import EnforcementSettings
 from agent_hardener.models.infra import GarakSettings, PreloadedAttackConfig, VictimControlConfig
 
 
@@ -85,6 +86,9 @@ class SessionConfig(AgentHardenerModel):
     victim: AgentConfig
     attack_validators: list[AgentConfig] = Field(default_factory=list)
     benign_validators: list[AgentConfig] = Field(default_factory=list)
+    #: How and where the defender's guardrails are enforced. Env variables override it at use time
+    #: (:func:`agent_hardener.enforcement.resolve_enforcement`).
+    enforcement: EnforcementSettings = Field(default_factory=EnforcementSettings)
 
     @field_validator("attackers")
     @classmethod
@@ -113,6 +117,19 @@ class SessionConfig(AgentHardenerModel):
     @classmethod
     def validate_benign_validators(cls, value: list[AgentConfig]) -> list[AgentConfig]:
         return _validate_agent_roles(value, "validator", "benign_validators")
+
+    @model_validator(mode="after")
+    def share_enforcement_with_sandbox(self) -> SessionConfig:
+        """Hand the ``enforcement`` block to the OpenShell victim control, which only sees its own config.
+
+        The sandbox's egress and credentials follow the configured route, and the code that sets them up
+        is given ``victim_control.config`` alone. One source of truth: an explicit value there is kept.
+        """
+        if self.victim_control.type == "openshell" and "enforcement" not in self.victim_control.config:
+            block = self.enforcement.model_dump(mode="json", exclude_unset=True)
+            if block:
+                self.victim_control.config["enforcement"] = block
+        return self
 
     @model_validator(mode="after")
     def validate_validator_kinds(self) -> SessionConfig:

@@ -25,6 +25,7 @@ from agent_hardener.config import parse_config_data
 from agent_hardener.models import (
     AgentHardenerModel,
     DefenderSettings,
+    EnforcementSettings,
     GarakSettings,
     RelayVictimSpec,
     SessionConfig,
@@ -139,6 +140,7 @@ class AgentManifest(AgentHardenerModel):
     garak: GarakSettings | None = None
     defenders: DefenderSettings | None = None
     traces: TracesConfig | None = None
+    enforcement: EnforcementSettings | None = None
     overrides: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -459,6 +461,8 @@ def expand(
         "attack_validators": attack_validators,
         "benign_validators": benign_validators,
     }
+    if manifest.enforcement is not None:
+        data["enforcement"] = manifest.enforcement.model_dump(mode="json", exclude_unset=True)
     _merge_overrides(data, manifest.overrides)
     return parse_config_data(data, base_dir=base_dir)
 

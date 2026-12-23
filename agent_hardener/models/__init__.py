@@ -30,6 +30,11 @@ from agent_hardener.models.contracts import (
     VictimControlResult,
     VictimResult,
 )
+from agent_hardener.models.enforcement import (
+    EnforcementSettings,
+    GuardSettings,
+    NemoGuardrailsSettings,
+)
 from agent_hardener.models.infra import (
     BackendEndpoint,
     BackendServiceSpec,
@@ -67,7 +72,10 @@ __all__ = [
     "DefenderSettings",
     "DefendersManagerInput",
     "DefendersManagerOutput",
+    "EnforcementSettings",
     "GarakSettings",
+    "GuardSettings",
+    "NemoGuardrailsSettings",
     "PreloadedAttackConfig",
     "RelayVictimSpec",
     "RoundIterationReport",
