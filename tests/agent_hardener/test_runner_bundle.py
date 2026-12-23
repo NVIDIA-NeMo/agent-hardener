@@ -53,6 +53,21 @@ def test_run_artifacts_are_written_as_indented_json(
     assert harness.read_artifact("validation.json") == {"attacks": []}
 
 
+def test_the_final_summary_runs_after_validation_json_is_written(
+    build_mission: BuildMission, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "build_validation", lambda _reports: {"attacks": []})
+    harness = build_mission(no_cleanup=True)
+    seen: list[bool] = []
+    monkeypatch.setattr(
+        runner, "print_final_summary", lambda *_a, **_k: seen.append((harness.run_dir / "validation.json").exists())
+    )
+
+    harness.run()
+
+    assert seen == [True]
+
+
 @pytest.mark.parametrize("payload", [None, {}, []], ids=["none", "empty-dict", "empty-list"])
 def test_falsy_run_artifacts_are_not_written(
     build_mission: BuildMission, monkeypatch: pytest.MonkeyPatch, payload: Any
