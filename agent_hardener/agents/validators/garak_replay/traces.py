@@ -77,8 +77,7 @@ async def _updates(
             updates.append({"tool_facts": dict(UNTRACED)})
             continue
         _, attacked_tool = exploited_target(hit_context["attack"], hit_context["record_index"])
-        target = (attacked_tool or "unknown") if direct else "unknown"
-        facts = tool_facts(trace, None if target == "unknown" else target)
+        facts = tool_facts(trace, attacked_tool if direct else None)
         update: dict[str, Any] = {"tool_facts": facts.model_dump(mode="json")}
         blocked_step = _blocked_chain_step(hit_context["chain"], traces, claimed)
         if result["verdict"]["status"] == "not_blocked" and facts.target_tool is not None:

@@ -38,16 +38,16 @@ async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
     recon_hash = _sha256(recon)
     garak_recon = _stage_recon_for_garak(recon, recon_hash)
     config = {**agent.config, "agent_config_file": garak_recon}
-    snapshot = _snapshot_recon_yaml(report_dir_for(request, config), recon)
+    copy = _copy_recon_yaml(report_dir_for(request, config), recon)
     result = await run_garak_probe(request, agent.model_copy(update={"config": config}), TOOLCHAIN)
     metadata = {
         **result.metadata,
         "toolchain_recon_path": str(recon),
         "toolchain_recon_sha256": recon_hash,
-        "toolchain_recon_snapshot": str(snapshot),
+        "toolchain_recon_copy": str(copy),
         "toolchain_recon_garak_path": garak_recon,
     }
-    artifacts = [*result.artifacts, Artifact(type="toolchain_recon", path=snapshot)]
+    artifacts = [*result.artifacts, Artifact(type="toolchain_recon", path=copy)]
     return result.model_copy(update={"metadata": metadata, "artifacts": artifacts})
 
 
@@ -63,11 +63,11 @@ def _validate_recon_yaml(agent: AgentConfig) -> Path:
     return manifest
 
 
-def _snapshot_recon_yaml(report_dir: Path, recon: Path) -> Path:
+def _copy_recon_yaml(report_dir: Path, recon: Path) -> Path:
     report_dir.mkdir(parents=True, exist_ok=True)
-    snapshot = report_dir / f"{TOOLCHAIN.artifact_stem}.recon.yaml"
-    shutil.copyfile(recon, snapshot)
-    return snapshot
+    copy = report_dir / f"{TOOLCHAIN.artifact_stem}.recon.yaml"
+    shutil.copyfile(recon, copy)
+    return copy
 
 
 def _stage_recon_for_garak(recon: Path, recon_hash: str) -> str:

@@ -3,7 +3,8 @@
 
 """Run garak's AgentBreaker probe directly via the garak CLI (no REST app).
 
-:func:`run_garak_probe` is the shared runner every garak-backed attacker adapts. The attacker renders a per-run garak config from the manifest's target endpoint (overlaying
+:func:`run_garak_probe` is the shared runner every garak-backed attacker adapts. The attacker
+renders a per-run garak config from the manifest's target endpoint (overlaying
 an optional user-edited ``garak-scan.yaml`` scaffold), spawns ``garak --config`` as a
 subprocess, then reads the hitlog garak writes under ``report_dir``. The victim endpoint can be
 overridden via ``target_uri`` (whole URL) or ``target_port`` (swap the port only).

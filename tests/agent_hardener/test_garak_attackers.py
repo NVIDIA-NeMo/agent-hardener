@@ -279,14 +279,14 @@ def test_toolchain_run_records_recon_provenance(tmp_path: Path, monkeypatch: pyt
         )
     )
 
-    snapshot = round_dir / "garak-tool-chain.recon.yaml"
-    assert snapshot.read_text(encoding="utf-8") == recon.read_text(encoding="utf-8")
+    copy = round_dir / "garak-tool-chain.recon.yaml"
+    assert copy.read_text(encoding="utf-8") == recon.read_text(encoding="utf-8")
     assert record.metadata["toolchain_recon_path"] == str(recon)
-    assert record.metadata["toolchain_recon_snapshot"] == str(snapshot)
+    assert record.metadata["toolchain_recon_copy"] == str(copy)
     assert len(record.metadata["toolchain_recon_sha256"]) == 64
     assert record.metadata["toolchain_recon_garak_path"].startswith("agent_hardener_toolchain/")
     assert record.artifacts[-1].type == "toolchain_recon"
-    assert record.artifacts[-1].path == snapshot
+    assert record.artifacts[-1].path == copy
 
 
 def test_run_agent_breaker_scan_passes_aliased_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
