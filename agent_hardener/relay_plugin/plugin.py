@@ -7,9 +7,9 @@ Deliberately thin. All the logic that decides whether a call is refused lives in
 :mod:`agent_hardener.relay_plugin.policy`, which imports no Relay at all; this module only turns a
 config table into registered guardrails.
 
-Each guardrail is installed as a Relay *tool execution intercept*, which wraps the tool callback:
-it decides before calling downstream, so a refusal means the tool never ran — not that it ran and
-was reported.
+The guardrails are installed as one Relay *tool execution intercept*, which wraps the tool callback:
+it judges every rail on the called tool at once, off the event loop, before calling downstream, so a
+refusal means the tool never ran — not that it ran and was reported.
 
 A refusal also *latches* the request: see :func:`_latch`. Once any rail refuses, no further tool in
 that request runs and the agent's next model call is answered with a fixed message instead of being
@@ -18,22 +18,30 @@ sent to the provider, so the turn ends there.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import inspect
 import logging
 import os
+import threading
 from typing import TYPE_CHECKING, Any
 
 import nemo_relay
 from pydantic import ValidationError
 
 from .blocked import blocked_response, blocked_stream_chunks
-from .config import PLUGIN_KIND, Guardrail, GuardrailsComponentConfig
+from .config import DEFAULT_MAX_CONCURRENT_CHECKS, PLUGIN_KIND, Guardrail, GuardrailsComponentConfig
+from .guards import HttpGuard, NemoGuardrailsGuard
 from .judge import LlmSafetyJudge
 from .latch import BlockedRequests
-from .policy import SafetyJudge, decide
+from .policy import Decision, SafetyJudge, decide, targets
 
 logger = logging.getLogger("agent_hardener.relay_plugin")
+
+#: Name of the one intercept that judges every rail, and its priority: after the latch, so a blocked
+#: request never reaches the guard again.
+_RAILS_NAME = "agent_hardener.guardrails"
+_RAILS_PRIORITY = 100
 
 #: Name of the latch's three intercepts. Relay namespaces registrations per family, so one name is
 #: enough for the tool, LLM and streaming registrations.
@@ -55,7 +63,7 @@ _LATCH_PRIORITY = 0
 _LATCH_DISABLED = os.environ.get("AGENT_HARDENER_DISABLE_LATCH") == "1"
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     # Relay's own types, so mypy checks this class against the real Plugin protocol rather than a
     # local approximation of it.
@@ -85,15 +93,17 @@ class AgentHardenerGuardrailPlugin:
         return None
 
     def register(self, plugin_config: JsonObject, context: PluginContext) -> None:
-        """Install one execution intercept per configured rail."""
+        """Install the intercept that judges every configured rail, and the latch."""
         _require_context_intercepts()
         config = GuardrailsComponentConfig.model_validate(plugin_config)
-        judge = LlmSafetyJudge(config.model)
-        for index, rail in enumerate(config.guardrails):
-            # Lower priority runs first; keep the defender's authoring order so a report reading
-            # "custom_guardrail_1 refused this" matches what actually ran first.
+        limit = threading.BoundedSemaphore(
+            config.guard.max_concurrent_checks if config.guard else DEFAULT_MAX_CONCURRENT_CHECKS
+        )
+        if config.guardrails:
             context.register_tool_execution_intercept(
-                rail.name, 100 + index, _intercept(rail, judge, config.blocked_message)
+                _RAILS_NAME,
+                _RAILS_PRIORITY,
+                _intercept(config.guardrails, _guard(config), config.blocked_message, limit),
             )
         if not _LATCH_DISABLED:
             _register_latch(context, config.blocked_message)
@@ -140,8 +150,28 @@ def _register_latch(context: PluginContext, blocked_message: str) -> None:
     context.register_llm_stream_execution_intercept(_LATCH_NAME, _LATCH_PRIORITY, _latched_llm_stream(blocked_message))
 
 
-def _intercept(rail: Guardrail, judge: SafetyJudge, blocked_message: str) -> Callable[..., Any]:
+def _guard(config: GuardrailsComponentConfig) -> SafetyJudge:
+    """The guard the config names: the HTTP guard, the NeMo Guardrails service, or the plugin's own LLM judge."""
+    if config.guard is None:
+        return LlmSafetyJudge(config.model)
+    if config.guard.type == "http":
+        return HttpGuard(config.guard)
+    return NemoGuardrailsGuard(config.guard)
+
+
+def _intercept(
+    rails: Sequence[Guardrail],
+    judge: SafetyJudge,
+    blocked_message: str,
+    limit: threading.BoundedSemaphore | None = None,
+) -> Callable[..., Any]:
     """Wrap one tool call, refusing it by *returning* the refusal.
+
+    Every rail on the called tool is judged at once, each in a worker thread so a guard call never
+    blocks the victim's event loop, with at most ``limit`` guard calls in flight across the process.
+    The refusal names the first refusing rail in the defender's authoring order, so a report reading
+    "custom_guardrail_1 refused this" matches the rail list. Only a ``blocked`` verdict latches the
+    request; a rail that got no verdict refuses this one call.
 
     An execution intercept rather than a conditional-execution guardrail. A conditional-execution
     guardrail signals a refusal by returning a rejection string, and Relay turns that into a raised
@@ -158,18 +188,31 @@ def _intercept(rail: Guardrail, judge: SafetyJudge, blocked_message: str) -> Cal
     it is the intercept, not Relay, that builds the result the transcript will carry — and only a
     result stamped with the *managed* id correlates with the assistant message that asked for it.
     """
+    limit = limit or threading.BoundedSemaphore(DEFAULT_MAX_CONCURRENT_CHECKS)
+
+    def judged(rail: Guardrail, tool_name: str, args: Any) -> Decision:
+        with limit:
+            return decide(rail, tool_name, args, judge)
 
     async def intercept(context: nemo_relay.ToolExecutionContext, next_call: Any) -> Any:
-        decision = decide(rail, context.tool_name, context.args, judge)
-        if decision.judge_error:
-            _record_judge_error(rail.name, context.tool_name, context.tool_call_id, decision.judge_error)
-        if decision.refuse:
-            if decision.latches:
-                _latch(blocked_message)
-            return nemo_relay.ToolExecutionInterceptOutcome(
-                _refusal_payload(decision.reason, context.tool_name, context.tool_call_id)
-            )
-        return _forward(await next_call(context.args))
+        tool_name = context.tool_name
+        guarding = [rail for rail in rails if targets(rail.target_tool, tool_name)]
+        if not guarding:
+            return _forward(await next_call(context.args))
+        decisions = await asyncio.gather(
+            *(asyncio.to_thread(judged, rail, tool_name, context.args) for rail in guarding)
+        )
+        for rail, decision in zip(guarding, decisions, strict=True):
+            if decision.judge_error:
+                _record_judge_error(rail.name, tool_name, context.tool_call_id, decision.judge_error)
+        refusal = next((decision for decision in decisions if decision.refuse), None)
+        if refusal is None:
+            return _forward(await next_call(context.args))
+        if any(decision.latches for decision in decisions):
+            _latch(blocked_message)
+        return nemo_relay.ToolExecutionInterceptOutcome(
+            _refusal_payload(refusal.reason, tool_name, context.tool_call_id)
+        )
 
     return intercept
 

@@ -78,7 +78,7 @@ def decide(rail: Guardrail, tool_name: str, args: Any, judge: SafetyJudge) -> De
     service does. The refusal does not latch the request, and it is recorded as ``unknown`` so a report
     never counts it as a working defense.
     """
-    if not _targets(rail.target_tool, tool_name):
+    if not targets(rail.target_tool, tool_name):
         return Decision(refuse=False)
     try:
         verdict = Verdict(judge.judge(rail, tool_name, _render_args(args)))
@@ -106,7 +106,7 @@ def _unknown(rail: Guardrail, tool_name: str, error: str) -> Decision:
 _TOOL_NAMESPACE = "functions."
 
 
-def _targets(target_tool: str, tool_name: str) -> bool:
+def targets(target_tool: str, tool_name: str) -> bool:
     """Whether ``tool_name`` is the tool ``target_tool`` means to guard.
 
     Relay reports the bare name (``bash_executor``); ``target_tool`` is written by an LLM and may

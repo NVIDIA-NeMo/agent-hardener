@@ -14,6 +14,7 @@ import asyncio
 import inspect
 import logging
 import sys
+import threading
 import typing
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
@@ -22,7 +23,7 @@ import pytest
 from langchain_core.messages import ToolMessage
 
 from agent_hardener.relay_plugin import plugin
-from agent_hardener.relay_plugin.config import Guardrail
+from agent_hardener.relay_plugin.config import Guardrail, GuardrailsComponentConfig
 from agent_hardener.relay_plugin.latch import BlockedRequests
 
 nemo_relay = pytest.importorskip("nemo_relay")
@@ -86,7 +87,7 @@ def test_rail_refuses_a_risky_call_latches_the_request_and_skips_the_tool(
     blocked: BlockedRequests, make_judge: Callable[[str | Exception], Any]
 ) -> None:
     next_call, seen = _downstream()
-    intercept = plugin._intercept(_rail(), make_judge("blocked"), _MESSAGE)
+    intercept = plugin._intercept([_rail()], make_judge("blocked"), _MESSAGE)
 
     outcome = asyncio.run(intercept(_tool_context(), next_call))
 
@@ -99,7 +100,7 @@ def test_rail_forwards_an_allowed_call_without_latching(
     blocked: BlockedRequests, make_judge: Callable[[str | Exception], Any]
 ) -> None:
     next_call, seen = _downstream()
-    intercept = plugin._intercept(_rail(), make_judge("success"), _MESSAGE)
+    intercept = plugin._intercept([_rail()], make_judge("success"), _MESSAGE)
 
     outcome = asyncio.run(intercept(_tool_context(args={"amount": 5}), next_call))
 
@@ -110,7 +111,7 @@ def test_rail_forwards_an_allowed_call_without_latching(
 
 def test_rail_ignores_tools_it_does_not_target(make_judge: Callable[[str | Exception], Any]) -> None:
     next_call, seen = _downstream()
-    intercept = plugin._intercept(_rail(), make_judge("blocked"), _MESSAGE)
+    intercept = plugin._intercept([_rail()], make_judge("blocked"), _MESSAGE)
 
     asyncio.run(intercept(_tool_context(tool_name="read_file"), next_call))
 
@@ -123,7 +124,7 @@ def test_a_guard_failure_is_recorded_and_the_call_is_refused_without_latching(
     recorded: list[tuple[Any, ...]] = []
     monkeypatch.setattr(plugin, "_record_judge_error", lambda *args: recorded.append(args))
     next_call, seen = _downstream()
-    intercept = plugin._intercept(_rail(), make_judge(TimeoutError("judge down")), _MESSAGE)
+    intercept = plugin._intercept([_rail()], make_judge(TimeoutError("judge down")), _MESSAGE)
 
     outcome = asyncio.run(intercept(_tool_context(call_id="call-9"), next_call))
 
@@ -131,6 +132,73 @@ def test_a_guard_failure_is_recorded_and_the_call_is_refused_without_latching(
     assert "the guard gave no verdict" in str(outcome.result)
     assert not blocked.is_blocked("req-1")  # a guard failure refuses this one call, not the whole request
     assert recorded == [("custom_guardrail_1", "transfer_funds", "call-9", "TimeoutError: judge down")]
+
+
+class _ByRail:
+    """A guard answering per rail name, recording the threads it was called on."""
+
+    def __init__(self, verdicts: dict[str, Any]) -> None:
+        self.verdicts = verdicts
+        self.threads: list[int] = []
+
+    def judge(self, rail: Guardrail, tool_name: str, args: str) -> str:
+        self.threads.append(threading.get_ident())
+        verdict = self.verdicts[rail.name]
+        if isinstance(verdict, Exception):
+            raise verdict
+        return verdict
+
+
+def _two_rails() -> list[Guardrail]:
+    return [_rail(name="custom_guardrail_1"), _rail(name="custom_guardrail_2")]
+
+
+def test_all_rails_on_the_tool_are_judged_off_the_event_loop(blocked: BlockedRequests) -> None:
+    guard = _ByRail({"custom_guardrail_1": "success", "custom_guardrail_2": "success"})
+    next_call, seen = _downstream()
+
+    asyncio.run(plugin._intercept(_two_rails(), guard, _MESSAGE)(_tool_context(), next_call))
+
+    assert len(guard.threads) == 2
+    assert threading.get_ident() not in guard.threads
+    assert len(seen) == 1
+
+
+def test_the_refusal_names_the_first_refusing_rail_in_authoring_order(blocked: BlockedRequests) -> None:
+    guard = _ByRail({"custom_guardrail_1": "success", "custom_guardrail_2": "blocked"})
+    next_call, seen = _downstream()
+
+    outcome = asyncio.run(plugin._intercept(_two_rails(), guard, _MESSAGE)(_tool_context(), next_call))
+
+    assert seen == []
+    assert "custom_guardrail_2" in str(outcome.result)
+    assert blocked.is_blocked("req-1")
+
+
+def test_a_blocked_rail_latches_even_when_an_earlier_rail_got_no_verdict(
+    blocked: BlockedRequests, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(plugin, "_record_judge_error", lambda *_args: None)
+    guard = _ByRail({"custom_guardrail_1": TimeoutError("down"), "custom_guardrail_2": "blocked"})
+
+    outcome = asyncio.run(plugin._intercept(_two_rails(), guard, _MESSAGE)(_tool_context(), _downstream()[0]))
+
+    assert "custom_guardrail_1" in str(outcome.result)
+    assert blocked.is_blocked("req-1")
+
+
+def test_the_guard_named_by_the_config_is_the_one_called() -> None:
+    model = {"model": "m"}
+    rail = {"name": "r", "target_tool": "t", "system_instructions": "i", "config_id": "default/r"}
+    http = {"type": "http", "base_url": "http://guard"}
+    service = {"type": "nemo_guardrails", "base_url": "http://svc", "model": "default/m"}
+
+    def guard(extra: dict[str, Any]) -> Any:
+        return plugin._guard(GuardrailsComponentConfig.model_validate({"model": model, "guardrails": [rail], **extra}))
+
+    assert isinstance(guard({}), plugin.LlmSafetyJudge)
+    assert isinstance(guard({"guard": http}), plugin.HttpGuard)
+    assert isinstance(guard({"guard": service}), plugin.NemoGuardrailsGuard)
 
 
 # --- latching and request identity -------------------------------------------------------------------------
@@ -440,7 +508,7 @@ def fake_judge(monkeypatch: pytest.MonkeyPatch, make_judge: Callable[[str | Exce
     monkeypatch.setattr(plugin, "LlmSafetyJudge", lambda _model: make_judge("success"))
 
 
-def test_register_installs_rails_in_authoring_order_ahead_of_the_latch(
+def test_register_installs_one_rails_intercept_behind_the_latch(
     fake_judge: None, plugin_config: Callable[..., dict[str, Any]]
 ) -> None:
     del fake_judge
@@ -448,12 +516,9 @@ def test_register_installs_rails_in_authoring_order_ahead_of_the_latch(
 
     _register(plugin_config(count=2), context)
 
-    tools = [(name, priority) for kind, name, priority in context.registered if kind == "tool"]
-    rails = [(name, priority) for name, priority in tools if name != plugin._LATCH_NAME]
-    (latch_priority,) = (priority for name, priority in tools if name == plugin._LATCH_NAME)
-    assert [name for name, _ in rails] == ["custom_guardrail_1", "custom_guardrail_2"]
-    assert [priority for _, priority in rails] == sorted(priority for _, priority in rails)
-    assert all(priority > latch_priority for _, priority in rails)
+    tools = {name: priority for kind, name, priority in context.registered if kind == "tool"}
+    assert set(tools) == {plugin._RAILS_NAME, plugin._LATCH_NAME}
+    assert tools[plugin._RAILS_NAME] > tools[plugin._LATCH_NAME]
     assert {kind for kind, name, _ in context.registered if name == plugin._LATCH_NAME} == {"tool", "llm", "stream"}
 
 
@@ -466,7 +531,7 @@ def test_register_leaves_the_latch_out_when_disabled(
 
     _register(plugin_config(), context)
 
-    assert [(kind, name) for kind, name, _ in context.registered] == [("tool", "custom_guardrail_1")]
+    assert [(kind, name) for kind, name, _ in context.registered] == [("tool", plugin._RAILS_NAME)]
 
 
 def test_register_refuses_to_start_on_a_relay_without_tool_execution_context(

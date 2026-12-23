@@ -14,7 +14,7 @@ import os
 import tomllib
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -103,6 +103,42 @@ class Guardrail(BaseModel):
     threshold: float = Field(default=DEFAULT_GUARDRAIL_THRESHOLD, ge=0.0, le=1.0)
     #: The attack that motivated this guardrail, so the run report and Studio can pair them.
     attack_id: str | None = None
+    #: The rail's stored config in the NeMo Guardrails service. Required when the guard is the service:
+    #: a check without one silently falls back to the service's default config, which runs no checks.
+    config_id: str | None = None
+
+
+#: How many guard calls one victim process runs at once, unless the ``guard`` table says otherwise.
+DEFAULT_MAX_CONCURRENT_CHECKS = 4
+
+
+class GuardEndpoint(BaseModel):
+    """The ``[components.config.guard]`` table: a guard other than the plugin's own LLM judge.
+
+    Absent for the LLM judge, which keeps today's ``model`` table alone, so a direct-route file is
+    unchanged and readers of it keep working.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["http", "nemo_guardrails"]
+    #: The HTTP guard's URL, or the NeMo Guardrails service as the sandbox reaches it.
+    base_url: str = Field(min_length=1)
+    #: Name of the env var holding the guard's key or service token, never the value itself.
+    api_key_env: str | None = None
+    #: The service's workspace (``nemo_guardrails`` only).
+    workspace: str = "default"
+    #: The gateway model entity the service runs the guard on, sent with every check (``nemo_guardrails`` only).
+    model: str | None = None
+    timeout_seconds: float = Field(default=30.0, gt=0)
+    max_concurrent_checks: int = Field(default=DEFAULT_MAX_CONCURRENT_CHECKS, ge=1)
+
+    @model_validator(mode="after")
+    def _service_needs_a_model(self) -> GuardEndpoint:
+        if self.type == "nemo_guardrails" and not self.model:
+            msg = "a nemo_guardrails guard needs the model the service runs the guard on"
+            raise ValueError(msg)
+        return self
 
 
 #: What the agent answers once a guardrail has refused. Deliberately generic: it is the only thing
@@ -123,6 +159,18 @@ class GuardrailsComponentConfig(BaseModel):
     #: (``agent_hardener.openshell.relay_victim.GUARDRAIL_PACKAGE``), so the defender that writes
     #: this key and the plugin that reads it are always the same version.
     blocked_message: str = Field(default=DEFAULT_BLOCKED_MESSAGE, min_length=1)
+    #: The guard to call instead of the ``model`` judge. Written only for the HTTP guard and the NeMo
+    #: Guardrails service; the ``model`` table stays on every route so it always names the judge model.
+    guard: GuardEndpoint | None = None
+
+    @model_validator(mode="after")
+    def _every_rail_is_bound_on_the_service_route(self) -> GuardrailsComponentConfig:
+        if self.guard is not None and self.guard.type == "nemo_guardrails":
+            unbound = [rail.name for rail in self.guardrails if not rail.config_id]
+            if unbound:
+                msg = f"guardrails without a NeMo Guardrails config_id: {', '.join(unbound)}"
+                raise ValueError(msg)
+        return self
 
 
 def configured_guardrails(document: dict[str, Any]) -> list[dict[str, Any]]:
