@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agent_hardener.errors import run_all_checks
+from agent_hardener.preflight.guard import preflight_guard
 from agent_hardener.preflight.host import preflight_host
 from agent_hardener.preflight.models import preflight_run_models
 
@@ -16,5 +17,9 @@ if TYPE_CHECKING:
 
 
 def preflight_run(session: SessionConfig, *, reuse: bool = False) -> None:
-    """Fail on every unusable host tool and every model that won't answer, all in one error."""
-    run_all_checks(lambda: preflight_host(session, reuse=reuse), lambda: preflight_run_models(session))
+    """Fail on every unusable host tool, model that won't answer and guard that gives no verdict, in one error."""
+    run_all_checks(
+        lambda: preflight_host(session, reuse=reuse),
+        lambda: preflight_run_models(session),
+        lambda: preflight_guard(session),
+    )

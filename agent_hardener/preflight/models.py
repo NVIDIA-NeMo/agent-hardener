@@ -5,8 +5,8 @@
 
 Each model is resolved by the code the run itself uses to pick it, so a model, endpoint or key set by env,
 by a manifest or by Helix's flags is checked as the run will use it: the analysis model from the env, the
-guardrail judge as the guardrails defender will write it, and garak's models from the attacker's resolved
-garak config.
+guardrail judge as the Apply stage will write it (on the direct route with an LLM guard), and garak's
+models from the attacker's resolved garak config. Other guards are checked by :mod:`.guard`.
 """
 
 from __future__ import annotations
@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING
 
 from agent_hardener.agents.attackers.agent_breaker.preflight import model_uses
 from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import DEFAULT_REPORT_DIR, ScanOptions
-from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer import planned_judge
+from agent_hardener.apply.appliers import planned_judge
+from agent_hardener.enforcement import EnforcementConfigError, resolve_enforcement
 from agent_hardener.manifest import AGENT_BREAKER_IMPLEMENTATION, GUARDRAILS_DEFENDER_IMPLEMENTATION
 from agent_hardener.model_check import ModelUse, analysis_model_use, require_answers, require_inference_key
 from agent_hardener.openshell.lifecycle import sandbox_credentials
@@ -39,7 +40,14 @@ def _judge_uses(session: SessionConfig) -> list[ModelUse]:
     defender = next((d for d in session.defenders if d.implementation == GUARDRAILS_DEFENDER_IMPLEMENTATION), None)
     if defender is None:
         return []
-    judge = planned_judge(session.target.agent_relay_plugins, defender.config.get("safety_llm"))
+    try:
+        settings = resolve_enforcement(session.enforcement)
+    except EnforcementConfigError:
+        return []  # the guard preflight reports it
+    if settings.route != "direct" or settings.guard.type != "llm":
+        return []  # the plugin calls no LLM itself; the guard preflight checks the guard it calls
+    safety_llm = defender.config.get("safety_llm")
+    judge = planned_judge(session.target.agent_relay_plugins, settings, str(safety_llm) if safety_llm else None)
     return [
         ModelUse(
             "guardrail judge",

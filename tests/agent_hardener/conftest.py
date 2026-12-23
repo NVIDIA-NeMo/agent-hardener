@@ -60,6 +60,12 @@ def _offline_host_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(preflight_run, "preflight_host", lambda _session, **_options: None)
 
 
+@pytest.fixture(autouse=True)
+def _offline_guard_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the pre-run guard check off the network: it sends the guard a real test call."""
+    monkeypatch.setattr(preflight_run, "preflight_guard", lambda _session: None)
+
+
 #: A one-token model check as sent: model, endpoint and key.
 ModelProbe = tuple[str, str, str | None]
 

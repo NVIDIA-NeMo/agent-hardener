@@ -220,6 +220,20 @@ class ApplyFailedError(AgentHardenerError):
     )
 
 
+class GuardUnavailableError(AgentHardenerError):
+    """Preflight found that the guard the guardrails will call cannot give verdicts.
+
+    Guardrails fail closed, so an unusable guard would refuse every guarded call; this stops the run
+    before the sandbox is built instead.
+    """
+
+    category = "guard_unavailable"
+    default_remediation = (
+        "Check the enforcement settings: the guard's URL and key, or for the NeMo Guardrails route the "
+        "service URL, its token, and that the guard model is served by the gateway."
+    )
+
+
 class GuardrailJudgeError(AgentHardenerError):
     """The guardrails' guard gave no verdict on most of the calls it should have judged.
 

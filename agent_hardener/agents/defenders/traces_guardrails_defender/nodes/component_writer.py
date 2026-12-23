@@ -20,15 +20,7 @@ from agent_hardener.apply.guardrail_set import (
     guardrail_set_path,
     render_guardrail_set,
 )
-from agent_hardener.llm import default_model
 from agent_hardener.models import DefenderOutput
-from agent_hardener.relay_plugin.config import (
-    PLUGIN_KIND,
-    JudgeModel,
-    judge_api_key_env,
-    judge_endpoint,
-    read_plugins_document,
-)
 
 from ..schemas import Outcome
 from ..state import DefenderState  # noqa: TC001 - LangGraph reads node annotations at runtime
@@ -99,30 +91,3 @@ def append_guardrail(
         seed_plugins=relay_plugins,
     )
 
-
-def planned_judge(relay_plugins: Path | None, safety_llm: str | None) -> JudgeModel:
-    """The judge the victim will call: the one already in ``relay_plugins``, else the one a rail would write."""
-    return JudgeModel.model_validate(_component_config(read_plugins_document(relay_plugins), safety_llm)["model"])
-
-
-def _component_config(document: dict[str, Any], judge_model: str | None) -> dict[str, Any]:
-    components = document.setdefault("components", [])
-    for entry in components:
-        if isinstance(entry, dict) and entry.get("kind") == PLUGIN_KIND:
-            config: dict[str, Any] = entry.setdefault("config", {})
-            config.setdefault("model", _judge_model(judge_model))
-            return config
-    fresh: dict[str, Any] = {"model": _judge_model(judge_model)}
-    components.append({"kind": PLUGIN_KIND, "enabled": True, "config": fresh})
-    return fresh
-
-
-def _judge_model(model: str | None) -> dict[str, Any]:
-    # Only the variable name of the key is written: this file is uploaded into the victim image.
-    return {
-        "provider": "nvidia",
-        "api_key_env": judge_api_key_env(),
-        # The sandbox allow-list and the judge both read judge_endpoint(), so they cannot disagree.
-        "model": model or default_model(),
-        "base_url": judge_endpoint(),
-    }

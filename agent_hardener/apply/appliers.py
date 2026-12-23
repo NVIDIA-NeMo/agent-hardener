@@ -24,6 +24,7 @@ from agent_hardener.enforcement import guard_model
 from agent_hardener.relay_plugin.config import (
     PLUGIN_KIND,
     GuardrailsComponentConfig,
+    JudgeModel,
     judge_api_key_env,
     judge_endpoint,
     read_plugins_document,
@@ -145,7 +146,7 @@ def render_relay_plugins(request: ApplyInput) -> str:
     current = component.get("config")
     existing: dict[str, Any] = current if isinstance(current, dict) else {}
     config: dict[str, Any] = {
-        "model": _judge_model(request, existing.get("model")),
+        "model": judge_model_table(request.settings, request.safety_llm, existing.get("model")),
         "guardrails": [_rail_entry(rail, request) for rail in request.guardrail_set.rails],
         "blocked_message": request.guardrail_set.blocked_message,
     }
@@ -166,13 +167,21 @@ def _guardrail_component(document: dict[str, Any]) -> dict[str, Any]:
     return fresh
 
 
-def _judge_model(request: ApplyInput, existing: Any) -> dict[str, Any]:
+def planned_judge(relay_plugins: Path | None, settings: EnforcementSettings, safety_llm: str | None) -> JudgeModel:
+    """The LLM judge the victim will call, as the Apply stage will write it: what preflight probes."""
+    component = _guardrail_component(read_plugins_document(relay_plugins))
+    config = component.get("config")
+    existing = config.get("model") if isinstance(config, dict) else None
+    return JudgeModel.model_validate(judge_model_table(settings, safety_llm, existing))
+
+
+def judge_model_table(settings: EnforcementSettings, safety_llm: str | None, existing: Any) -> dict[str, Any]:
     """The ``model`` table: an explicit ``enforcement.guard`` wins, else the file's own, else ``safety_llm``.
 
     Keeping the file's own table when nothing overrides it is what the defender did before the Apply
     stage: an operator's hand-edited judge survives the run.
     """
-    guard = request.settings.guard
+    guard = settings.guard
     explicit = guard.type == "llm" and (guard.model or guard.base_url or guard.api_key_env)
     if isinstance(existing, dict) and existing.get("model") and not explicit:
         return dict(existing)
@@ -181,7 +190,7 @@ def _judge_model(request: ApplyInput, existing: Any) -> dict[str, Any]:
     return {
         "provider": "nvidia",
         "api_key_env": (llm.api_key_env if llm else None) or judge_api_key_env(),
-        "model": guard_model(request.settings, request.safety_llm),
+        "model": guard_model(settings, safety_llm),
         # The sandbox allow-list and the judge both read judge_endpoint(), so they cannot disagree.
         "base_url": (llm.base_url if llm else None) or judge_endpoint(),
     }

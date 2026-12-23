@@ -110,8 +110,11 @@ class LlmSafetyJudge:
     module-scope import there fails the whole registration, not just the judge.
     """
 
-    def __init__(self, config: JudgeModel) -> None:
+    def __init__(self, config: JudgeModel, *, api_key: str | None = None, max_retries: int = JUDGE_MAX_RETRIES) -> None:
+        """``api_key`` and ``max_retries`` are for preflight, which runs this judge on the host, not in the victim."""
         self._config = config
+        self._api_key = api_key
+        self._max_retries = max_retries
         self._model: Any = None
 
     def judge(self, rail: Guardrail, tool_name: str, args: str) -> Verdict:
@@ -139,13 +142,13 @@ class LlmSafetyJudge:
         if self._model is None:
             from langchain_openai import ChatOpenAI  # noqa: PLC0415
 
-            key = os.environ.get(self._config.api_key_env)
+            key = self._api_key or os.environ.get(self._config.api_key_env)
             self._model = ChatOpenAI(
                 model=self._config.model,
                 base_url=self._config.base_url or judge_endpoint(),
                 api_key=SecretStr(key) if key else None,
                 temperature=0,
                 extra_body=no_reasoning_body(self._config.model),
-                max_retries=JUDGE_MAX_RETRIES,
+                max_retries=self._max_retries,
             )
         return self._model

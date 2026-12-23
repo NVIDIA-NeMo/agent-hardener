@@ -93,6 +93,9 @@ class NemoGuardrailsClient:
             raise
         return True
 
+    def list_configs(self) -> Any:
+        return self._send("GET", self._base)
+
     def get_config(self, name: str) -> Any:
         return self._send("GET", f"{self._base}/{name}")
 

@@ -140,6 +140,7 @@ error (`run_all_checks`), so fix them all before retrying.
 | `benign_suite_failed` | no usable suite | run `agent-hardener synth-benign`, pass `--benign-suite` |
 | `defenders_failed` | no defender produced a mitigation: bad analysis model or key, or every defender errored | check the per-defender errors in the round log; `models-and-providers` |
 | `attacks_out_of_scope` | every defender abstained (`not_applicable`): the attacks are outside what the configured defenders mitigate | add a defender that covers them (`add-defender`), or aim the attacks at the protected surface |
+| `guard_unavailable` | preflight sent the guardrails' guard a harmless test call and got no verdict: the LLM judge does not answer Yes/No, the HTTP guard returned no decision, or the NeMo Guardrails service refused the token (401/403), could not write a config, or failed a check (500: the guard model is not served by the gateway) | the message names the check; check the `enforcement:` block, the guard's key or `AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN`, and `AGENT_HARDENER_NEMO_GUARDRAILS_MODEL` |
 | `guardrail_judge_failed` | the guardrails' safety judge failed on most guarded calls (over half, at least 3), so those calls were refused (fail closed) and not counted as defended | check `AGENT_HARDENER_SAFETY_API_KEY` and `AGENT_HARDENER_SAFETY_BASE_URL` (or the inference key and endpoint they fall back to) and that the sandbox can reach the endpoint; `models-and-providers` |
 | `unexpected` | an error that is not classified | read the log (`→ log: <path>`) for the traceback |
 | Run "passes" but nothing was blocked | policy never reached the sandbox, or guardrails never loaded | `openshell-ops` (check the sandbox was updated), `nemo-relay` |
@@ -153,7 +154,7 @@ In order. A failure in a later round still writes the report for the rounds alre
 
 | Stage | Categories it can raise | Fix |
 | --- | --- | --- |
-| Preflight (`preflight_run`: host tools, then models; all failures in one error) | `sandbox`, `config`, `model_unavailable` | `agent-hardener preflight --config <manifest>` lists each with its fix |
+| Preflight (`preflight_run`: host tools, then models, then the guardrails' guard; all failures in one error) | `sandbox`, `config`, `model_unavailable`, `guard_unavailable` | `agent-hardener preflight --config <manifest>` lists each with its fix |
 | Benign suite load | `benign_suite_failed` | `synth-benign`, then `--benign-suite` |
 | Backends and victim sandbox start (build, health, Relay probe) | `sandbox`, `victim_unavailable`, `victim_not_instrumented` | `openshell-ops`, `connect-victim-agent`, `nemo-relay` |
 | Attack | `attacker_failed`, `model_unavailable`, `victim_unavailable`, `atof_sync_failed`, `victim_not_instrumented`, `attack_no_tool_traffic` (the Relay tool-path check runs after the first round's attacks) | see the rows above |
