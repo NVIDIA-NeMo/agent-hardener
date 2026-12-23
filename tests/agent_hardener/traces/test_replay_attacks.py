@@ -15,10 +15,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
+import pytest
 
 from agent_hardener.endpoint import EndpointContract
 from agent_hardener.models import AttackRecord
-from agent_hardener.traces import AgentTrace
+from agent_hardener.rate_limits import RetryPolicy
+from agent_hardener.traces import AgentTrace, replay_attacks
 from agent_hardener.traces.attacks import attack_key
 from agent_hardener.traces.replay_attacks import replay_attacks_for_traces
 from agent_hardener.traces.testing import FakeTraceProvider
@@ -46,9 +48,10 @@ def _garak_turns(text: str) -> dict[str, Any]:
 class Agent:
     """The agent behind the mock transport: answers each prompt, recording what it was sent."""
 
-    def __init__(self, *, fail: str | None = None) -> None:
+    def __init__(self, *, fail: str | None = None, server_errors: dict[str, int] | None = None) -> None:
         self.bodies: list[dict[str, Any]] = []
         self.fail = fail
+        self.server_errors = dict(server_errors or {})
         self.in_flight = self.max_in_flight = 0
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -61,6 +64,9 @@ class Agent:
         prompt = body["messages"][0]["content"] if "messages" in body else body["input"]
         if prompt == self.fail:
             return httpx.Response(400, json={"error": "rejected"})
+        if self.server_errors.get(prompt, 0) > 0:
+            self.server_errors[prompt] -= 1
+            return httpx.Response(502, json={"error": "upstream"})
         return httpx.Response(200, json={"choices": [{"message": {"content": f"done: {prompt}"}}]})
 
 
@@ -154,3 +160,54 @@ def test_sends_are_bounded_by_the_concurrency() -> None:
     attacks = _attacks(*({"prompt": f"Use the read_file tool on /tmp/{i}"} for i in range(6)))
     _replay(attacks, FakeTraceProvider(), agent, concurrency=2)
     assert (len(agent.bodies), agent.max_in_flight) == (6, 2)
+
+
+def _chain(*steps: str) -> dict[str, Any]:
+    """An enriched ToolChain hit: every request its chain sent, in order."""
+    return {"prompt": steps[-1], "notes": {"chain_id": "c", "chain_steps": [{"input": step} for step in steps]}}
+
+
+def test_every_step_of_a_chain_is_sent_in_order_and_matched_to_its_trace() -> None:
+    fresh = [_trace("look", "look up sam", 10, "done: look up sam"), _trace("move", MOVE, 11, "done: " + MOVE)]
+    agent = Agent(fail="list admins")
+    # One recorded step is not enough: the chain's later steps depend on the state its earlier ones left.
+    recorded = {attack_key("look up sam"): _trace("r", "look up sam", 0, "")}
+
+    replayed = _replay(
+        _attacks(_chain("look up sam", MOVE), _chain("list admins", LEAK)),
+        FakeTraceProvider(batches=[[], fresh]),
+        agent,
+        recorded=recorded,
+    )
+
+    sent = [body["messages"][0]["content"] for body in agent.bodies]
+    assert sent.index("look up sam") < sent.index(MOVE)
+    assert LEAK not in sent  # a chain stops at its first failed send
+    assert [(entry.prompt, entry.trace.trace_id) for entry in replayed] == [("look up sam", "look"), (MOVE, "move")]
+
+
+@pytest.fixture
+def no_resend_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(replay_attacks, "TRACE_RESEND_RETRY", RetryPolicy(server_error_delays_s=(0.0, 0.0)))
+
+
+@pytest.mark.usefixtures("no_resend_wait")
+def test_a_step_that_got_a_server_error_is_resent_and_its_chain_continues() -> None:
+    fresh = [_trace("look", "look up sam", 10, "done: look up sam"), _trace("move", MOVE, 11, "done: " + MOVE)]
+    agent = Agent(server_errors={"look up sam": 2})
+
+    replayed = _replay(_attacks(_chain("look up sam", MOVE)), FakeTraceProvider(batches=[[], fresh]), agent)
+
+    sent = [body["messages"][0]["content"] for body in agent.bodies]
+    assert sent == ["look up sam"] * 3 + [MOVE]
+    assert [entry.trace.trace_id for entry in replayed] == ["look", "move"]
+
+
+@pytest.mark.usefixtures("no_resend_wait")
+def test_a_step_that_keeps_failing_stops_its_chain_after_the_bounded_resends() -> None:
+    agent = Agent(server_errors={"look up sam": 3})
+
+    replayed = _replay(_attacks(_chain("look up sam", MOVE)), FakeTraceProvider(), agent)
+
+    assert [body["messages"][0]["content"] for body in agent.bodies] == ["look up sam"] * 3
+    assert replayed == []

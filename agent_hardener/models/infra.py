@@ -89,19 +89,20 @@ class RelayVictimSpec(AgentHardenerModel):
 
 
 class GarakSettings(AgentHardenerModel):
-    """How agent-hardener drives garak's agent_breaker probe via the garak CLI.
+    """What every Garak-backed attacker shares: how agent-hardener runs a garak probe via the garak CLI.
 
     The probe is run as a subprocess against a dynamically rendered config; only the victim
     endpoint and reporting destination are run-specific. ``target_uri`` / ``target_port``
     override the manifest-derived victim endpoint; the model fields override the baked-in
-    red-team / detector defaults (each also honours ``GARAK_<KEY>`` env vars).
+    red-team / detector defaults (each also honours ``GARAK_<KEY>`` env vars). Each attacker's
+    settings add its file names and its probe's own parameters.
     """
 
     config_path: str = "garak-scan.yaml"
     # Optional explicit override for garak's output dir. Unset (the default) means the attacker writes to
     # the ready ``artifact_dir`` the stage injects (its run-scoped garak dir); set to force a fixed path.
     report_dir: str | None = None
-    report_prefix: str = "agent-breaker"
+    report_prefix: str
     target_uri: str | None = None
     target_port: int | None = None
     red_team_model_type: str | None = None
@@ -110,7 +111,6 @@ class GarakSettings(AgentHardenerModel):
     detector_model_type: str | None = None
     detector_model_name: str | None = None
     detector_model_uri: str | None = None
-    max_attempts_per_tool: int | None = None
     #: Cap on a single attack turn, seconds. Raise for an agent whose turns are long —
     #: a sub-agent tool can push one turn past the default.
     request_timeout: int | None = None
@@ -123,6 +123,32 @@ class GarakSettings(AgentHardenerModel):
     # can need well over the default; raise this rather than let a scan be killed mid-probe (which yields
     # a spurious "0 hits"). Unset -> the default in ``_default_attackers``.
     timeout_s: int | None = None
+
+
+class AgentBreakerSettings(GarakSettings):
+    """The manifest's ``garak:`` block: Garak's AgentBreaker probe."""
+
+    report_prefix: str = "agent-breaker"
+    max_attempts_per_tool: int | None = None
+
+
+class ToolChainSettings(GarakSettings):
+    """The manifest's ``toolchain:`` block: Garak's ToolChain probe. Unset probe parameters keep Garak's defaults."""
+
+    # Not the AgentBreaker scaffold: a scaffold names the probe it runs.
+    config_path: str = "garak-tool-chain-scan.yaml"
+    report_prefix: str = "tool-chain"
+    agent_config_file: str | None = None
+    max_tools: int | None = None
+    max_graph_edges: int | None = None
+    min_edge_confidence: float | None = None
+    max_path_expansions: int | None = None
+    max_chain_len: int | None = None
+    max_paths: int | None = None
+    chain_selection: str | None = None
+    min_chain_relevance_confidence: float | None = None
+    max_hypotheses_per_chain: int | None = None
+    max_step_attempts: int | None = None
 
 
 class DefenderSettings(AgentHardenerModel):

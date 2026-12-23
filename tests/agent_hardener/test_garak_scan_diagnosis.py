@@ -249,9 +249,7 @@ def _run(
         calls += 1
         report_dir = tmp_path / kwargs["report_dir"]
         report_dir.mkdir(parents=True, exist_ok=True)
-        (report_dir / run_agent_breaker.STDOUT_LOG_NAME).write_text(
-            f"📜 logging to {detail}\n{stdout}\n", encoding="utf-8"
-        )
+        (report_dir / "garak-agent-breaker.log").write_text(f"📜 logging to {detail}\n{stdout}\n", encoding="utf-8")
         detail.write_text(log, encoding="utf-8")
         report = _write_report(tmp_path / f"report-{calls}.jsonl", attempts) if write_report else None
         return run_agent_breaker.ScanResult(
@@ -394,7 +392,7 @@ def test_garaks_detailed_log_goes_beside_the_report_and_old_reports_are_ignored(
     )
 
     assert envs[0] is not None
-    assert envs[0]["GARAK_LOG_FILE"] == str(report_dir / run_agent_breaker.DETAIL_LOG_NAME)
+    assert envs[0]["GARAK_LOG_FILE"] == str(report_dir / "garak-agent-breaker.detail.log")
     assert (result.hits, result.hitlog_path) == ([], None)
 
 

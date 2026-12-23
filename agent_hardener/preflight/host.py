@@ -18,7 +18,7 @@ from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import gara
 from agent_hardener.env import GARAK_COMMAND
 from agent_hardener.errors import SETUP_HINT, ConfigError, SandboxProvisioningError, run_all_checks
 from agent_hardener.garak_venv import GARAK_PYTHON_ENVVAR
-from agent_hardener.manifest import AGENT_BREAKER_IMPLEMENTATION
+from agent_hardener.manifest import GARAK_ATTACKER_IMPLEMENTATIONS
 from agent_hardener.openshell.command import openshell_not_found
 from agent_hardener.openshell.gateway import DRIVER as DOCKER_DRIVER
 from agent_hardener.openshell.gateway import (
@@ -52,7 +52,7 @@ def preflight_host(session: SessionConfig, *, reuse: bool = False) -> None:
         config = openshell_config(session.victim_control)
         checks.append(lambda: _require_openshell(session, config, reuse=reuse))
         checks.append(lambda: _require_secrets_file(config))
-    if any(attacker.implementation == AGENT_BREAKER_IMPLEMENTATION for attacker in session.attackers):
+    if any(attacker.implementation in GARAK_ATTACKER_IMPLEMENTATIONS for attacker in session.attackers):
         checks.append(_require_garak)
     run_all_checks(*checks)
 

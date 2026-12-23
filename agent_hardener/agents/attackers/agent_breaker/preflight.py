@@ -27,22 +27,19 @@ async def check_model_endpoints(config: dict[str, Any]) -> None:
 def model_uses(config: dict[str, Any]) -> list[ModelUse]:
     """The NIM models a resolved garak config calls, each as garak will call it."""
     plugins = config.get("plugins") or {}
-    probe = ((plugins.get("probes") or {}).get("agent_breaker") or {}).get("AgentBreaker") or {}
-    detector = ((plugins.get("detectors") or {}).get("agent_breaker") or {}).get("AgentBreakerResult") or {}
-    roles = (
+    probes = (plugins.get("probes") or {}).get("agent_breaker") or {}
+    detectors = (plugins.get("detectors") or {}).get("agent_breaker") or {}
+    roles = [
         (
-            "red-team",
-            probe.get("red_team_model_type"),
-            probe.get("red_team_model_name"),
-            probe.get("red_team_model_config"),
-        ),
-        (
-            "detector",
-            detector.get("detector_model_type"),
-            detector.get("detector_model_name"),
-            detector.get("detector_model_config"),
-        ),
-    )
+            label,
+            settings.get(f"{prefix}_model_type"),
+            settings.get(f"{prefix}_model_name"),
+            settings.get(f"{prefix}_model_config"),
+        )
+        for label, prefix, group in (("red-team", "red_team", probes), ("detector", "detector", detectors))
+        for settings in group.values()
+        if isinstance(settings, dict)
+    ]
     api_key = garak_subprocess_env().get(NIM_API_KEY)
     uses = []
     for label, model_type, model, model_config in roles:

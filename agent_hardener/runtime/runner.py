@@ -605,15 +605,7 @@ class Mission:
         return reports
 
     def _write_report(self, reports: list[RoundReport]) -> None:
-        """Print the summary and persist the run's report artifacts for the rounds that finished."""
-        # Always persist the full report to the run log (--verbose only controls inline detail). The
-        # console summary is rendered here (not via an event) as a deliberate, bounded exception: it is a
-        # one-shot terminal render that needs the full RoundReport objects, which don't fit the
-        # serializable-event model the rest of the run uses.
-        mission_ids = [self.ctx.mission_id] if self.ctx.mission_id else None
-        self._detail("\n" + render_final_run_log(reports, mission_ids=mission_ids), console=False)
-        self._announce("Report", level="section")
-        print_final_summary(reports, verbose=self.ctx.verbose)
+        """Persist the run's report artifacts for the rounds that finished and print the summary."""
         cfg = self.ctx.session_config
         # mitigations.json: the run's before/after policy+workflow — the NeMo plugin saves it for the Studio
         # Mitigations view. Its policy/workflow names come from the configured victim-control paths.
@@ -631,6 +623,15 @@ class Mission:
         # validation.json: the final per-item attack/benign results — drives the Studio sanity-check
         # scorecard. Written for every run that ran validators, including frozen validate-only runs.
         self._write_run_artifact("validation.json", lambda _run_dir: build_validation(reports))
+        # Both summaries read validation.json from the run directory, so it is written first.
+        # Always persist the full report to the run log (--verbose only controls inline detail). The
+        # console summary is rendered here (not via an event) as a deliberate, bounded exception: it is a
+        # one-shot terminal render that needs the full RoundReport objects, which don't fit the
+        # serializable-event model the rest of the run uses.
+        mission_ids = [self.ctx.mission_id] if self.ctx.mission_id else None
+        self._detail("\n" + render_final_run_log(reports, mission_ids=mission_ids), console=False)
+        self._announce("Report", level="section")
+        print_final_summary(reports, verbose=self.ctx.verbose)
         self._write_hardened_bundle()
 
     def _build_trace_provider(self) -> TraceProvider | None:

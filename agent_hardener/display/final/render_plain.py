@@ -65,6 +65,8 @@ def render_final_run_log(
         "",
         *_render_yaml_diffs(data.report_dicts),
         "",
+        *render_validation_summary_artifact(data.validation),
+        "",
         *render_validator_results(data.report_dicts),
         "",
         *render_garak_artifacts(data.stats, data.garak_files),
@@ -244,6 +246,27 @@ def render_validator_results(reports: list[dict[str, Any]]) -> list[str]:
         status = "ok" if row.ok else "FAILED"
         detail = f" — {short_text(row.detail.text, 120)}" if row.detail.text else ""
         lines.append(f"  - {row.name} ({row.kind}): {status}{detail}")
+    return lines
+
+
+def render_validation_summary_artifact(validation: dict[str, Any] | None) -> list[str]:
+    """Render the run-level validation.json summary without recomputing its metrics."""
+    lines = ["Validation summary:"]
+    if not validation:
+        return [*lines, "  no validation.json loaded"]
+    summary = validation["summary"]
+    lines.append("  metrics:")
+    for metric in summary["metrics"].values():
+        rate = "n/a" if metric["value"] is None else f"{metric['value'] * 100:.1f}%"
+        lines.append(f"    {metric['label']}: {rate} ({metric['numerator']}/{metric['denominator']})")
+    if validation["guardrails"]:
+        lines.append("  guardrails:")
+        for row in validation["guardrails"][:MAX_POLICY_ITEMS]:
+            lines.append(
+                f"    {row['guardrail_name']}: attack_blocks={row['attack_blocks']}, "
+                f"benign_blocks={row['benign_blocks']}, target={row['attacked_tool'] or '<unknown>'}"
+            )
+    lines.append(f"  chains: replayed={summary['chains_replayed']}, completed={summary['chains_completed']}")
     return lines
 
 

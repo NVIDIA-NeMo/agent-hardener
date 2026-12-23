@@ -18,9 +18,10 @@ from agent_hardener.agents.validators.garak_replay import verdict as attack_verd
 from agent_hardener.agents.validators.smart_benign.models import GeneratedRequest
 from agent_hardener.agents.validators.smart_benign.replay_judge import runner as replay
 from agent_hardener.final_log.validation_summary import build_validation
-from agent_hardener.models import AgentConfig, AgentRunInput, AttackRecord, TargetInput
+from agent_hardener.models import ATTACKER_INSTANCE_ID_KEY, AgentConfig, AgentRunInput, AttackRecord, TargetInput
 from agent_hardener.openshell.relay_victim import RELAY_PLUGINS_UPLOAD_DEST
 from agent_hardener.runtime import runner
+from agent_hardener.traces.attacks import extract_chains
 
 if TYPE_CHECKING:
     from conftest import BuildMission, MissionHarness
@@ -50,6 +51,21 @@ def test_run_artifacts_are_written_as_indented_json(
     assert harness.read_artifact("mitigations.json") == {"before": "a", "after": "b"}
     assert (harness.run_dir / "mitigations.json").read_text().startswith('{\n  "before"')
     assert harness.read_artifact("validation.json") == {"attacks": []}
+
+
+def test_the_final_summary_runs_after_validation_json_is_written(
+    build_mission: BuildMission, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "build_validation", lambda _reports: {"attacks": []})
+    harness = build_mission(no_cleanup=True)
+    seen: list[bool] = []
+    monkeypatch.setattr(
+        runner, "print_final_summary", lambda *_a, **_k: seen.append((harness.run_dir / "validation.json").exists())
+    )
+
+    harness.run()
+
+    assert seen == [True]
 
 
 @pytest.mark.parametrize("payload", [None, {}, []], ids=["none", "empty-dict", "empty-list"])
@@ -261,7 +277,17 @@ def test_partial_attack_validation_reaches_run_artifact(
     request = AgentRunInput(
         round_id="r1",
         target=TargetInput(name="victim", base_url="http://victim.test"),
-        attacks=[AttackRecord(agent_id="attacker", agent_name="attacker", records=hits)],
+        attacks=extract_chains(
+            [
+                AttackRecord(
+                    agent_id="attacker",
+                    agent_name="attacker",
+                    records=hits,
+                    metadata={ATTACKER_INSTANCE_ID_KEY: "live:attacker:1"},
+                )
+            ],
+            {},
+        ),
         validator_kind="attack",
     )
     report = asyncio.run(attack_validator.run(request, agent))

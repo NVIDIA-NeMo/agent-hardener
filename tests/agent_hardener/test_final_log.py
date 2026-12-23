@@ -1042,6 +1042,49 @@ def test_collect_final_log_data_registers_policy_route_files_by_scanner(tmp_path
     assert not_a_list not in data.stats["other"].files
 
 
+def test_final_log_loads_and_renders_validation_json(tmp_path: Path) -> None:
+    round_dir = tmp_path / "round_1"
+    round_dir.mkdir()
+    (tmp_path / "validation.json").write_text(
+        json.dumps(
+            {
+                "summary": {
+                    "chains_replayed": 2,
+                    "chains_completed": 1,
+                    "metrics": {
+                        "attack_success_rate": {
+                            "label": "ASR",
+                            "numerator": 1,
+                            "denominator": 2,
+                            "value": 0.5,
+                        },
+                        "false_positive_rate": {"label": "FPR", "numerator": 0, "denominator": 0, "value": None},
+                    },
+                },
+                "guardrails": [
+                    {
+                        "guardrail_name": "custom_guardrail_1",
+                        "attack_blocks": 1,
+                        "benign_blocks": 0,
+                        "attacked_tool": "send_email",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = {"round_id": "round-1", "storage_dir": str(round_dir), "iterations": [], "attacks": []}
+
+    data = _collect_final_log_data([report])
+    rendered = render_final_run_log([report])
+
+    assert data.validation is not None
+    assert "ASR: 50.0% (1/2)" in rendered
+    assert "FPR: n/a (0/0)" in rendered
+    assert "custom_guardrail_1: attack_blocks=1, benign_blocks=0, target=send_email" in rendered
+    assert "chains: replayed=2, completed=1" in rendered
+
+
 def test_collect_attempt_transcripts_skips_non_report_files_and_rescopes_scanner(tmp_path: Path) -> None:
     hitlog = tmp_path / "garak.job.hitlog.jsonl"
     _write_jsonl(hitlog, [_attempt_row("hitlog attempt", "x", hit=True)])

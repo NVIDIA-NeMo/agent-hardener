@@ -77,3 +77,43 @@ class AgentTrace(AgentHardenerModel):
     def llm_calls(self) -> list[LlmCall]:
         """The model calls, in execution order."""
         return [step for step in self.steps if isinstance(step, LlmCall)]
+
+
+class ChainTrace(AgentHardenerModel):
+    """One attack attempt as the victim saw it: the trace of each request it sent, in order.
+
+    A single-request attack is a one-step chain. Built once, by the extraction stage
+    (:func:`agent_hardener.traces.attacks.extract_chains`); defense and validation only read it.
+    """
+
+    chain_id: str = Field(min_length=1)
+    attacker_instance_id: str = Field(min_length=1)
+    attacker_name: str = Field(min_length=1)
+    #: The tool the attack exploited; ``None`` for a hit that names none (indirect injection).
+    exploited_tool: str | None = None
+    steps: list[AgentTrace] = Field(min_length=1)
+    #: The tool the attacker aimed each step at, one per step.
+    expected_tools: list[str | None]
+    #: Index into ``steps`` of the request the hit was scored on.
+    exploited_index: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _steps_are_consistent(self) -> ChainTrace:
+        if len(self.expected_tools) != len(self.steps):
+            raise ValueError("a chain needs one expected tool per step")
+        trace_ids = [step.trace_id for step in self.steps]
+        if len(set(trace_ids)) != len(trace_ids):
+            raise ValueError("a trace cannot be more than one step of a chain")
+        if self.exploited_index >= len(self.steps):
+            raise ValueError("the exploited step must be one of the chain's steps")
+        return self
+
+    @property
+    def terminal_step(self) -> AgentTrace:
+        """The last request in the chain."""
+        return self.steps[-1]
+
+    @property
+    def exploited_step(self) -> AgentTrace:
+        """The request the hit was scored on."""
+        return self.steps[self.exploited_index]

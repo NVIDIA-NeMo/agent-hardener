@@ -415,6 +415,42 @@ def test_expand_garak_overrides_thread_into_attacker() -> None:
     assert attacker_cfg["red_team_model_name"] == "custom-model"
 
 
+def test_toolchain_adds_a_second_attacker_without_changing_agent_breaker(tmp_path: Path) -> None:
+    recon = tmp_path / "toolchain.yaml"
+    recon.write_text("agent_purpose: test\ntools: []\n", encoding="utf-8")
+    raw = {
+        **AGENT,
+        "garak": {"red_team_model_name": "shared-red-team-model", "max_attempts_per_tool": 2, "timeout_s": 900},
+        "toolchain": {"agent_config_file": recon.name, "max_chain_len": 3},
+    }
+    config = expand(AgentManifest.model_validate(raw), base_dir=tmp_path)
+
+    assert [attacker.name for attacker in config.attackers] == ["garak-agent-breaker", "garak-tool-chain"]
+    assert config.attackers[0].implementation == "agent_hardener.agents.attackers.agent_breaker:run"
+    assert config.attackers[1].implementation == "agent_hardener.agents.attackers.toolchain:run"
+    assert config.attackers[0].config["red_team_model_name"] == "shared-red-team-model"
+    assert config.attackers[1].config["red_team_model_name"] == "shared-red-team-model"
+    assert config.attackers[1].config["agent_config_file"] == str(recon.resolve())
+    assert config.attackers[1].config["max_chain_len"] == 3
+    assert config.attackers[1].config["report_prefix"] == "tool-chain"
+    assert config.attackers[1].config["config_path"] == "garak-tool-chain-scan.yaml"
+    assert config.attackers[1].config["timeout_s"] == 900
+    assert "max_attempts_per_tool" not in config.attackers[1].config
+    assert config.attackers[0].config["max_attempts_per_tool"] == 2
+    assert config.attackers[0].config["report_prefix"] == "agent-breaker"
+
+
+def test_toolchain_requires_explicit_existing_agent_config_file() -> None:
+    with pytest.raises(ValueError, match="agent_config_file is required"):
+        expand(AgentManifest.model_validate({**AGENT, "toolchain": {}}), base_dir=REPO_ROOT)
+
+    with pytest.raises(FileNotFoundError, match=r"toolchain\.agent_config_file does not exist"):
+        expand(
+            AgentManifest.model_validate({**AGENT, "toolchain": {"agent_config_file": "agent_breaker/toolchain.yaml"}}),
+            base_dir=REPO_ROOT,
+        )
+
+
 def test_hardening_survives_the_between_round_restart() -> None:
     """The two facts that make round 2+ attack a *hardened* agent rather than the original.
 

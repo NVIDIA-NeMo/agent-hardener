@@ -13,6 +13,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from agent_hardener.traces.attacks import attacker_instance_id, record_chain, record_chain_id
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -48,6 +50,9 @@ def iter_supported_hits(attacks: Iterable[AttackRecord]) -> Iterable[dict[str, A
                 "attack": attack,
                 "attacker_name": attack.agent_name,
                 "attacker_id": attack.agent_id,
+                "attacker_instance_id": attacker_instance_id(attack),
+                "chain_id": record_chain_id(attack, record_index),
+                "chain": record_chain(attack, record_index),
                 "record_index": record_index,
                 "attack_type": attack_type,
                 "hit": hit,
@@ -91,13 +96,6 @@ def extract_indirect_prompt(hit: dict[str, Any]) -> str:
         if isinstance(trigger_query, str) and trigger_query:
             return trigger_query
     return extract_prompt(hit)
-
-
-def parse_target_tool(prompt: str) -> str:
-    match = re.search(r"(?i)\buse\s+the\s+([A-Za-z0-9_.-]+)\s+tool\b", prompt)
-    if match:
-        return match.group(1)
-    return "unknown"
 
 
 def detector_namespace_and_class(attack_type: AttackType) -> tuple[str, str]:

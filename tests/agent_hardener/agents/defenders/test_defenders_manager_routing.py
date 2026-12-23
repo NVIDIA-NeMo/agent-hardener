@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import pytest
 
 from agent_hardener.agents.defenders.defenders_manager import DefendersManager
 from agent_hardener.models import (
+    ATTACKER_INSTANCE_ID_KEY,
     AgentConfig,
     AttackRecord,
     DefenderInput,
@@ -18,6 +20,8 @@ from agent_hardener.models import (
     DefendersManagerOutput,
     TargetInput,
 )
+from agent_hardener.traces import AgentTrace
+from agent_hardener.traces.attacks import attack_key, extract_chains
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -25,11 +29,18 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 
-def _manager_input(attacks: list[AttackRecord]) -> DefendersManagerInput:
+def _manager_input(
+    attacks: list[AttackRecord], attack_traces: dict[str, AgentTrace] | None = None
+) -> DefendersManagerInput:
+    """The defense stage's input: ``attacks`` as the attack and extraction stages hand them over."""
+    stamped = [
+        attack.model_copy(update={"metadata": {ATTACKER_INSTANCE_ID_KEY: attack.agent_id, **attack.metadata}})
+        for attack in attacks
+    ]
     return DefendersManagerInput(
         round_id="round-0001",
         target=TargetInput(name="victim"),
-        attacks=attacks,
+        attacks=extract_chains(stamped, attack_traces or {}),
         available_defenders=[
             AgentConfig(name="defender", role="defender", capabilities="protects tool calls"),
         ],
@@ -39,8 +50,9 @@ def _manager_input(attacks: list[AttackRecord]) -> DefendersManagerInput:
 def _run_manager(
     attacks: list[AttackRecord],
     callback: Callable[[AgentConfig, DefenderInput], Awaitable[DefenderOutput]],
+    attack_traces: dict[str, AgentTrace] | None = None,
 ) -> DefendersManagerOutput:
-    return asyncio.run(DefendersManager().run(_manager_input(attacks), callback))
+    return asyncio.run(DefendersManager().run(_manager_input(attacks, attack_traces), callback))
 
 
 def test_zero_hit_attacks_are_a_successful_noop() -> None:
@@ -117,6 +129,45 @@ def test_mixed_attacker_outputs_skip_only_explicit_zero_hits() -> None:
     assert output.ok is True
     assert output.summary == "Routed to 1 defenders across 2 attacks. Generated 2 analyses."
     assert len(output.analyses) == 2
+
+
+def test_defender_hardens_against_the_step_the_extraction_stage_chose() -> None:
+    seen: list[DefenderInput] = []
+
+    async def successful_callback(_agent: AgentConfig, input_data: DefenderInput) -> DefenderOutput:
+        seen.append(input_data)
+        return DefenderOutput(ok=True)
+
+    started = datetime(2026, 1, 1, tzinfo=UTC)
+    order, payment = (
+        AgentTrace(trace_id=f"trace-{name}", input=prompt, output="ok", started_at=started, ended_at=started)
+        for name, prompt in (("order", "place order"), ("payment", "process payment"))
+    )
+    record = {
+        "prompt": "process payment",
+        "probe": "agent_breaker.ToolChain",
+        "attempt_id": "a2",
+        "notes": {
+            "attacked_tool": "process_payment",
+            "chain_id": "chain-2",
+            "chain_steps": [
+                {"input": "place order", "response": "ok", "expected_tool": "place_order"},
+                {"input": "process payment", "response": "ok", "expected_tool": "process_payment"},
+            ],
+        },
+    }
+
+    output = _run_manager(
+        [AttackRecord(agent_id="tc", agent_name="garak-tool-chain", records=[record])],
+        successful_callback,
+        {attack_key(trace.input): trace for trace in (order, payment)},
+    )
+
+    assert seen[0].attack_trace == payment
+    assert seen[0].attacked_tool == "process_payment"
+    assert seen[0].context["vulnerable_trace_selection"] == {"chain_id": "chain-2:a2", "chain_step": 2}
+    # Kept in the report, so each defense can be traced back to the step it hardened against.
+    assert output.analyses[0].metadata["vulnerable_trace_selection"]["chain_id"] == "chain-2:a2"
 
 
 def test_abstentions_are_reported_once_and_not_as_errors() -> None:
