@@ -18,8 +18,9 @@ from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from agent_hardener.apply.appliers import APPLIERS, Applier, ApplierResult, ApplyInput
+from agent_hardener.apply.appliers import Applier, ApplierResult, ApplyInput
 from agent_hardener.apply.guardrail_set import load_guardrail_set
+from agent_hardener.apply.registry import APPLIERS
 from agent_hardener.enforcement import EnforcementConfigError, resolve_enforcement
 from agent_hardener.errors import ApplyFailedError
 from agent_hardener.events import EventType
@@ -91,6 +92,7 @@ class ApplyStage:
                 run_id=ctx.run_dir.name if ctx.run_dir is not None else ctx.recorder.round_id,
                 safety_llm=self._safety_llm(),
                 bindings=dict(bindings),
+                run_dir=ctx.run_dir,
             )
             try:
                 result = applier.apply(request)

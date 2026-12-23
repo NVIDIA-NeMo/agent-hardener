@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from agent_hardener.apply.appliers import ApplierOrder, ApplierResult, ApplyInput
+from agent_hardener.apply.appliers import ApplierOrder, ApplierResult, ApplyInput, RelayPluginsApplier
 from agent_hardener.apply.guardrail_set import append_rail, guardrail_set_path
 from agent_hardener.errors import ApplyFailedError
 from agent_hardener.events import EventType
@@ -97,7 +97,7 @@ def test_the_set_becomes_the_relay_patch_and_other_patches_are_kept(tmp_path: Pa
 
 
 def test_backend_bindings_reach_the_enforcement_point_in_order(tmp_path: Path) -> None:
-    stage = ApplyStage(_config(SERVICE), appliers=[*ApplyStage(_config()).appliers, _Backend()])
+    stage = ApplyStage(_config(SERVICE), appliers=[RelayPluginsApplier(), _Backend()])
     assert [applier.name for applier in stage.appliers] == ["backend", "relay_plugins"]
 
     asyncio.run(stage.run(_ctx(tmp_path), _defense(tmp_path, rails=2)))

@@ -6,7 +6,8 @@
 An applier writes the guardrail set to one destination. Judge-backend appliers run first and store the
 guard somewhere (the NeMo Guardrails service); enforcement appliers run after them and configure the
 interception (Relay's plugin file), using the bindings the earlier ones left: ``{rail name: stored guard
-ref}``. A new destination is one new applier in :data:`APPLIERS`.
+ref}``. A new destination is one new applier in
+:data:`agent_hardener.apply.registry.APPLIERS`.
 
 Every applier is idempotent: running it again on the same set gives the same result.
 """
@@ -58,6 +59,8 @@ class ApplyInput:
     safety_llm: str | None = None
     #: The bindings the appliers before this one left: rail name -> stored guard ref.
     bindings: dict[str, str] = field(default_factory=dict)
+    #: The run directory, where an applier that stores guards outside the run keeps its inventory.
+    run_dir: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,7 +223,3 @@ def _guard_table(settings: EnforcementSettings) -> dict[str, Any] | None:
         table = {"type": "http", "base_url": settings.guard.base_url, "api_key_env": settings.guard.api_key_env}
         return {key: value for key, value in table.items() if value is not None}
     return None
-
-
-#: Every applier, in no particular order: the stage sorts them by :attr:`Applier.order`.
-APPLIERS: list[Applier] = [RelayPluginsApplier()]
