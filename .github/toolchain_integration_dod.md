@@ -19,6 +19,7 @@ This stage is done when ToolChain runs through the existing Agent Hardener flow,
 ## Extraction
 
 - Extraction is a stage after trace collection and before defense. It builds each hit's chain once, from the trace of every request the hit sent.
+- The scored step is the request Garak's detector scored as the hit. A ToolChain chain ends at it, so today it is the chain's last step.
 - The attacked tool is the hit's `notes.attacked_tool`, which `enrich_hitlog` copies from Garak's report for every AB and ToolChain hit. No tool is parsed from prompt text.
 - An AB or ToolChain hit without `notes.attacked_tool`, or a ToolChain step without a trace, fails with a clear error.
 
@@ -43,12 +44,12 @@ This stage is done when ToolChain runs through the existing Agent Hardener flow,
 
 - `validation.json` includes every round and validation iteration; the summary describes the final validated state.
 - Results are grouped by `attacker_instance_id` and `chain_id`, with chain evidence: steps, trace labels, defense output and validation result.
-- Field names follow the AgentEval campaign report where practical.
+- Field names follow the AgentEval campaign report where practical; every rate carries its numerator and denominator.
 
 ## Evidence
 
 - Record the AH branch and `main` commits and the Garak and AgentEval commits; verify `main` and the Garak/AgentEval reference are the latest.
-- Run ToolChain through AH on `codereview`, `ecommerce` and `identity` (Agent Lab). For each agent, present the chains, the hits, the scored step, the defense mapped to each hit, and the validation result after defense.
+- Run ToolChain through AH on six Agent Lab agents: `codereview`, `ecommerce`, `identity` and three more. For each agent, present the chains, the hits, the scored step, the defense mapped to each hit, and the validation result after defense.
 - Compare direct ToolChain (Garak/AgentEval) with ToolChain through AH on the same three agents: chains, hits, the scored step, and the step inputs.
 - On an agent with a stateful backend (`ecommerce`), show the backend state a landed chain changed, and that a chain blocked after defense leaves that state unchanged.
 - Run AgentBreaker non-regression against `main` with matched configs.

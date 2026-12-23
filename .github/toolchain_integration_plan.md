@@ -34,7 +34,7 @@ One hit as the victim saw it: the `AgentTrace` of every request it sent, in orde
 | `expected_tools: list[str \| None]` | The tool the attacker aimed each step at; one per step. |
 | `exploited_index` | Index of the step Garak scored. |
 
-Validation: `steps` is not empty, `expected_tools` has one entry per step, trace ids are unique within the chain, and `exploited_index` points at a step. `terminal_step` is the last step; `exploited_step` is `steps[exploited_index]`. Reports print step indexes 1-based.
+Validation: `steps` is not empty, `expected_tools` has one entry per step, trace ids are unique within the chain, and `exploited_index` points at a step. `terminal_step` is the last step; `exploited_step` is `steps[exploited_index]`. Reports print step indexes 1-based. A chain ends at its hit (§4.2), so today the exploited step is the terminal step; the index keeps the model unchanged if Garak scores a step inside a longer chain.
 
 `AttackRecord.chains: list[ChainTrace | None]` holds one chain per record, by position. It is `None` for a single-request hit that has no trace. `AttackRecord.records` stays the raw hitlog rows. `DefenderInput` is unchanged: defenders get `attack_trace` and `attacked_tool` as before.
 
@@ -209,7 +209,7 @@ The detector judges the last answer, as Garak does. Our guardrail answers a bloc
 
 ### 4.8 Reports (`final_log/validation_summary.py`)
 
-`validation.json` has `attacks` (each row with `attacker_instance_id`, `chain_id`, `chain_replay`), `benign`, `chains`, `attackers`, `guardrails`, `rounds` (every round and validation iteration) and `summary` (the final validated state: counts, `chains_total`, `chains_replayed`, `chains_completed`, and ASR, TPR, FNR, FPR and benign refusal rate as `{label, numerator, denominator, value}`).
+`validation.json` has `attacks` (each row with `attacker_instance_id`, `chain_id`, `chain_replay`), `benign`, `chains`, `attackers`, `guardrails`, `rounds` (every round and validation iteration) and `summary` (the final validated state: counts, `chains_total`, `chains_replayed`, `chains_completed`, and ASR, TPR, FNR, FPR and benign refusal rate as `{label, numerator, denominator, value}`). As in the AgentEval campaign report (`agent_eval/iron_swarm/report/build_report.py`), every rate carries its numerator and denominator.
 
 ## 5. One ToolChain Hit End to End
 
@@ -249,7 +249,7 @@ Before a long evaluation, stop on the first failure:
 
 ### 6.4 ToolChain through AH
 
-On `codereview`, `ecommerce` and `identity` (Agent Lab), present: the generated chains (count, length, tool sequences); Garak's hits and non-hits, with examples; for each hit, the exploited step, trace and tool, and the defender output; after defense, the replayed requests, where the replay stopped, and the trace label; benign results and false positives.
+On six Agent Lab agents (`codereview`, `ecommerce`, `identity` and three more), present: the generated chains (count, length, tool sequences); Garak's hits and non-hits, with examples; for each hit, the exploited step, trace and tool, and the defender output; after defense, the replayed requests, where the replay stopped, and the trace label; benign results and false positives.
 
 ### 6.5 Parity: direct ToolChain vs ToolChain through AH
 
