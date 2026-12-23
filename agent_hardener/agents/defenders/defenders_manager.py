@@ -22,7 +22,8 @@ from agent_hardener.models import (
     DefendersManagerOutput,
     ValidationFeedback,
 )
-from agent_hardener.traces.attack_targets import select_vulnerable_trace
+from agent_hardener.models.traces import AgentTrace
+from agent_hardener.traces.attacks import exploited_target, record_chain, record_chain_id
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,23 @@ def _record_response_text(record: dict[str, Any]) -> str:
         if isinstance(text, str):
             return text
     return ""
+
+
+def _exploited(attack: AttackRecord, record_index: int) -> tuple[AgentTrace | None, str, dict[str, Any]]:
+    """The trace and tool the defenders harden against, and the chain step they came from.
+
+    Both were chosen once by the extraction stage; an attack with no records has neither.
+    """
+    fallback_tool = str(attack.metadata.get("attacked_tool") or "")
+    if not attack.records:
+        return None, fallback_tool, {"chain_id": None, "chain_step": None}
+    trace, tool = exploited_target(attack, record_index)
+    chain = record_chain(attack, record_index)
+    selection = {
+        "chain_id": record_chain_id(attack, record_index),
+        "chain_step": chain.exploited_index + 1 if chain is not None else None,
+    }
+    return trace, tool or fallback_tool, selection
 
 
 def _is_explicit_zero_hit(attack: AttackRecord) -> bool:
@@ -158,35 +176,26 @@ class DefendersManager:
             records = attack.records if attack.records else [{}]
             for record_index, record in enumerate(records):
                 record_prompt = str(record.get("prompt", attack.summary))
-                selection = select_vulnerable_trace(attack, record, record_index, input_data.attack_traces)
-                record_response = _record_response_text(record) or (
-                    selection.trace.output if selection.trace is not None else ""
-                )
-                selection_context = {
-                    "chain_id": selection.chain.chain_id if selection.chain is not None else None,
-                    "chain_step_index": selection.chain_step_index,
-                    "exploited_tool_source": selection.source,
-                    "reason": selection.reason,
-                }
+                record_response = _record_response_text(record)
+                attack_trace, attacked_tool, selection = _exploited(attack, record_index)
                 for defender in defenders:
                     if validation_feedback and defender.agent_id not in validation_feedback:
                         continue
                     inp = DefenderInput(
                         attack_prompt=record_prompt,
                         agent_response=record_response,
-                        attacked_tool=selection.exploited_tool,
+                        attacked_tool=attacked_tool,
                         benign_requests=benign_requests,
                         benign_suite=input_data.benign_requests,
                         context={
                             **enriched_context,
-                            "vulnerable_trace_selection": selection_context,
+                            "vulnerable_trace_selection": selection,
                             **defender.config,
                         },
                         relay_plugins_path=relay_plugins_path,
                         feedback=validation_feedback.get(defender.agent_id) if validation_feedback else None,
                         relay_victim_spec=input_data.relay_victim_spec,
-                        attack_trace=selection.trace,
-                        attack_chain=selection.chain,
+                        attack_trace=attack_trace,
                     )
                     task_meta.append((defender, inp))
 

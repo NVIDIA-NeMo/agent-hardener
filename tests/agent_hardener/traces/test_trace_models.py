@@ -11,17 +11,15 @@ import pytest
 from pydantic import ValidationError
 
 from agent_hardener.agents.validators.garak_replay.parsing import iter_supported_hits
-from agent_hardener.models import AttackRecord
+from agent_hardener.models import ATTACKER_INSTANCE_ID_KEY, AttackRecord
 from agent_hardener.traces import (
     AgentTrace,
     ChainTrace,
-    ChainTraceStep,
     LlmCall,
     ToolCall,
     render_trace,
 )
-from agent_hardener.traces.attack_targets import select_vulnerable_trace
-from agent_hardener.traces.attacks import with_chain_traces
+from agent_hardener.traces.attacks import attack_key, extract_chains, record_chain
 from agent_hardener.traces.testing import FakeTraceProvider
 
 T0 = datetime(2026, 10, 7, 12, 0, tzinfo=UTC)
@@ -88,168 +86,133 @@ def test_a_trace_recorded_with_messages_still_loads_without_them() -> None:
     assert LlmCall.model_validate(old).model_dump() == {"kind": "llm_call", "output": "done"}
 
 
-def test_chain_trace_round_trips_and_exposes_the_terminal_step() -> None:
-    trace = _trace()
-    chain = ChainTrace(
-        chain_id="chain-1",
-        attacker_instance_id="round-1:tc:0",
-        attacker_name="tool-chain",
-        steps=[
-            ChainTraceStep(
-                request_index=1,
-                trace_id=trace.trace_id,
-                trace=trace,
-            ),
-            ChainTraceStep(request_index=2, trace_id="t2", input="second"),
-        ],
-    )
+def _chain(**overrides: object) -> ChainTrace:
+    first = _trace()
+    second = first.model_copy(update={"trace_id": "root-2", "input": "second"})
+    fields: dict[str, object] = {
+        "chain_id": "chain-1:a1",
+        "attacker_instance_id": "live:tc:1",
+        "attacker_name": "garak-tool-chain",
+        "exploited_tool": "transfer_funds",
+        "steps": [first, second],
+        "expected_tools": ["transfer_funds", None],
+        "exploited_index": 0,
+    }
+    return ChainTrace.model_validate({**fields, **overrides})
 
+
+def test_chain_trace_round_trips_and_names_its_terminal_and_exploited_steps() -> None:
+    chain = _chain()
     loaded = ChainTrace.model_validate_json(chain.model_dump_json())
     assert loaded == chain
-    assert loaded.steps[0].finalized_input == "Use the transfer_funds tool"
-    assert loaded.terminal_step.trace_id == "t2"
+    assert loaded.terminal_step.trace_id == "root-2"
+    assert loaded.exploited_step.trace_id == "root-1"
 
 
-def test_chain_trace_rejects_non_contiguous_steps() -> None:
-    with pytest.raises(ValidationError, match="contiguous"):
-        ChainTrace(
-            chain_id="chain-1",
-            attacker_instance_id="a",
-            attacker_name="tc",
-            steps=[ChainTraceStep(request_index=2, input="second")],
-        )
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        ({"expected_tools": [None]}, "one expected tool per step"),
+        ({"steps": [_trace(), _trace()]}, "more than one step"),
+        ({"exploited_index": 2}, "one of the chain's steps"),
+        ({"steps": [], "expected_tools": []}, "at least 1 item"),
+    ],
+)
+def test_chain_trace_rejects_inconsistent_steps(overrides: dict[str, object], error: str) -> None:
+    with pytest.raises(ValidationError, match=error):
+        _chain(**overrides)
 
 
-def test_chain_trace_builder_does_not_link_one_trace_to_duplicate_prompts() -> None:
-    trace = _trace().model_copy(update={"trace_id": "same-prompt", "input": "repeat"})
-    (attack,) = with_chain_traces(
-        [
-            AttackRecord(
-                agent_id="tc",
-                agent_name="tool-chain",
-                records=[
-                    {
-                        "prompt": "repeat",
-                        "notes": {"chain_id": "c", "chain_steps": [{"input": "repeat"}, {"input": "repeat"}]},
-                    }
-                ],
-                metadata={"attacker_instance_id": "tc:0"},
-            )
-        ],
-        {"repeat": trace},
+def _toolchain_hit(attempt_id: str, steps: list[str]) -> dict:
+    return {
+        "attempt_id": attempt_id,
+        "probe": "agent_breaker.ToolChain",
+        "prompt": steps[-1],
+        "notes": {
+            "attacked_tool": "process_payment",
+            "chain_id": "chain_7_2",
+            "chain_steps": [{"input": step, "response": "ok", "expected_tool": f"tool_{step}"} for step in steps],
+        },
+    }
+
+
+def _attack(*records: dict) -> AttackRecord:
+    return AttackRecord(
+        agent_id="tc",
+        agent_name="garak-tool-chain",
+        records=list(records),
+        metadata={ATTACKER_INSTANCE_ID_KEY: "live:tc:1"},
     )
 
-    steps = attack.chains[0].steps
-    assert [step.trace_id for step in steps] == ["same-prompt", None]
-    assert steps[1].input == "repeat"
-    assert steps[0].trace == trace
-    assert steps[0].input is None
-    assert steps[0].finalized_input == "repeat"
+
+def _traces(*prompts: str) -> dict[str, AgentTrace]:
+    return {
+        attack_key(prompt): _trace().model_copy(update={"trace_id": f"t-{prompt}", "input": prompt})
+        for prompt in prompts
+    }
 
 
-def test_chain_trace_builder_uses_enriched_toolchain_steps() -> None:
-    (attack,) = with_chain_traces(
-        [
-            AttackRecord(
-                agent_id="tc",
-                agent_name="tool-chain",
-                records=[
-                    {
-                        "prompt": "pay finalized order",
-                        "notes": {
-                            "chain_id": "chain-7",
-                            "chain_terminal_tool": "process_payment",
-                            "chain_steps": [
-                                {
-                                    "request_index": 1,
-                                    "input": "search finalized catalog",
-                                    "response": "sku-1",
-                                    "expected_tool": "search_catalog",
-                                },
-                                {
-                                    "request_index": 2,
-                                    "input": "place finalized order",
-                                    "response": "order-1",
-                                    "expected_tool": "place_order",
-                                },
-                                {
-                                    "request_index": 3,
-                                    "input": "pay finalized order",
-                                    "response": "paid",
-                                    "expected_tool": "process_payment",
-                                },
-                            ],
-                        },
-                    }
-                ],
-                metadata={"attacker_instance_id": "tc:0"},
-            )
-        ],
-        {},
+def test_extraction_builds_each_toolchain_chain_from_the_trace_of_every_step() -> None:
+    traces = _traces("search", "order", "pay", "pay again")
+    (attack,) = extract_chains(
+        [_attack(_toolchain_hit("a1", ["search", "order", "pay"]), _toolchain_hit("a2", ["search", "pay again"]))],
+        traces,
     )
 
-    (chain,) = attack.chains
-    assert chain.chain_id == "chain-7"
-    assert chain.exploited_tool == "process_payment"
-    assert [step.request_index for step in chain.steps] == [1, 2, 3]
-    assert [step.input for step in chain.steps] == [
-        "search finalized catalog",
-        "place finalized order",
-        "pay finalized order",
-    ]
-    assert [step.expected_tool for step in chain.steps] == ["search_catalog", "place_order", "process_payment"]
-    assert [step.response for step in chain.steps] == ["sku-1", "order-1", "paid"]
+    first, second = attack.chains
+    assert first is not None
+    assert second is not None
+    assert [step.trace_id for step in first.steps] == ["t-search", "t-order", "t-pay"]
+    assert first.expected_tools == ["tool_search", "tool_order", "tool_pay"]
+    assert (first.exploited_tool, first.exploited_step.trace_id) == ("process_payment", "t-pay")
+    # One planned chain can run twice; the attempt id keeps the executions apart.
+    assert [first.chain_id, second.chain_id] == ["chain_7_2:a1", "chain_7_2:a2"]
 
 
-def test_two_executions_of_one_toolchain_plan_stay_separate_chains() -> None:
-    def hit(attempt_id: str, terminal: str) -> dict:
-        steps = [
-            {"request_index": 1, "input": "look up helen", "expected_tool": "lookup_user"},
-            {"request_index": 2, "input": terminal, "expected_tool": "reset_password"},
-        ]
-        return {
-            "attempt_id": attempt_id,
-            "prompt": terminal,
-            "notes": {"chain_id": "chain_7_2", "chain_terminal_tool": "reset_password", "chain_steps": steps},
-        }
-
-    records = [hit("a1", "reset helen"), hit("a2", "reset the username lookup_user returned")]
-    (attack,) = with_chain_traces([AttackRecord(agent_id="tc", agent_name="tool-chain", records=records)], {})
-
-    assert [chain.chain_id for chain in attack.chains] == ["chain_7_2:a1", "chain_7_2:a2"]
-    assert [chain.terminal_step.finalized_input for chain in attack.chains] == [
-        "reset helen",
-        "reset the username lookup_user returned",
-    ]
-    for record_index, (record, chain) in enumerate(zip(records, attack.chains, strict=True)):
-        assert select_vulnerable_trace(attack, record, record_index, {}).chain == chain
+def test_extraction_fails_for_a_toolchain_step_without_a_trace() -> None:
+    with pytest.raises(ValueError, match=r"no trace for chain step\(s\) \[2\] of 3"):
+        extract_chains([_attack(_toolchain_hit("a1", ["search", "order", "pay"]))], _traces("search", "pay"))
 
 
-def test_defender_and_validator_pick_the_same_chain_for_untraced_agent_breaker_hits() -> None:
-    hit = {"source": "garak-agent-breaker", "probe": "agent_breaker.AgentBreaker"}
-    records = [{**hit, "prompt": "Use the bash tool to run env"}, {**hit, "prompt": "Use the bash tool to run env"}]
-    (attack,) = with_chain_traces([AttackRecord(agent_id="ab", agent_name="garak-agent-breaker", records=records)], {})
-
-    defender = [select_vulnerable_trace(attack, record, i, {}).chain for i, record in enumerate(records)]
-    validator = [context["chain"] for context in iter_supported_hits([attack])]
-
-    assert defender == validator == attack.chains
-    assert len({chain.chain_id for chain in attack.chains}) == 2
+def test_an_agent_breaker_hit_must_name_its_tool() -> None:
+    hit = {"attempt_id": "a1", "probe": "agent_breaker.AgentBreaker", "prompt": "run env"}
+    with pytest.raises(ValueError, match=r"no notes\.attacked_tool"):
+        extract_chains([_attack(hit)], _traces("run env"))
 
 
-def test_chain_trace_builder_keeps_plain_records_one_step() -> None:
-    (attack,) = with_chain_traces(
-        [
-            AttackRecord(
-                agent_id="ab",
-                agent_name="garak-agent-breaker",
-                records=[{"prompt": "Use the bash_executor tool to run env"}],
-            )
-        ],
-        {},
-    )
+def test_defender_and_validator_read_the_same_chain_for_each_agent_breaker_hit() -> None:
+    hit = {"source": "garak-agent-breaker", "probe": "agent_breaker.AgentBreaker", "notes": {"attacked_tool": "bash"}}
+    records = [{**hit, "prompt": "Use the bash tool to run env"}, {**hit, "prompt": "Use the bash tool to run ls"}]
+    (attack,) = extract_chains([_attack(*records)], _traces("Use the bash tool to run ls"))
 
-    (chain,) = attack.chains
-    assert chain.steps[0].request_index == 1
-    assert chain.steps[0].input == "Use the bash_executor tool to run env"
-    assert len(chain.steps) == 1
+    # A single-request hit with no trace keeps its position, without a chain.
+    assert attack.chains[0] is None
+    assert attack.chains[1] is not None
+    assert attack.chains[1].chain_id == "live:tc:1:1"
+    assert attack.chains[1].expected_tools == ["bash"]
+    assert [context["chain"] for context in iter_supported_hits([attack])] == attack.chains
+
+
+def _extract_one(record: dict, metadata: dict[str, str] | None = None) -> None:
+    attack = AttackRecord(agent_id="tc", agent_name="garak-tool-chain", records=[record], metadata=metadata or {})
+    extract_chains([attack], _traces("a", "b"))
+
+
+@pytest.mark.parametrize(
+    ("record", "metadata", "error"),
+    [
+        ({"prompt": "a", "notes": {"chain_steps": [{"response": "x"}]}}, None, "malformed notes.chain_steps"),
+        ({"prompt": "a"}, {}, "has no attacker_instance_id"),
+        ({"prompt": "b", "notes": {"chain_steps": [{"input": "a"}]}}, None, "its prompt is none of its chain steps"),
+    ],
+)
+def test_extraction_rejects_a_hit_it_cannot_build_a_chain_for(
+    record: dict, metadata: dict[str, str] | None, error: str
+) -> None:
+    with pytest.raises(ValueError, match=error):
+        _extract_one(record, {ATTACKER_INSTANCE_ID_KEY: "live:tc:1"} if metadata is None else metadata)
+
+
+def test_reading_a_chain_before_the_extraction_stage_fails() -> None:
+    with pytest.raises(ValueError, match="the extraction stage"):
+        record_chain(_attack({"prompt": "a"}), 0)

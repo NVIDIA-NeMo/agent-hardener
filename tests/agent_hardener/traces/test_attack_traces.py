@@ -87,6 +87,13 @@ def test_each_hit_gets_its_own_attempt_and_hits_without_a_trace_are_dropped() ->
     assert by_prompt(recorded)[attack_key(PROMPT)].trace_id == "t2"
 
 
+def test_every_request_of_a_toolchain_hit_is_matched_to_its_trace() -> None:
+    steps = [{"input": "look up sam", "response": "sam"}, {"input": PROMPT, "response": "moved"}]
+    hit = {"prompt": PROMPT, "notes": {"chain_id": "c", "chain_steps": steps}}
+    traces = [_trace("look", "look up sam", "sam", at=1), _trace("move", PROMPT, "moved", at=2)]
+    assert [entry.trace.trace_id for entry in collect_attack_traces([_attack(hit)], traces)] == ["look", "move"]
+
+
 def test_the_recording_round_trips_and_an_invalid_file_is_rejected(tmp_path: Path) -> None:
     recorded = [RecordedAttackTrace(prompt=PROMPT, response="moved", trace=_trace("t1", PROMPT))]
     path = tmp_path / ATTACK_TRACES_FILENAME

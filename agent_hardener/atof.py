@@ -9,8 +9,8 @@ agent emits ATOF, so an empty stream means the run would grade an unguarded vict
 It deliberately does **not** attribute a tool call to the attack that caused it. That needs a shared
 root scope per request, which no harness emits on its own — only a victim whose invoke opens one
 (the Fabric adapters do; a BYO victim passes Relay's callback handler in its own serving loop).
-Agent Hardener does not require either, so the attacked tool stays inferred from the attack prompt
-or structured attack metadata by :mod:`agent_hardener.traces.attack_targets`.
+Agent Hardener does not require either, so the attacked tool comes from the attacker: the tool garak
+names for the hit (:func:`agent_hardener.traces.attacks.record_attacked_tool`).
 """
 
 from __future__ import annotations

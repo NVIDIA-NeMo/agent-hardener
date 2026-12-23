@@ -48,7 +48,9 @@ class AttackRecord(AgentHardenerModel):
     ok: bool = True
     summary: str = ""
     records: list[dict[str, Any]] = Field(default_factory=list)
-    chains: list[ChainTrace] = Field(default_factory=list)
+    #: One per record, by position: the record's chain, or ``None`` for a single-request hit with no trace.
+    #: Empty until the extraction stage (:func:`agent_hardener.traces.attacks.extract_chains`) runs.
+    chains: list[ChainTrace | None] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
     artifacts: list[Artifact] = Field(default_factory=list)
     error: str | None = None
@@ -80,8 +82,6 @@ class DefenderInput(AgentHardenerModel):
     relay_victim_spec: RelayVictimSpec | None = None
     #: The trace of the attempt behind this attack; ``None`` when none was recorded for it.
     attack_trace: AgentTrace | None = None
-    #: The ordered attack chain this record belongs to, when known.
-    attack_chain: ChainTrace | None = None
 
 
 class DefenderOutput(AgentHardenerModel):
@@ -112,8 +112,6 @@ class DefendersManagerInput(AgentHardenerModel):
     available_defenders: list[AgentConfig] = Field(default_factory=list)
     # The run's victim_control.config["relay_victim"] spec, threaded into every DefenderInput built below.
     relay_victim_spec: RelayVictimSpec | None = None
-    #: The round's attack traces keyed by normalized prompt (``traces.attacks.attack_key``).
-    attack_traces: dict[str, AgentTrace] = Field(default_factory=dict)
 
 
 class DefenderAnalysis(AgentHardenerModel):
@@ -169,7 +167,7 @@ class ValidatorReport(AgentHardenerModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     artifacts: list[Artifact] = Field(default_factory=list)
     error: str | None = None
-    #: Chain ids of the attacks that still landed.
+    #: Chain ids (``ChainTrace.chain_id``) of the attacks that still landed.
     false_negatives: list[str] = Field(default_factory=list)
     false_positives: list[str] = Field(default_factory=list)
 

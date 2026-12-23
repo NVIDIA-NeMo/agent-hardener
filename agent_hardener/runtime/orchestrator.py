@@ -52,8 +52,8 @@ from agent_hardener.traces.attacks import (
     by_prompt,
     collect_attack_traces,
     dump_recording,
+    extract_chains,
     record_prompt,
-    with_chain_traces,
 )
 from agent_hardener.traces.replay_attacks import replay_attacks_for_traces
 
@@ -197,8 +197,8 @@ class Orchestrator:
                 **recorded,
                 **(await _collect_attack_traces(provider, recorder, store, attacks, anchor) if provider else {}),
             }
-            attacks = with_chain_traces(attacks, attack_traces)
-            iterations, success = await self._run_iterations(recorder, store, attacks, run_dir, attack_traces)
+            attacks = extract_chains(attacks, attack_traces)
+            iterations, success = await self._run_iterations(recorder, store, attacks, run_dir)
 
             # Pull the victim's telemetry once the round's traffic is done, whatever produced it.
             # The tool-path check above is the only other fetch and it is gated on live attackers, so
@@ -272,7 +272,6 @@ class Orchestrator:
         store: RoundStore,
         attacks: list[AttackRecord],
         run_dir: Path | None,
-        attack_traces: dict[str, AgentTrace] | None = None,
     ) -> tuple[list[RoundIterationReport], bool]:
         """Run defend → deploy → victim → validate iterations until success or the retry limit.
 
@@ -297,7 +296,6 @@ class Orchestrator:
                 iteration_dir=iteration_dir,
                 run_dir=run_dir,
                 validation_feedback=validation_feedback or None,
-                attack_traces=attack_traces or {},
             )
             report = await self._run_iteration(ctx)
             iterations.append(report)
@@ -356,8 +354,8 @@ async def _collect_attack_traces(
     """Match this round's live attack hits to their traces and record them for a later replay.
 
     Runs whenever the global ``traces`` flag is on and live attackers ran, never depending on component
-    flags: the recording is what makes a replay with traces possible. A trace failure never fails the
-    round.
+    flags: the recording is what makes a replay with traces possible. A trace failure does not fail the
+    round here; extraction does when a ToolChain hit is left without the trace of a step.
     """
     try:
         fetched = await asyncio.to_thread(provider.get_traces)

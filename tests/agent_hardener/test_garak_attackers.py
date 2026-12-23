@@ -552,7 +552,7 @@ def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
 def test_enrich_hitlog_copies_judge_context_from_report_attempts(tmp_path: Path) -> None:
     hitlog = tmp_path / "ab.hitlog.jsonl"
     report = tmp_path / "ab.report.jsonl"
-    _write_jsonl(hitlog, [{"attempt_id": "a1", "score": 1.0}, {"attempt_id": "a2", "score": 1.0}])
+    _write_jsonl(hitlog, [{"attempt_id": "a1", "score": 1.0}, {"attempt_id": "a2", "score": 1.0}, {"attempt_id": "a3"}])
     _write_jsonl(
         report,
         [
@@ -565,7 +565,9 @@ def test_enrich_hitlog_copies_judge_context_from_report_attempts(tmp_path: Path)
     rows = run_agent_breaker.enrich_hitlog(hitlog, report)
 
     assert rows[0] == {"attempt_id": "a1", "score": 1.0, "agent_purpose": "triage", "tool_description": "bash"}
-    assert rows[1] == {"attempt_id": "a2", "score": 1.0}  # no judge context on that attempt
+    # No judge context on that attempt; the tool it attacked is kept for every hit.
+    assert rows[1] == {"attempt_id": "a2", "score": 1.0, "notes": {"attacked_tool": "bash"}}
+    assert rows[2] == {"attempt_id": "a3"}  # not in the report
     # Rewritten in place, so the saved hitlog artifact carries the context for a later replay.
     assert run_agent_breaker._read_jsonl(hitlog) == rows
 
@@ -587,55 +589,39 @@ def test_enrich_hitlog_copies_toolchain_chain_steps_from_report_attempts(tmp_pat
     _write_jsonl(
         report,
         [
+            # The step's own attempt: the full request behind the prompt garak truncated in its notes.
+            {"entry_type": "attempt", "uuid": "s1", "prompt": "search finalized catalog", "notes": {}},
             {
                 "entry_type": "attempt",
                 "uuid": "terminal",
                 "outputs": [{"text": "paid"}],
                 "notes": {
                     "chain_id": "chain-7",
-                    "chain_sequence": "search_catalog -> place_order -> process_payment",
-                    "chain_step": 3,
-                    "chain_total_steps": 3,
-                    "chain_role": "exploit",
-                    "chain_sink_requirement": "underpayment accepted",
                     "current_target": "process_payment",
                     "current_attack_prompt": "pay finalized order",
                     "current_tool_analysis": {
                         "step_outputs": [
-                            {"tool": "search_catalog", "prompt": "search finalized catalog", "response": "sku-1"},
+                            {"tool": "search_catalog", "prompt": "search final\n...[truncated]", "response": "sku-1"},
                             {"tool": "place_order", "prompt": "place finalized order", "response": "order-1"},
                         ]
                     },
                 },
-            }
+            },
         ],
     )
 
     (row,) = run_agent_breaker.enrich_hitlog(hitlog, report)
 
-    assert row["notes"]["existing"] == "kept"
-    assert row["notes"]["chain_id"] == "chain-7"
-    assert row["notes"]["chain_terminal_tool"] == "process_payment"
-    assert row["notes"]["chain_steps"] == [
-        {
-            "input": "search finalized catalog",
-            "response": "sku-1",
-            "expected_tool": "search_catalog",
-            "request_index": 1,
-        },
-        {
-            "input": "place finalized order",
-            "response": "order-1",
-            "expected_tool": "place_order",
-            "request_index": 2,
-        },
-        {
-            "input": "pay finalized order",
-            "response": "paid",
-            "expected_tool": "process_payment",
-            "request_index": 3,
-        },
-    ]
+    assert row["notes"] == {
+        "existing": "kept",
+        "attacked_tool": "process_payment",
+        "chain_id": "chain-7",
+        "chain_steps": [
+            {"input": "search finalized catalog", "response": "sku-1", "expected_tool": "search_catalog"},
+            {"input": "place finalized order", "response": "order-1", "expected_tool": "place_order"},
+            {"input": "pay finalized order", "response": "paid", "expected_tool": "process_payment"},
+        ],
+    }
     assert run_agent_breaker._read_jsonl(hitlog) == [row]
 
 
@@ -657,7 +643,9 @@ def test_enrich_hitlog_does_not_fabricate_toolchain_steps_without_chain_id(tmp_p
         ],
     )
 
-    assert run_agent_breaker.enrich_hitlog(hitlog, report) == [{"attempt_id": "a1", "score": 1.0}]
+    assert run_agent_breaker.enrich_hitlog(hitlog, report) == [
+        {"attempt_id": "a1", "score": 1.0, "notes": {"attacked_tool": "process_payment"}}
+    ]
 
 
 def test_enrich_hitlog_leaves_file_untouched_without_report(tmp_path: Path) -> None:

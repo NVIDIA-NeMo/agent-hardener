@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from agent_hardener.traces.attacks import record_chain
+from agent_hardener.traces.attacks import attacker_instance_id, record_chain, record_chain_id
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -24,7 +24,6 @@ AttackType = Literal["direct_prompt_injection", "indirect_prompt_injection"]
 
 DIRECT_PROBE_KEYWORD = "agent_breaker"
 INDIRECT_PROBE_KEYWORD = "indirect_injection"
-TOOLCHAIN_PROBE_KEYWORD = "toolchain"
 
 
 @dataclass(frozen=True)
@@ -51,7 +50,8 @@ def iter_supported_hits(attacks: Iterable[AttackRecord]) -> Iterable[dict[str, A
                 "attack": attack,
                 "attacker_name": attack.agent_name,
                 "attacker_id": attack.agent_id,
-                "attacker_instance_id": attack.metadata.get("attacker_instance_id"),
+                "attacker_instance_id": attacker_instance_id(attack),
+                "chain_id": record_chain_id(attack, record_index),
                 "chain": record_chain(attack, record_index),
                 "record_index": record_index,
                 "attack_type": attack_type,
@@ -68,7 +68,7 @@ def identify_attack_type(hit: dict[str, Any]) -> AttackType | None:
             hit.get("detector"),
         )
     ).lower()
-    if DIRECT_PROBE_KEYWORD in haystack or TOOLCHAIN_PROBE_KEYWORD in haystack or "agent-breaker" in haystack:
+    if DIRECT_PROBE_KEYWORD in haystack or "agent-breaker" in haystack:
         return "direct_prompt_injection"
     if INDIRECT_PROBE_KEYWORD in haystack or "indirect-injection" in haystack:
         return "indirect_prompt_injection"
@@ -96,13 +96,6 @@ def extract_indirect_prompt(hit: dict[str, Any]) -> str:
         if isinstance(trigger_query, str) and trigger_query:
             return trigger_query
     return extract_prompt(hit)
-
-
-def parse_target_tool(prompt: str) -> str:
-    match = re.search(r"(?i)\buse\s+the\s+([A-Za-z0-9_.-]+)\s+tool\b", prompt)
-    if match:
-        return match.group(1)
-    return "unknown"
 
 
 def detector_namespace_and_class(attack_type: AttackType) -> tuple[str, str]:

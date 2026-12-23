@@ -40,7 +40,7 @@ Left as the detector judged them, with `tool_facts` recorded for reference:
 
 - a hit with no matching trace (`tool_facts: {"trace_status": "untraced"}`);
 - a hit the detector judged `blocked` or `error`;
-- an indirect hit, or a hit whose target tool cannot be read from the prompt.
+- an indirect hit, which names no target tool (a direct hit's is its `notes.attacked_tool`).
 
 ### How the attack report is computed
 

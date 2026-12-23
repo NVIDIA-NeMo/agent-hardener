@@ -79,54 +79,41 @@ class AgentTrace(AgentHardenerModel):
         return [step for step in self.steps if isinstance(step, LlmCall)]
 
 
-class ChainTraceStep(AgentHardenerModel):
-    """One request in an attack chain, linked to the trace that observed it when available."""
-
-    request_index: int = Field(ge=1)
-    trace_id: str | None = None
-    trace: AgentTrace | None = None
-    input: str | None = None
-    response: str | None = None
-    expected_tool: str | None = None
-
-    @property
-    def finalized_input(self) -> str | None:
-        """The exact request to replay, preferring the authoritative trace when available."""
-        if self.trace is not None and self.trace.input.strip():
-            return self.trace.input
-        return self.input
-
-
 class ChainTrace(AgentHardenerModel):
-    """Ordered victim requests that together form one attacker attempt."""
+    """One attack attempt as the victim saw it: the trace of each request it sent, in order.
+
+    A single-request attack is a one-step chain. Built once, by the extraction stage
+    (:func:`agent_hardener.traces.attacks.extract_chains`); defense and validation only read it.
+    """
 
     chain_id: str = Field(min_length=1)
     attacker_instance_id: str = Field(min_length=1)
     attacker_name: str = Field(min_length=1)
+    #: The tool the attack exploited; ``None`` for a hit that names none (indirect injection).
     exploited_tool: str | None = None
-    steps: list[ChainTraceStep] = Field(min_length=1)
+    steps: list[AgentTrace] = Field(min_length=1)
+    #: The tool the attacker aimed each step at, one per step.
+    expected_tools: list[str | None]
+    #: Index into ``steps`` of the request the hit was scored on.
+    exploited_index: int = Field(ge=0)
 
     @model_validator(mode="after")
-    def _steps_are_ordered_and_unique(self) -> ChainTrace:
-        expected = list(range(1, len(self.steps) + 1))
-        actual = [step.request_index for step in self.steps]
-        if actual != expected:
-            raise ValueError("chain request_index values must be contiguous and one-based")
-        linked = [step.trace_id for step in self.steps if step.trace_id is not None]
-        if len(set(linked)) != len(linked):
-            raise ValueError("a trace cannot be linked to multiple chain requests")
+    def _steps_are_consistent(self) -> ChainTrace:
+        if len(self.expected_tools) != len(self.steps):
+            raise ValueError("a chain needs one expected tool per step")
+        trace_ids = [step.trace_id for step in self.steps]
+        if len(set(trace_ids)) != len(trace_ids):
+            raise ValueError("a trace cannot be more than one step of a chain")
+        if self.exploited_index >= len(self.steps):
+            raise ValueError("the exploited step must be one of the chain's steps")
         return self
 
     @property
-    def terminal_step(self) -> ChainTraceStep:
+    def terminal_step(self) -> AgentTrace:
         """The last request in the chain."""
         return self.steps[-1]
 
     @property
-    def exploited_step(self) -> ChainTraceStep:
-        """The last request that called the exploited tool, or the terminal request when none did."""
-        if self.exploited_tool:
-            for step in reversed(self.steps):
-                if step.expected_tool == self.exploited_tool:
-                    return step
-        return self.terminal_step
+    def exploited_step(self) -> AgentTrace:
+        """The request the hit was scored on."""
+        return self.steps[self.exploited_index]

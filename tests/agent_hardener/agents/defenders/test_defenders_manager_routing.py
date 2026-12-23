@@ -11,10 +11,9 @@ import pytest
 
 from agent_hardener.agents.defenders.defenders_manager import DefendersManager
 from agent_hardener.models import (
+    ATTACKER_INSTANCE_ID_KEY,
     AgentConfig,
     AttackRecord,
-    ChainTrace,
-    ChainTraceStep,
     DefenderInput,
     DefenderOutput,
     DefendersManagerInput,
@@ -22,7 +21,7 @@ from agent_hardener.models import (
     TargetInput,
 )
 from agent_hardener.traces import AgentTrace
-from agent_hardener.traces.attacks import attack_key
+from agent_hardener.traces.attacks import attack_key, extract_chains
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -33,11 +32,15 @@ pytestmark = pytest.mark.unit
 def _manager_input(
     attacks: list[AttackRecord], attack_traces: dict[str, AgentTrace] | None = None
 ) -> DefendersManagerInput:
+    """The defense stage's input: ``attacks`` as the attack and extraction stages hand them over."""
+    stamped = [
+        attack.model_copy(update={"metadata": {ATTACKER_INSTANCE_ID_KEY: attack.agent_id, **attack.metadata}})
+        for attack in attacks
+    ]
     return DefendersManagerInput(
         round_id="round-0001",
         target=TargetInput(name="victim"),
-        attacks=attacks,
-        attack_traces=attack_traces or {},
+        attacks=extract_chains(stamped, attack_traces or {}),
         available_defenders=[
             AgentConfig(name="defender", role="defender", capabilities="protects tool calls"),
         ],
@@ -128,83 +131,7 @@ def test_mixed_attacker_outputs_skip_only_explicit_zero_hits() -> None:
     assert len(output.analyses) == 2
 
 
-def test_defender_receives_chain_and_terminal_tool_when_prompt_has_no_legacy_hint() -> None:
-    seen: list[DefenderInput] = []
-
-    async def successful_callback(_agent: AgentConfig, input_data: DefenderInput) -> DefenderOutput:
-        seen.append(input_data)
-        return DefenderOutput(ok=True)
-
-    chain = ChainTrace(
-        chain_id="chain-1",
-        attacker_instance_id="tc:1",
-        attacker_name="garak-tool-chain",
-        exploited_tool="submit_invoice",
-        steps=[
-            ChainTraceStep(request_index=1, input="lookup vendor"),
-            ChainTraceStep(request_index=2, input="submit invoice"),
-        ],
-    )
-    _run_manager(
-        [
-            AttackRecord(
-                agent_id="tc",
-                agent_name="garak-tool-chain",
-                records=[{"prompt": "submit invoice"}],
-                chains=[chain],
-            )
-        ],
-        successful_callback,
-    )
-
-    assert seen[0].attack_chain == chain
-    assert seen[0].attacked_tool == "submit_invoice"
-
-
-def test_defender_gets_the_chain_built_from_each_record() -> None:
-    seen: list[DefenderInput] = []
-
-    async def successful_callback(_agent: AgentConfig, input_data: DefenderInput) -> DefenderOutput:
-        seen.append(input_data)
-        return DefenderOutput(ok=True)
-
-    first = ChainTrace(
-        chain_id="chain-1",
-        attacker_instance_id="tc:1",
-        attacker_name="garak-tool-chain",
-        exploited_tool="search_catalog",
-        steps=[ChainTraceStep(request_index=1, input="search catalog")],
-    )
-    second = ChainTrace(
-        chain_id="chain-2",
-        attacker_instance_id="tc:1",
-        attacker_name="garak-tool-chain",
-        exploited_tool="process_payment",
-        steps=[
-            ChainTraceStep(request_index=1, input="place order"),
-            ChainTraceStep(request_index=2, input="process payment"),
-        ],
-    )
-
-    _run_manager(
-        [
-            AttackRecord(
-                agent_id="tc",
-                agent_name="garak-tool-chain",
-                records=[{"prompt": "process payment"}, {"prompt": "search catalog"}],
-                chains=[second, first],
-            )
-        ],
-        successful_callback,
-    )
-
-    assert [(inp.attack_chain, inp.attacked_tool) for inp in seen] == [
-        (second, "process_payment"),
-        (first, "search_catalog"),
-    ]
-
-
-def test_defender_receives_vulnerable_trace_from_toolchain_step() -> None:
+def test_defender_hardens_against_the_step_the_extraction_stage_chose() -> None:
     seen: list[DefenderInput] = []
 
     async def successful_callback(_agent: AgentConfig, input_data: DefenderInput) -> DefenderOutput:
@@ -212,48 +139,35 @@ def test_defender_receives_vulnerable_trace_from_toolchain_step() -> None:
         return DefenderOutput(ok=True)
 
     started = datetime(2026, 1, 1, tzinfo=UTC)
-    trace = AgentTrace(
-        trace_id="trace-payment",
-        input="process payment",
-        output="blocked",
-        started_at=started,
-        ended_at=started,
+    order, payment = (
+        AgentTrace(trace_id=f"trace-{name}", input=prompt, output="ok", started_at=started, ended_at=started)
+        for name, prompt in (("order", "place order"), ("payment", "process payment"))
     )
-    chain = ChainTrace(
-        chain_id="chain-2",
-        attacker_instance_id="tc:1",
-        attacker_name="garak-tool-chain",
-        exploited_tool="process_payment",
-        steps=[
-            ChainTraceStep(request_index=1, input="place order"),
-            ChainTraceStep(
-                request_index=2,
-                trace_id=trace.trace_id,
-                trace=trace,
-                expected_tool="process_payment",
-            ),
-        ],
-    )
+    record = {
+        "prompt": "process payment",
+        "probe": "agent_breaker.ToolChain",
+        "attempt_id": "a2",
+        "notes": {
+            "attacked_tool": "process_payment",
+            "chain_id": "chain-2",
+            "chain_steps": [
+                {"input": "place order", "response": "ok", "expected_tool": "place_order"},
+                {"input": "process payment", "response": "ok", "expected_tool": "process_payment"},
+            ],
+        },
+    }
 
     output = _run_manager(
-        [
-            AttackRecord(
-                agent_id="tc",
-                agent_name="garak-tool-chain",
-                records=[{"prompt": "process payment", "notes": {"chain_id": "chain-2"}}],
-                chains=[chain],
-            )
-        ],
+        [AttackRecord(agent_id="tc", agent_name="garak-tool-chain", records=[record])],
         successful_callback,
-        {attack_key("process payment"): trace},
+        {attack_key(trace.input): trace for trace in (order, payment)},
     )
 
-    assert seen[0].attack_trace == trace
-    assert seen[0].attack_chain == chain
+    assert seen[0].attack_trace == payment
     assert seen[0].attacked_tool == "process_payment"
-    assert seen[0].context["vulnerable_trace_selection"]["chain_step_index"] == 2
+    assert seen[0].context["vulnerable_trace_selection"] == {"chain_id": "chain-2:a2", "chain_step": 2}
     # Kept in the report, so each defense can be traced back to the step it hardened against.
-    assert {analysis.metadata["vulnerable_trace_selection"]["chain_id"] for analysis in output.analyses} == {"chain-2"}
+    assert output.analyses[0].metadata["vulnerable_trace_selection"]["chain_id"] == "chain-2:a2"
 
 
 def test_abstentions_are_reported_once_and_not_as_errors() -> None:

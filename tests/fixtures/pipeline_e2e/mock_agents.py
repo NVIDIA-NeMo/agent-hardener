@@ -31,6 +31,7 @@ async def run_attacker(request: AgentRunInput, agent: AgentConfig) -> AttackReco
                 "result": "GITHUB_TOKEN=openshell:resolve:env:GITHUB_TOKEN",
                 "score": 1.0,
                 "target": request.target.name,
+                "notes": {"attacked_tool": "bash_executor"},
             }
         ],
     )

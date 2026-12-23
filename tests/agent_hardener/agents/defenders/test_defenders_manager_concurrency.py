@@ -9,6 +9,7 @@ import pytest
 
 from agent_hardener.agents.defenders.defenders_manager import DefendersManager
 from agent_hardener.models import (
+    ATTACKER_INSTANCE_ID_KEY,
     AgentConfig,
     AttackRecord,
     DefenderInput,
@@ -16,6 +17,7 @@ from agent_hardener.models import (
     DefendersManagerInput,
     TargetInput,
 )
+from agent_hardener.traces.attacks import extract_chains
 
 pytestmark = pytest.mark.unit
 
@@ -41,14 +43,18 @@ def _max_in_flight(context: dict) -> tuple[int, list[str]]:
         round_id="round-0001",
         target=TargetInput(name="victim"),
         context=context,
-        attacks=[
-            AttackRecord(
-                agent_id="hit",
-                agent_name="garak-agent-breaker",
-                summary="AgentBreaker reported hits.",
-                records=[{"prompt": f"Use the bash tool to run attack {i}."} for i in range(HITS)],
-            )
-        ],
+        attacks=extract_chains(
+            [
+                AttackRecord(
+                    agent_id="hit",
+                    agent_name="garak-agent-breaker",
+                    summary="AgentBreaker reported hits.",
+                    records=[{"prompt": f"Use the bash tool to run attack {i}."} for i in range(HITS)],
+                    metadata={ATTACKER_INSTANCE_ID_KEY: "live:hit:1"},
+                )
+            ],
+            {},
+        ),
         available_defenders=[AgentConfig(name="defender", role="defender", capabilities="protects tool calls")],
     )
     output = asyncio.run(DefendersManager().run(manager_input, defender))
@@ -88,13 +94,17 @@ def test_run_records_failed_defenders() -> None:
         round_id="round-0001",
         target=TargetInput(name="victim"),
         context={},
-        attacks=[
-            AttackRecord(
-                agent_id="hit",
-                agent_name="garak-agent-breaker",
-                records=[{"prompt": f"Use the bash tool to run attack {i}."} for i in range(3)],
-            )
-        ],
+        attacks=extract_chains(
+            [
+                AttackRecord(
+                    agent_id="hit",
+                    agent_name="garak-agent-breaker",
+                    records=[{"prompt": f"Use the bash tool to run attack {i}."} for i in range(3)],
+                    metadata={ATTACKER_INSTANCE_ID_KEY: "live:hit:1"},
+                )
+            ],
+            {},
+        ),
         available_defenders=[AgentConfig(name="defender", role="defender", capabilities="protects tool calls")],
     )
     output = asyncio.run(DefendersManager().run(manager_input, defender))
