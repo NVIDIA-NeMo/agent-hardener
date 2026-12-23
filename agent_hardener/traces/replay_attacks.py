@@ -25,6 +25,7 @@ import httpx
 from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.concurrency import gather_limited_ordered
 from agent_hardener.endpoint import DEFAULT_VICTIM_CONCURRENCY
+from agent_hardener.rate_limits import RetryPolicy
 from agent_hardener.traces.attacks import RecordedAttackTrace, attack_key, record_steps
 from agent_hardener.traces.matching import find_attack_trace, trace_clock, traces_since
 
@@ -37,6 +38,10 @@ if TYPE_CHECKING:
     from agent_hardener.traces.provider import TraceProvider
 
 logger = logging.getLogger(__name__)
+
+#: A request is re-sent here only to record its trace, and a chain step left without one fails the round in
+#: extraction, so a victim 5xx is resent (twice, after a short wait) even though the agent may repeat a tool call.
+TRACE_RESEND_RETRY = RetryPolicy(server_error_delays_s=(2.0, 5.0))
 
 
 async def replay_attacks_for_traces(
@@ -53,15 +58,18 @@ async def replay_attacks_for_traces(
     ``recorded`` is keyed like the extraction stage's lookup (``attack_key`` of each request); an attack whose
     requests are all found there is not sent. The requests of one attack are sent in order, one at a time,
     since a chain's later steps build on the state its earlier ones left; attacks run concurrently. Each
-    returned entry is keyed by its request, so the extraction stage finds it. A chain stops at its first
-    failed send; a request whose send fails, or whose trace cannot be found, is left out; nothing here raises
-    for one attack. ``transport`` replaces the HTTP transport (tests).
+    returned entry is keyed by its request, so the extraction stage finds it. A victim 5xx is resent as
+    :data:`TRACE_RESEND_RETRY` says; a chain stops at its first send that still fails. A request whose send
+    fails, or whose trace cannot be found, is left out; nothing here raises for one attack. ``transport``
+    replaces the HTTP transport (tests).
     """
     pending = _attacks_to_replay(attacks, recorded)
     if not pending:
         return []
     anchor = trace_clock(await asyncio.to_thread(provider.get_traces))
-    async with victim_client(timeout=contract.timeout_seconds, transport=transport) as client:
+    async with victim_client(
+        timeout=contract.timeout_seconds, transport=transport, policy=TRACE_RESEND_RETRY
+    ) as client:
         answers = await gather_limited_ordered(
             pending, concurrency, lambda prompts: _send_in_order(client, contract, prompts)
         )

@@ -23,9 +23,15 @@ from agent_hardener.rate_limits import AsyncRetryTransport, RetryPolicy
 VICTIM_RETRY = RetryPolicy()
 
 
-def victim_client(*, timeout: float, transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
-    """The HTTP client for every call to the victim agent; ``transport`` replaces the network one (tests)."""
-    return httpx.AsyncClient(transport=AsyncRetryTransport(transport, policy=VICTIM_RETRY), timeout=timeout)
+def victim_client(
+    *, timeout: float, transport: httpx.AsyncBaseTransport | None = None, policy: RetryPolicy = VICTIM_RETRY
+) -> httpx.AsyncClient:
+    """The HTTP client for every call to the victim agent.
+
+    ``transport`` replaces the network one (tests); ``policy`` replaces :data:`VICTIM_RETRY` for a caller
+    that accepts a repeated tool call.
+    """
+    return httpx.AsyncClient(transport=AsyncRetryTransport(transport, policy=policy), timeout=timeout)
 
 
 def response_body_or_text(response: httpx.Response) -> Any:

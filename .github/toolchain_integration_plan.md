@@ -205,7 +205,7 @@ The detector judges the last answer, as Garak does. Our guardrail answers a bloc
 
 ### 4.7 `--replay`
 
-`--replay` loads a saved hitlog and, when present, the round's `attack_traces.json`. As on `main`, before defense it sends to the victim every attack that has a request with no recorded trace (`traces/replay_attacks.py`): every step of a ToolChain hit, one at a time and in order, with chains run concurrently. Each step's trace is matched as in a live run, and then the round goes through extraction, defense and validation like a live run.
+`--replay` loads a saved hitlog and, when present, the round's `attack_traces.json`. As on `main`, before defense it sends to the victim every attack that has a request with no recorded trace (`traces/replay_attacks.py`): every step of a ToolChain hit, one at a time and in order, with chains run concurrently. A step that gets a victim 5xx is resent up to twice. Each step's trace is matched as in a live run, and then the round goes through extraction, defense and validation like a live run.
 
 ### 4.8 Reports (`final_log/validation_summary.py`)
 
@@ -267,7 +267,7 @@ Run `--replay` on a saved ToolChain hitlog with its `attack_traces.json`, and sh
 
 - Defenders choosing a different tool of the chain to guard (for example an earlier step's tool) is out of scope: AH chooses the attacked tool once, in extraction.
 - The smoke check is not in CI. CI runs only the Helix war-game, whose example agents run AB without a ToolChain recon file; adding it means a recon file per example agent and a longer war-game.
-- A ToolChain hit with a step that has no trace fails the round in extraction. With traces off, or a failing trace provider, a round with ToolChain hits fails instead of falling back. Under `--replay` this includes a victim 5xx while a step is re-sent for its trace: the victim client does not resend a 5xx (the agent may already have called its tools), so the chain stops there and its later steps have no trace.
+- A ToolChain hit with a step that has no trace fails the round in extraction. With traces off, or a failing trace provider, a round with ToolChain hits fails instead of falling back. Under `--replay`, a step re-sent for its trace that gets a victim 5xx is resent twice more after a short wait (`TRACE_RESEND_RETRY`), accepting that the agent may repeat a tool call; if it still fails, the chain stops there and its later steps have no trace.
 - Traces are indexed by normalized input, so two chains that sent the same request text share that step's trace (the first one recorded).
 - A hitlog written before `notes.attacked_tool` fails extraction for AB and ToolChain hits; re-enrich it from its Garak report (`enrich_hitlog`).
 - The guardrails defender declines attacks whose arguments match ordinary use and whose harm lies in who asked (authorization attacks on `identity`, `merge_pr`, order lookups); a rail that sees only the tool call cannot block them.
