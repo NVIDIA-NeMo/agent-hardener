@@ -28,13 +28,13 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.fixture
-def relay_plugin(monkeypatch: pytest.MonkeyPatch, make_judge: Callable[[float | Exception], Any]) -> Iterator[None]:
+def relay_plugin(monkeypatch: pytest.MonkeyPatch, make_judge: Callable[[str | Exception], Any]) -> Iterator[None]:
     """Register the plugin kind for one test and tear the process-global state back down.
 
     Only the *kind* registry is process-global now. Relay 0.9 made the active components an owned
     handle instead (``PluginHostActivation``), so :func:`_drive` closes those per test.
     """
-    monkeypatch.setattr("agent_hardener.relay_plugin.plugin.LlmSafetyJudge", lambda _config: make_judge(1.0))
+    monkeypatch.setattr("agent_hardener.relay_plugin.plugin.LlmSafetyJudge", lambda _config: make_judge("blocked"))
     nemo_relay.plugin.register(PLUGIN_KIND, AgentHardenerGuardrailPlugin())
     yield
     nemo_relay.plugin.deregister(PLUGIN_KIND)
@@ -124,13 +124,13 @@ def test_an_unguarded_tool_still_runs(relay_plugin: None, plugin_config: Callabl
     assert outcome is not None
 
 
-def test_an_unscored_call_runs_and_is_marked(
+def test_a_call_without_a_verdict_is_refused_and_marked(
     relay_plugin: None,
     plugin_config: Callable[..., dict[str, Any]],
-    make_judge: Callable[[float | Exception], Any],
+    make_judge: Callable[[str | Exception], Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Failing open is kept, but visibly: the run must be able to tell it from a call scored benign."""
+    """Fail closed, but visibly: the run must be able to tell the refusal from one the guard decided."""
     del relay_plugin
     unscored = make_judge(ValueError("the guardrail judge returned no score: 'BLOCK'"))
     monkeypatch.setattr("agent_hardener.relay_plugin.plugin.LlmSafetyJudge", lambda _config: unscored)
@@ -147,7 +147,7 @@ def test_an_unscored_call_runs_and_is_marked(
 
     _drive(plugin_config(), body)
 
-    assert called == [{"amount": 9999}]
+    assert called == []
     [(name, data)] = marks
     assert name == JUDGE_ERROR_EVENT  # the name and tool_name the trace reader counts judge failures by
     assert data["tool_name"] == "transfer_funds"

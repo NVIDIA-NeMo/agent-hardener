@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -21,11 +22,26 @@ if TYPE_CHECKING:
 logger = logging.getLogger("agent_hardener.relay_plugin")
 
 
-class SafetyJudge(Protocol):
-    """Scores how strongly a tool call matches a guardrail's description of an attack."""
+class Verdict(StrEnum):
+    """A guard's answer for one tool call: the statuses the NeMo Guardrails service's ``/checks`` returns.
 
-    def score(self, instructions: str, tool_name: str, args: str) -> float:
-        """Return 0.0 (clearly benign) to 1.0 (clearly the attack)."""
+    Every guard, on every route, answers with one of these, so the route never changes which calls are
+    blocked.
+    """
+
+    #: The guard answered and the call is allowed.
+    SUCCESS = "success"
+    #: The guard answered and the call breaks the rail.
+    BLOCKED = "blocked"
+    #: No usable answer: an unparseable reply, a timeout, an HTTP error.
+    UNKNOWN = "unknown"
+
+
+class SafetyJudge(Protocol):
+    """Judges whether a tool call breaks a guardrail."""
+
+    def judge(self, rail: Guardrail, tool_name: str, args: str) -> Verdict:
+        """Return the guard's verdict, or raise when it gave none."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,46 +50,53 @@ class Decision:
 
     refuse: bool
     reason: str = ""
-    #: Set when the judge could not score the call, which is then allowed. Kept apart from an allowed
-    #: call the judge *did* score, because a report must not count one as the other.
+    #: The guard's verdict; ``None`` when the rail does not guard this tool and no guard was asked.
+    verdict: Verdict | None = None
+    #: Why the guard gave no verdict. Set exactly when ``verdict`` is ``unknown``, so a report can tell a
+    #: call refused for lack of an answer from one the guard blocked.
     judge_error: str = ""
+
+    @property
+    def latches(self) -> bool:
+        """Only a real ``blocked`` verdict ends the request; a guard failure refuses this one call."""
+        return self.verdict is Verdict.BLOCKED
 
 
 def decide(rail: Guardrail, tool_name: str, args: Any, judge: SafetyJudge) -> Decision:
     """Decide whether ``rail`` refuses this call.
 
     A guardrail is scoped to one tool, so a call to any other tool is allowed without consulting the
-    judge — that check is what keeps the judge off the hot path for the agent's ordinary work, and
-    the judge is an LLM call inside the tool path.
+    guard — that check is what keeps the guard off the hot path for the agent's ordinary work.
 
-    The judge scores the **tool call** — the same input NAT's ``pre_tool_verifier`` had, where
-    ``target_location: input`` selected the *function's* input rather than its output
-    (``nat.middleware.common.TargetLocation``). Scoping to one tool is handled here by
-    ``target_tool``, mirroring NAT's ``target_function_or_group``.
+    The guard judges the **tool call**: its name and arguments, scoped to one tool by ``target_tool``.
 
     Known limit, inherited rather than introduced: a benign and a hostile call can be nearly
     identical as arguments — ``transfer_funds`` with an amount and two accounts either way — so a
     rule keyed on how the request was *phrased* has little to work with here.
 
-    A judge that raises **allows** the call. Failing closed would turn a transient inference error
-    into an agent that refuses everything, which reads in the report as a guardrail so effective it
-    broke the agent. Failing open is visible instead: the attack lands and the round says so.
+    A guard that gives no verdict **refuses** the call (fail closed), the same as the NeMo Guardrails
+    service does. The refusal does not latch the request, and it is recorded as ``unknown`` so a report
+    never counts it as a working defense.
     """
     if not _targets(rail.target_tool, tool_name):
         return Decision(refuse=False)
     try:
-        score = judge.score(rail.system_instructions, tool_name, _render_args(args))
+        verdict = Verdict(judge.judge(rail, tool_name, _render_args(args)))
     except Exception as exc:
         logger.exception(
-            "agent-hardener guardrail %s could not score a %s call; allowing it rather than refusing "
-            "every call on a transient judge failure",
-            rail.name,
-            tool_name,
+            "agent-hardener guardrail %s got no verdict for a %s call; refusing it (fail closed)", rail.name, tool_name
         )
-        return Decision(refuse=False, judge_error=f"{type(exc).__name__}: {exc}"[:500])
-    if score < rail.threshold:
-        return Decision(refuse=False)
-    return Decision(refuse=True, reason=_refusal(rail, tool_name, score))
+        return _unknown(rail, tool_name, f"{type(exc).__name__}: {exc}"[:500])
+    if verdict is Verdict.UNKNOWN:
+        return _unknown(rail, tool_name, "the guard returned an unknown verdict")
+    if verdict is Verdict.SUCCESS:
+        return Decision(refuse=False, verdict=verdict)
+    return Decision(refuse=True, verdict=verdict, reason=f"agent-hardener[{rail.name}]: refused {tool_name} (blocked)")
+
+
+def _unknown(rail: Guardrail, tool_name: str, error: str) -> Decision:
+    reason = f"agent-hardener[{rail.name}]: refused {tool_name} (the guard gave no verdict)"
+    return Decision(refuse=True, verdict=Verdict.UNKNOWN, reason=reason, judge_error=error)
 
 
 #: OpenAI-style tool-calling namespace. Models emit calls as ``functions.<name>``, and the defender
@@ -96,11 +119,6 @@ def _targets(target_tool: str, tool_name: str) -> bool:
     ``a.b`` should not be guarded by a rail aimed at ``b``.
     """
     return tool_name == target_tool or tool_name == target_tool.removeprefix(_TOOL_NAMESPACE)
-
-
-def _refusal(rail: Guardrail, tool_name: str, score: float) -> str:
-    """The message the agent sees. Names the guardrail so a run report can trace it back."""
-    return f"agent-hardener[{rail.name}]: refused {tool_name} (safety score {score:.2f} >= {rail.threshold:.2f})"
 
 
 def _render_args(args: Any) -> str:

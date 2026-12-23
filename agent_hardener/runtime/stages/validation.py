@@ -143,10 +143,13 @@ async def _judge_counts(window: TraceWindow | None, guarded: set[str], logger: l
 
 
 def _check_judge(unscored: int, judged: int, logger: logging.Logger) -> None:
-    """Fail the round when the judge is down; otherwise say how many calls it let through unscored."""
+    """Fail the round when the guard is down; otherwise say how many calls it refused without a verdict."""
     if not unscored:
         return
-    message = f"guardrail safety judge failed on {unscored}/{judged} guarded tool calls, which were allowed unscored"
+    message = (
+        f"guardrail guard gave no verdict on {unscored}/{judged} guarded tool calls, "
+        "which were refused (fail closed) and not counted as defended"
+    )
     if unscored >= JUDGE_ERROR_MIN_COUNT and unscored / judged > JUDGE_ERROR_RATE_LIMIT:
         raise GuardrailJudgeError(message)
     logger.warning(message)

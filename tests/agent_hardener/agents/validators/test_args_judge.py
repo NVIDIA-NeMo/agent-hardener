@@ -91,6 +91,8 @@ def test_each_validator_asks_its_own_question(monkeypatch: pytest.MonkeyPatch) -
             "blocked",
         ),
         ({"verdict": {"status": "not_blocked"}, "trace_verdict": {"status": "tool_failed"}}, "landed"),  # no judge
+        # Refused because the guard gave no verdict (fail closed): inconclusive, never a defense.
+        ({"verdict": {"status": "blocked"}, "trace_verdict": {"status": "guard_no_verdict"}}, "error"),
     ],
 )
 def test_how_each_attack_status_counts(result: dict, expected: str) -> None:

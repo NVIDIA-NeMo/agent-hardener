@@ -164,7 +164,8 @@ def _intercept(rail: Guardrail, judge: SafetyJudge, blocked_message: str) -> Cal
         if decision.judge_error:
             _record_judge_error(rail.name, context.tool_name, context.tool_call_id, decision.judge_error)
         if decision.refuse:
-            _latch(blocked_message)
+            if decision.latches:
+                _latch(blocked_message)
             return nemo_relay.ToolExecutionInterceptOutcome(
                 _refusal_payload(decision.reason, context.tool_name, context.tool_call_id)
             )
@@ -236,10 +237,10 @@ def _record_latch() -> None:
 
 
 def _record_judge_error(rail: str, tool_name: str, tool_call_id: str | None, error: str) -> None:
-    """Mark a call the judge could not score, so a run report can tell it from one scored benign.
+    """Mark a call the guard gave no verdict for, so a run report can tell it from one the guard blocked.
 
-    The policy fails open, so without this the call reads in the transcript exactly like one the
-    judge looked at and passed.
+    The policy fails closed, so without this the refusal reads in the transcript exactly like one the
+    guard decided, and a guard outage would count as a working defense.
     """
     try:
         nemo_relay.scope.event(

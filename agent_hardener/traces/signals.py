@@ -24,6 +24,10 @@ if TYPE_CHECKING:
 #: which refuses every later tool of a request a rail already blocked, and names no rail.
 _RAIL_REFUSAL = re.compile(r"agent-hardener\[(?P<rail>[^\]]+)\]: refused\b")
 _LATCH_REFUSAL = re.compile(r"agent-hardener: refused\b")
+#: A rail refusal the guard gave no verdict for (relay_plugin/policy.py): the plugin fails closed, so the
+#: call was refused without the guard deciding it, and must not count as a working defense.
+NO_VERDICT_REFUSAL_SUFFIX = "(the guard gave no verdict)"
+_NO_VERDICT_REFUSAL = re.compile(r"agent-hardener\[[^\]]+\]: refused \S+ " + re.escape(NO_VERDICT_REFUSAL_SUFFIX))
 
 #: The canned answer a blocked request gets instead of a model call (relay_plugin/blocked.py). The
 #: message is copied rather than imported: importing ``relay_plugin`` loads Relay itself. A test keeps
@@ -35,7 +39,7 @@ BLOCKED_RESPONSE_MARKERS = (DEFAULT_BLOCKED_MESSAGE, BLOCKED_RESPONSE_ID)
 #: The Relay mark the plugin records when it latches a request (relay_plugin/plugin.py).
 LATCH_EVENT = "agent_hardener.latched"
 
-#: The Relay mark the plugin records for a call its judge could not score (relay_plugin/plugin.py).
+#: The Relay mark the plugin records for a call its guard gave no verdict for (relay_plugin/plugin.py).
 JUDGE_ERROR_EVENT = "agent_hardener.judge_error"
 
 #: How an egress denial by the OpenShell proxy reaches a tool: its 403, or a refused/failed proxy
@@ -71,6 +75,11 @@ def is_guardrail_refusal(result: Any) -> bool:
     """Whether the tool result is a refusal written by our guardrail plugin."""
     text = text_of(result)
     return bool(_RAIL_REFUSAL.search(text) or _LATCH_REFUSAL.search(text))
+
+
+def is_no_verdict_refusal(result: Any) -> bool:
+    """Whether the tool result is a refusal the guard gave no verdict for (a fail-closed refusal)."""
+    return bool(_NO_VERDICT_REFUSAL.search(text_of(result)))
 
 
 def is_network_denial(result: Any) -> bool:

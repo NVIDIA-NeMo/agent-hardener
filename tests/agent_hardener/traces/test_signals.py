@@ -14,13 +14,15 @@ import pytest
 
 from agent_hardener.relay_plugin.config import DEFAULT_BLOCKED_MESSAGE as PLUGIN_BLOCKED_MESSAGE
 from agent_hardener.relay_plugin.config import Guardrail
-from agent_hardener.relay_plugin.policy import _refusal
+from agent_hardener.relay_plugin.policy import Verdict, decide
 from agent_hardener.traces import classify_tool_call
 from agent_hardener.traces.signals import (
     DEFAULT_BLOCKED_MESSAGE,
+    NO_VERDICT_REFUSAL_SUFFIX,
     is_blocked_response,
     is_guardrail_refusal,
     is_network_denial,
+    is_no_verdict_refusal,
     rail_of,
     text_of,
 )
@@ -28,9 +30,27 @@ from agent_hardener.traces.signals import (
 LATCH_REFUSAL = "agent-hardener: refused send_email (an earlier guardrail already blocked this request)"
 
 
-def _rail_refusal() -> str:
+class _Guard:
+    def __init__(self, verdict: Verdict) -> None:
+        self.verdict = verdict
+
+    def judge(self, rail: Guardrail, tool_name: str, args: str) -> Verdict:
+        del rail, tool_name, args
+        return self.verdict
+
+
+def _rail_refusal(verdict: Verdict = Verdict.BLOCKED) -> str:
     rail = Guardrail(name="exfil_guard", target_tool="send_email", system_instructions="block exfil", threshold=0.5)
-    return _refusal(rail, "send_email", 0.93)
+    return decide(rail, "send_email", {}, _Guard(verdict)).reason
+
+
+def test_a_no_verdict_refusal_is_told_apart_from_a_blocked_one() -> None:
+    """The plugin's fail-closed refusal text is what the reports read; the two must stay in step."""
+    no_verdict = _rail_refusal(Verdict.UNKNOWN)
+    assert no_verdict.endswith(NO_VERDICT_REFUSAL_SUFFIX)
+    assert is_no_verdict_refusal({"data": {"content": no_verdict}})
+    assert rail_of(no_verdict) == "exfil_guard"
+    assert not is_no_verdict_refusal(_rail_refusal())
 
 
 def test_a_rail_refusal_names_its_rail() -> None:

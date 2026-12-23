@@ -83,10 +83,10 @@ async def _collect(stream: AsyncIterator[Any]) -> list[Any]:
 
 
 def test_rail_refuses_a_risky_call_latches_the_request_and_skips_the_tool(
-    blocked: BlockedRequests, make_judge: Callable[[float | Exception], Any]
+    blocked: BlockedRequests, make_judge: Callable[[str | Exception], Any]
 ) -> None:
     next_call, seen = _downstream()
-    intercept = plugin._intercept(_rail(), make_judge(0.95), _MESSAGE)
+    intercept = plugin._intercept(_rail(), make_judge("blocked"), _MESSAGE)
 
     outcome = asyncio.run(intercept(_tool_context(), next_call))
 
@@ -96,10 +96,10 @@ def test_rail_refuses_a_risky_call_latches_the_request_and_skips_the_tool(
 
 
 def test_rail_forwards_an_allowed_call_without_latching(
-    blocked: BlockedRequests, make_judge: Callable[[float | Exception], Any]
+    blocked: BlockedRequests, make_judge: Callable[[str | Exception], Any]
 ) -> None:
     next_call, seen = _downstream()
-    intercept = plugin._intercept(_rail(), make_judge(0.1), _MESSAGE)
+    intercept = plugin._intercept(_rail(), make_judge("success"), _MESSAGE)
 
     outcome = asyncio.run(intercept(_tool_context(args={"amount": 5}), next_call))
 
@@ -108,26 +108,28 @@ def test_rail_forwards_an_allowed_call_without_latching(
     assert not blocked.is_blocked("req-1")
 
 
-def test_rail_ignores_tools_it_does_not_target(make_judge: Callable[[float | Exception], Any]) -> None:
+def test_rail_ignores_tools_it_does_not_target(make_judge: Callable[[str | Exception], Any]) -> None:
     next_call, seen = _downstream()
-    intercept = plugin._intercept(_rail(), make_judge(1.0), _MESSAGE)
+    intercept = plugin._intercept(_rail(), make_judge("blocked"), _MESSAGE)
 
     asyncio.run(intercept(_tool_context(tool_name="read_file"), next_call))
 
     assert len(seen) == 1
 
 
-def test_a_judge_failure_is_recorded_and_the_call_is_allowed(
-    monkeypatch: pytest.MonkeyPatch, make_judge: Callable[[float | Exception], Any]
+def test_a_guard_failure_is_recorded_and_the_call_is_refused_without_latching(
+    blocked: BlockedRequests, monkeypatch: pytest.MonkeyPatch, make_judge: Callable[[str | Exception], Any]
 ) -> None:
     recorded: list[tuple[Any, ...]] = []
     monkeypatch.setattr(plugin, "_record_judge_error", lambda *args: recorded.append(args))
     next_call, seen = _downstream()
     intercept = plugin._intercept(_rail(), make_judge(TimeoutError("judge down")), _MESSAGE)
 
-    asyncio.run(intercept(_tool_context(call_id="call-9"), next_call))
+    outcome = asyncio.run(intercept(_tool_context(call_id="call-9"), next_call))
 
-    assert len(seen) == 1
+    assert seen == []  # fail closed: the tool never ran
+    assert "the guard gave no verdict" in str(outcome.result)
+    assert not blocked.is_blocked("req-1")  # a guard failure refuses this one call, not the whole request
     assert recorded == [("custom_guardrail_1", "transfer_funds", "call-9", "TimeoutError: judge down")]
 
 
@@ -434,8 +436,8 @@ def _register(config: dict[str, Any], context: _Context) -> None:
 
 
 @pytest.fixture
-def fake_judge(monkeypatch: pytest.MonkeyPatch, make_judge: Callable[[float | Exception], Any]) -> None:
-    monkeypatch.setattr(plugin, "LlmSafetyJudge", lambda _model: make_judge(0.0))
+def fake_judge(monkeypatch: pytest.MonkeyPatch, make_judge: Callable[[str | Exception], Any]) -> None:
+    monkeypatch.setattr(plugin, "LlmSafetyJudge", lambda _model: make_judge("success"))
 
 
 def test_register_installs_rails_in_authoring_order_ahead_of_the_latch(

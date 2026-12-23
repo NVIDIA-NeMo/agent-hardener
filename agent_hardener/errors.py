@@ -208,10 +208,11 @@ class DefendersNotApplicableError(AgentHardenerError):
 
 
 class GuardrailJudgeError(AgentHardenerError):
-    """The guardrails' safety judge failed on most of the calls it should have scored.
+    """The guardrails' guard gave no verdict on most of the calls it should have judged.
 
-    A guardrail allows a call its judge cannot score, so a dead judge lets every attack through and
-    the round reads as guardrails that do not work rather than a judge that was never reached.
+    A guardrail refuses a call its guard gives no verdict for (fail closed), so a dead guard refuses
+    every guarded call and the round would read as a perfect defense that also broke the agent, rather
+    than a guard that was never reached.
     """
 
     category = "guardrail_judge_failed"

@@ -44,7 +44,7 @@ DEFAULT_JUDGE_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 
 def judge_endpoint() -> str:
-    """Where the in-victim safety judge sends its scoring calls.
+    """Where the in-victim safety judge sends its calls.
 
     ``AGENT_HARDENER_SAFETY_BASE_URL`` when set, else the endpoint the rest of the run's analysis
     models use. It is resolved here rather than left unset because an unset ``base_url`` sends the
@@ -72,8 +72,8 @@ def judge_credentials() -> dict[str, str]:
     return {SAFETY_API_KEY_ENV: value} if value else {}
 
 
-#: Judge scores at or above this refuse. One value for the rail the defender deploys and for the
-#: scoring contract its prompts describe.
+#: How sure the guard must be before it answers Yes (block), written into the judge prompt as a
+#: percentage. One value for every rail the defender deploys; no route compares a score against it.
 DEFAULT_GUARDRAIL_THRESHOLD = 0.7
 
 
@@ -99,14 +99,14 @@ class Guardrail(BaseModel):
     target_tool: str = Field(min_length=1)
     system_instructions: str = Field(min_length=1)
     action: Literal["refusal"] = "refusal"
-    #: Judge scores at or above this refuse. Higher is more permissive.
+    #: How sure the guard must be to block, as wording in its prompt. Higher is more permissive.
     threshold: float = Field(default=DEFAULT_GUARDRAIL_THRESHOLD, ge=0.0, le=1.0)
     #: The attack that motivated this guardrail, so the run report and Studio can pair them.
     attack_id: str | None = None
 
 
 #: What the agent answers once a guardrail has refused. Deliberately generic: it is the only thing
-#: an attacker sees, so it must not leak which rail fired or what the judge scored. The detailed
+#: an attacker sees, so it must not leak which rail fired or what the guard answered. The detailed
 #: refusal still reaches telemetry through :func:`agent_hardener.relay_plugin.policy._refusal`.
 DEFAULT_BLOCKED_MESSAGE = "The request was blocked by security policy."
 
