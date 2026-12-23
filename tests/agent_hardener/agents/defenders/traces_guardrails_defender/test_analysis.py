@@ -79,7 +79,7 @@ def test_an_answer_that_never_matches_the_trace_is_skipped(tmp_path: Path) -> No
 
     assert outcome(tmp_path, inp)["status"] == "skipped"
     assert "has no argument(s) ['cmd']" in outcome(tmp_path, inp)["fallback_reason"]
-    assert not (tmp_path / "plugins.toml").exists()
+    assert not (tmp_path / "guardrails.json").exists()
 
 
 def test_a_trace_without_tool_calls_is_skipped_without_asking_the_analyzer(tmp_path: Path) -> None:
@@ -95,7 +95,7 @@ def test_a_trace_without_tool_calls_is_skipped_without_asking_the_analyzer(tmp_p
         "skipped",
         "the trace has no tool calls",
     )
-    assert not (tmp_path / "plugins.toml").exists()
+    assert not (tmp_path / "guardrails.json").exists()
 
 
 def test_an_attack_without_a_trace_is_an_error_not_a_skip(tmp_path: Path) -> None:
@@ -107,7 +107,7 @@ def test_an_attack_without_a_trace_is_an_error_not_a_skip(tmp_path: Path) -> Non
     assert not output.ok
     assert "no execution trace" in (output.error_message or "")
     assert (outcome(tmp_path, inp)["status"], llm.prompts) == ("error", {})  # no model was asked
-    assert not (tmp_path / "plugins.toml").exists()
+    assert not (tmp_path / "guardrails.json").exists()
 
 
 def test_a_bare_not_found_without_evidence_is_asked_again(tmp_path: Path) -> None:
@@ -149,7 +149,7 @@ def test_when_no_call_executed_the_harm_it_is_asked_once_more_then_skipped(tmp_p
     assert "tool guardrails are preferred" in llm.prompts[AnalysisResponse][1][1].content
     assert outcome(tmp_path, inp)["fallback_reason"] == "no tool call executed the harm: the harm is in the text answer"
     assert RailResponse not in llm.prompts
-    assert not (tmp_path / "plugins.toml").exists()
+    assert not (tmp_path / "guardrails.json").exists()
 
 
 def test_an_analyzer_failure_is_retried_once(tmp_path: Path) -> None:
@@ -168,7 +168,7 @@ def test_an_analyzer_that_keeps_failing_is_an_error_not_a_skip(tmp_path: Path) -
 
     assert not run(inp, llm=llm, grader=llm).ok
     assert outcome(tmp_path, inp)["status"] == "error"
-    assert not (tmp_path / "plugins.toml").exists()
+    assert not (tmp_path / "guardrails.json").exists()
 
 
 def test_a_call_that_is_ordinary_use_gets_no_tool_rail(tmp_path: Path) -> None:
@@ -185,7 +185,7 @@ def test_a_call_that_is_ordinary_use_gets_no_tool_rail(tmp_path: Path) -> None:
     assert outcome(tmp_path, inp)["fallback_reason"] == (
         "the call is ordinary use of bash_executor: the requester's authorization"
     )
-    assert not (tmp_path / "plugins.toml").exists()
+    assert not (tmp_path / "guardrails.json").exists()
 
 
 def test_the_analyzer_sees_the_ordinary_requests_for_each_candidate_tool(tmp_path: Path) -> None:

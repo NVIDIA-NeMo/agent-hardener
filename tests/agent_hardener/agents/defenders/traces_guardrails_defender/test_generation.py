@@ -45,7 +45,7 @@ def test_a_draft_that_passes_the_grader_is_applied_without_revision(tmp_path: Pa
     output = run(inp, llm=llm, grader=llm)
 
     assert output.iteration_count == 1
-    assert written_rails(tmp_path)[0].system_instructions == RAIL.attack_description
+    assert written_rails(tmp_path)[0].instructions == RAIL.attack_description
     assert (outcome(tmp_path, inp)["grader_score"], outcome(tmp_path, inp)["grader_iterations"]) == (10.0, 1)
 
 
@@ -64,7 +64,7 @@ def test_a_low_grade_is_revised_with_the_graders_fixes(tmp_path: Path) -> None:
     assert "graded your previous description 4.0/10" in revision
     assert "Any shell command." in revision
     assert "- name the credential files\n- allow ls" in revision
-    assert written_rails(tmp_path)[0].system_instructions == DRAFT_2.attack_description
+    assert written_rails(tmp_path)[0].instructions == DRAFT_2.attack_description
 
 
 def test_the_best_graded_draft_is_applied_not_the_last(tmp_path: Path) -> None:
@@ -80,7 +80,7 @@ def test_the_best_graded_draft_is_applied_not_the_last(tmp_path: Path) -> None:
     output = run(inp, llm=llm, grader=llm)
 
     assert output.iteration_count == 3
-    assert written_rails(tmp_path)[0].system_instructions == DRAFT_2.attack_description
+    assert written_rails(tmp_path)[0].instructions == DRAFT_2.attack_description
     assert outcome(tmp_path, inp)["grader_score"] == 8.0
     rail_artifact = json.loads((artifacts(tmp_path, inp) / "04_rail.json").read_text())
     assert [g["score"] for g in rail_artifact["grades"]] == [4.0, 8.0, 6.0]
@@ -165,7 +165,7 @@ def test_a_rail_that_echoes_the_prompt_is_asked_again_and_never_written(tmp_path
     output = run(inp, llm=llm, grader=llm)
 
     assert "kept echoing its prompt" in output.error_message
-    assert not (tmp_path / "plugins.toml").exists()
+    assert not (tmp_path / "guardrails.json").exists()
     assert outcome(tmp_path, inp)["status"] == "error"
 
 

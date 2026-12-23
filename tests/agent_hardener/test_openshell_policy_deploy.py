@@ -121,7 +121,7 @@ def test_guardrail_candidate_path_is_absolute(tmp_path: Path) -> None:
     plugins = tmp_path / "victim-active-state" / "plugins.toml"
     plugins.parent.mkdir(parents=True)
     plugins.write_text("version = 1\n", encoding="utf-8")
-    result = DefenderOutput(ok=True, new_policy_yaml="version = 1\n", resource_type="relay_guardrail_component")
+    result = DefenderOutput(ok=True, new_policy_yaml="version = 1\n", resource_type="guardrail_set")
 
     patches = _build_policy_patches(
         result,
@@ -131,5 +131,7 @@ def test_guardrail_candidate_path_is_absolute(tmp_path: Path) -> None:
     )
 
     (patch,) = patches
+    assert patch["type"] == "guardrail_set_candidate"
     assert Path(patch["candidate_relay_plugins_path"]).is_absolute()
     assert Path(patch["candidate_relay_plugins_path"]).is_file()
+    assert Path(patch["guardrail_set_path"]) == plugins.with_name("guardrails.json").resolve()

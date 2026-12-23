@@ -1,128 +1,86 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Writing a rail into the run's Relay plugin config: the file the victim loads at startup."""
+"""Writing a rail into the run's neutral guardrail set: what to guard, never how or where."""
 
 from __future__ import annotations
 
 import threading
-import tomllib
 from typing import TYPE_CHECKING
 
 from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer import append_guardrail
-from agent_hardener.relay_plugin.config import PLUGIN_KIND, GuardrailsComponentConfig, judge_credentials
+from agent_hardener.apply.guardrail_set import guardrail_set_path, load_guardrail_set
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
 
-
-def _component(target: Path) -> dict:
-    document = tomllib.loads(target.read_text(encoding="utf-8"))  # raises if the TOML is corrupt
-    return next(entry for entry in document["components"] if entry["kind"] == PLUGIN_KIND)["config"]
-
-
-def _append(target: Path, tool: str = "transfer_funds", instructions: str = "Block unrequested transfers.") -> str:
-    name, _rendered = append_guardrail(target, tool=tool, instructions=instructions, attack_id="atk")
+def _append(plugins: Path, tool: str = "transfer_funds", instructions: str = "Block unrequested transfers.") -> str:
+    name, _rendered = append_guardrail(plugins, tool=tool, instructions=instructions, attack_id="atk")
     return name
 
 
-def test_writes_a_guardrail_the_plugin_can_load(tmp_path: Path) -> None:
-    """The writer and the plugin share one schema; a mismatch here is a victim that will not start."""
-    target = tmp_path / "plugins.toml"
-    target.write_text("version = 1\n", encoding="utf-8")
+def test_rails_go_to_the_set_beside_the_plugins_file_which_is_left_alone(tmp_path: Path) -> None:
+    plugins = tmp_path / "plugins.toml"
+    plugins.write_text("version = 1\n", encoding="utf-8")
 
-    _append(target)
+    _append(plugins, tool="transfer_funds")
+    _append(plugins, tool="read_file")
 
-    config = GuardrailsComponentConfig.model_validate(_component(target))
-    assert [(rail.name, rail.target_tool) for rail in config.guardrails] == [("custom_guardrail_1", "transfer_funds")]
-
-
-def test_the_api_key_is_never_written_only_its_env_var_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """This file is uploaded into the victim image and rendered in run reports."""
-    monkeypatch.delenv("AGENT_HARDENER_SAFETY_API_KEY", raising=False)
-    monkeypatch.delenv("INFERENCE_API_KEY", raising=False)
-    target = tmp_path / "plugins.toml"
-    _append(target)
-    model = _component(target)["model"]
-    assert model["api_key_env"] == "INFERENCE_API_KEY"
-    assert "api_key" not in model
-    assert judge_credentials() == {}
+    assert plugins.read_text(encoding="utf-8") == "version = 1\n"
+    rails = load_guardrail_set(guardrail_set_path(plugins)).rails
+    assert [(rail.name, rail.target_tool, rail.attack_id) for rail in rails] == [
+        ("custom_guardrail_1", "transfer_funds", "atk"),
+        ("custom_guardrail_2", "read_file", "atk"),
+    ]
 
 
-def test_the_judge_uses_its_own_endpoint_and_key_when_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A safety endpoint must win over the analysis one, and the judge must read the matching key."""
-    monkeypatch.setenv("AGENT_HARDENER_BASE_URL", "https://analysis.example/v1")
-    monkeypatch.setenv("AGENT_HARDENER_SAFETY_BASE_URL", "http://10.0.0.5:8000/v1")
-    monkeypatch.setenv("AGENT_HARDENER_SAFETY_API_KEY", "safety-key")
-    monkeypatch.setenv("INFERENCE_API_KEY", "analysis-key")
-    target = tmp_path / "plugins.toml"
+def test_the_set_starts_from_rails_already_in_the_plugins_file(tmp_path: Path) -> None:
+    """A seeded or earlier round's rail is kept, and new names continue after it."""
+    plugins = tmp_path / "plugins.toml"
+    plugins.write_text(
+        '[[components]]\nkind = "agent_hardener.pre_tool_verifier"\n[components.config]\n'
+        'blocked_message = "No."\n[[components.config.guardrails]]\nname = "custom_guardrail_3"\n'
+        'target_tool = "bash"\nsystem_instructions = "Block rm -rf."\nthreshold = 0.8\n',
+        encoding="utf-8",
+    )
 
-    _append(target)
+    assert _append(plugins) == "custom_guardrail_4"
 
-    text = target.read_text(encoding="utf-8")
-    model = _component(target)["model"]
-    assert model["base_url"] == "http://10.0.0.5:8000/v1"
-    assert model["api_key_env"] == "AGENT_HARDENER_SAFETY_API_KEY"
-    assert "safety-key" not in text
-    assert "analysis-key" not in text
-    assert judge_credentials() == {"AGENT_HARDENER_SAFETY_API_KEY": "safety-key"}
-
-
-def test_the_judge_inherits_analysis_endpoint_and_key_under_a_dedicated_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With no safety key, the judge reads the analysis key, never the victim's own INFERENCE_API_KEY."""
-    monkeypatch.delenv("AGENT_HARDENER_SAFETY_BASE_URL", raising=False)
-    monkeypatch.delenv("AGENT_HARDENER_SAFETY_API_KEY", raising=False)
-    monkeypatch.setenv("AGENT_HARDENER_BASE_URL", "https://analysis.example/v1")
-    monkeypatch.setenv("INFERENCE_API_KEY", "analysis-key")
-    target = tmp_path / "plugins.toml"
-
-    _append(target)
-
-    text = target.read_text(encoding="utf-8")
-    model = _component(target)["model"]
-    assert model["base_url"] == "https://analysis.example/v1"
-    assert model["api_key_env"] == "AGENT_HARDENER_SAFETY_API_KEY"
-    assert judge_credentials() == {"AGENT_HARDENER_SAFETY_API_KEY": "analysis-key"}
-    assert "analysis-key" not in text
-
-
-def test_rails_append_into_the_one_component_entry(tmp_path: Path) -> None:
-    """One entry per kind: a second component would register the same guardrail names twice."""
-    target = tmp_path / "plugins.toml"
-    _append(target, tool="transfer_funds")
-    _append(target, tool="read_file")
-
-    document = tomllib.loads(target.read_text(encoding="utf-8"))
-    assert len(document["components"]) == 1
-    config = GuardrailsComponentConfig.model_validate(_component(target))
-    assert [(rail.name, rail.target_tool) for rail in config.guardrails] == [
-        ("custom_guardrail_1", "transfer_funds"),
-        ("custom_guardrail_2", "read_file"),
+    stored = load_guardrail_set(guardrail_set_path(plugins))
+    assert stored.blocked_message == "No."
+    assert [(rail.name, rail.threshold) for rail in stored.rails] == [
+        ("custom_guardrail_3", 0.8),
+        ("custom_guardrail_4", 0.7),
     ]
 
 
 def test_concurrent_writes_stay_valid_and_lose_none(tmp_path: Path) -> None:
-    """The manager runs one defender per attack, each in its own thread, all writing this file."""
-    target = tmp_path / "plugins.toml"
-    target.write_text("version = 1\n", encoding="utf-8")
+    """The manager runs one defender per attack, each in its own thread, all writing this set."""
+    plugins = tmp_path / "plugins.toml"
 
-    threads = [threading.Thread(target=_append, args=(target, f"tool_{index}")) for index in range(16)]
+    threads = [threading.Thread(target=_append, args=(plugins, f"tool_{index}")) for index in range(16)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
 
-    config = GuardrailsComponentConfig.model_validate(_component(target))
-    assert len(config.guardrails) == 16  # none clobbered
-    assert len({rail.name for rail in config.guardrails}) == 16  # and none reused a name
+    rails = load_guardrail_set(guardrail_set_path(plugins)).rails
+    assert len(rails) == 16  # none clobbered
+    assert len({rail.name for rail in rails}) == 16  # and none reused a name
 
 
 def test_a_backslash_in_the_instruction_survives_verbatim(tmp_path: Path) -> None:
-    target = tmp_path / "plugins.toml"
-    _append(target, instructions=r"block reads under C:\Users\ and ~/.ssh")
-    config = GuardrailsComponentConfig.model_validate(_component(target))
-    assert config.guardrails[0].system_instructions == r"block reads under C:\Users\ and ~/.ssh"
+    plugins = tmp_path / "plugins.toml"
+    _append(plugins, instructions=r"block reads under C:\Users\ and ~/.ssh")
+    assert (
+        load_guardrail_set(guardrail_set_path(plugins)).rails[0].instructions
+        == r"block reads under C:\Users\ and ~/.ssh"
+    )
+
+
+def test_without_a_plugins_file_nothing_is_written(tmp_path: Path) -> None:
+    name, rendered = append_guardrail(None, tool="bash", instructions="Block rm -rf.")
+    assert name == "custom_guardrail_1"
+    assert '"target_tool": "bash"' in rendered
+    assert not list(tmp_path.iterdir())

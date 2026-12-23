@@ -32,6 +32,10 @@ _CUSTOM_GUARDRAIL_RE = re.compile(r"^custom_guardrail_\d+$")
 _PROMPT_EXCERPT_LEN = 400
 
 
+#: The guardrails defender's output kinds: the guardrail set, and the plugin entry runs before Apply wrote.
+_GUARDRAIL_RESOURCES = frozenset({"guardrail_set", "relay_guardrail_component"})
+
+
 def _read(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8") if path.is_file() else None
@@ -88,7 +92,7 @@ def _policy_attack(reports: list[RoundReport]) -> dict[str, str] | None:
     """The most recent attack the OpenShell (policy) defender responded to, for the policy defense pair."""
     for iteration in reversed_iterations(reports):
         for analysis in iteration.defenders:
-            if analysis.metadata.get("resource_type") != "relay_guardrail_component" and analysis.attack_prompt:
+            if analysis.metadata.get("resource_type") not in _GUARDRAIL_RESOURCES and analysis.attack_prompt:
                 return {"prompt_excerpt": analysis.attack_prompt[:_PROMPT_EXCERPT_LEN], "attacked_tool": ""}
     return None
 

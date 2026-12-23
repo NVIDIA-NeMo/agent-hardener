@@ -11,6 +11,10 @@ from agent_hardener.agents.defenders.extraction_cache import ExtractionCache
 from agent_hardener.agents.defenders.openshell_defender_v2.errors import LintViolationError
 from agent_hardener.agents.defenders.openshell_defender_v2.policy.loader import dump_policy_yaml, load_policy_from_yaml
 from agent_hardener.agents.defenders.openshell_defender_v2.policy.merge import merge_candidates
+from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer import (
+    GUARDRAIL_SET_RESOURCE,
+)
+from agent_hardener.apply.guardrail_set import guardrail_set_path
 from agent_hardener.concurrency import agent_concurrency, gather_limited_ordered
 from agent_hardener.models import (
     CURRENT_POLICY_KEY,
@@ -69,7 +73,7 @@ def _is_relay_guardrail_result(
     result: DefenderOutput, relay_plugins_path: Path | None, target_relay_plugins: Path | None
 ) -> bool:
     return (
-        result.resource_type == "relay_guardrail_component"
+        result.resource_type == GUARDRAIL_SET_RESOURCE
         and relay_plugins_path is not None
         and target_relay_plugins is not None
     )
@@ -83,9 +87,10 @@ def _build_policy_patches(
 ) -> list[dict[str, Any]]:
     """Build the correct patch structure based on the defender result type.
 
-    For relay_guardrail_component results (the guardrails defender), the component writer has already
-    written the extended guardrail set to relay_plugins_path (the active-state copy). We need a
-    victim_workflow_candidate patch so the adapter copies it to the deploy target and restarts.
+    For guardrail_set results (the guardrails defender), the component writer has already added its rail
+    to the run's neutral guardrail set beside relay_plugins_path (the active-state copy). We need a
+    guardrail_set_candidate patch so the Apply stage writes the set to its destinations, renders the
+    plugins file there, and hands deploy the Relay patch it uploads.
 
     For a defender that produced policy YAML, return an openshell_policy_candidate patch so the
     deploy stage can upload it. The trigger is "a policy was produced", not the resource type: the
@@ -99,17 +104,18 @@ def _build_policy_patches(
     before this function is ever called.
     """
     if _is_relay_guardrail_result(result, relay_plugins_path, target_relay_plugins):
+        plugins = Path(relay_plugins_path).resolve()
         return [
             {
-                "type": "relay_plugins_candidate",
-                # Absolute: the deploy stage hands this to `openshell sandbox upload`, which runs
-                # with the *victim project's* cwd, not this process's. A run-dir-relative path
-                # resolves against the wrong root there and the upload fails with "local path does
-                # not exist" — after every guardrail has been generated, so the round looks
+                "type": "guardrail_set_candidate",
+                "guardrail_set_path": str(guardrail_set_path(plugins)),
+                # Absolute: the deploy stage hands the rendered file to `openshell sandbox upload`,
+                # which runs with the *victim project's* cwd, not this process's. A run-dir-relative
+                # path resolves against the wrong root there and the upload fails with "local path
+                # does not exist" — after every guardrail has been generated, so the round looks
                 # successful right up until nothing reaches the victim.
-                "candidate_relay_plugins_path": str(Path(relay_plugins_path).resolve()),
+                "candidate_relay_plugins_path": str(plugins),
                 "target_relay_plugins_path": str(target_relay_plugins),
-                "requires_recreate": True,
                 "changed": True,
             }
         ]

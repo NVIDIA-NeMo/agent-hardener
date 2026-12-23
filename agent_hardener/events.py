@@ -76,6 +76,8 @@ class EventType(StrEnum):
     ATTACKER_SUMMARIES_PREPARED = ("attacker_summaries_prepared", EventCategory.DEFENSE)
     DEFENDER_SUMMARY = ("defender_summary", EventCategory.DEFENSE)
     POLICY_PATCHES_AGGREGATED = ("policy_patches_aggregated", EventCategory.DEFENSE)
+    # Apply stage: the defenders' guardrail set written to its destinations, one event per applier
+    GUARDRAILS_APPLIED = ("guardrails_applied", EventCategory.DEFENSE)
 
     # Per-agent activity
     AGENT_STARTED = ("agent_started", EventCategory.AGENT)

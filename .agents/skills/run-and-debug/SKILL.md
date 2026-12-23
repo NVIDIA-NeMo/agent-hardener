@@ -132,6 +132,7 @@ error (`run_all_checks`), so fix them all before retrying.
 | `victim_unavailable` in validation | the victim returned HTTP 5xx on 5 prompts in a row over at least 30 seconds | read the agent log; often a bad guardrail or policy from the defenders |
 | `victim_unavailable` from the attack stage (`victim_unreachable` or `victim_turn_timeout`) | the victim did not answer garak, or one turn took longer than `garak.request_timeout` | read the agent log for a hung model or tool call; raise `garak.request_timeout` if turns are legitimately long |
 | `victim_not_instrumented` | agent lacks Relay middleware or never starts Relay (`nemo_relay.plugin.activate()`), or tool calls bypass Relay | `nemo-relay` |
+| `apply_failed` | the Apply stage could not write the guardrail set to a destination (bad `enforcement` settings, the NeMo Guardrails service refused a config, or a rail had no service binding), so the round stopped before deploy | the per-applier summary in the error and in the round's `apply/result.json`; check the `enforcement:` block and `AGENT_HARDENER_NEMO_GUARDRAILS_*` |
 | `atof_sync_failed` | the victim's `events.atof.jsonl` could not be copied out of the sandbox | `openshell sandbox list` to see it is running; check the victim writes the file to its artifacts dir |
 | `attack_no_tool_traffic` | Relay traced the attacks but the model never asked for a tool, so nothing to guard | raise `garak.max_attempts_per_tool` or `attack_intensity`; check the attacker sees the victim's tools (`add-attacker`) |
 | Few or no guardrails written, attack traces have no prompt | a hand-built LangGraph model node bypasses Relay (no `nemo_relay.llm.execute`) | `nemo-relay` |
@@ -139,7 +140,7 @@ error (`run_all_checks`), so fix them all before retrying.
 | `benign_suite_failed` | no usable suite | run `agent-hardener synth-benign`, pass `--benign-suite` |
 | `defenders_failed` | no defender produced a mitigation: bad analysis model or key, or every defender errored | check the per-defender errors in the round log; `models-and-providers` |
 | `attacks_out_of_scope` | every defender abstained (`not_applicable`): the attacks are outside what the configured defenders mitigate | add a defender that covers them (`add-defender`), or aim the attacks at the protected surface |
-| `guardrail_judge_failed` | the guardrails' safety judge failed on most guarded calls (over half, at least 3), so they were allowed unscored | check `AGENT_HARDENER_SAFETY_API_KEY` and `AGENT_HARDENER_SAFETY_BASE_URL` (or the inference key and endpoint they fall back to) and that the sandbox can reach the endpoint; `models-and-providers` |
+| `guardrail_judge_failed` | the guardrails' safety judge failed on most guarded calls (over half, at least 3), so those calls were refused (fail closed) and not counted as defended | check `AGENT_HARDENER_SAFETY_API_KEY` and `AGENT_HARDENER_SAFETY_BASE_URL` (or the inference key and endpoint they fall back to) and that the sandbox can reach the endpoint; `models-and-providers` |
 | `unexpected` | an error that is not classified | read the log (`→ log: <path>`) for the traceback |
 | Run "passes" but nothing was blocked | policy never reached the sandbox, or guardrails never loaded | `openshell-ops` (check the sandbox was updated), `nemo-relay` |
 | Defenders time out, few guardrails written | slow analysis model | raise `defenders.timeout_s`; `models-and-providers` |
@@ -157,6 +158,7 @@ In order. A failure in a later round still writes the report for the rounds alre
 | Backends and victim sandbox start (build, health, Relay probe) | `sandbox`, `victim_unavailable`, `victim_not_instrumented` | `openshell-ops`, `connect-victim-agent`, `nemo-relay` |
 | Attack | `attacker_failed`, `model_unavailable`, `victim_unavailable`, `atof_sync_failed`, `victim_not_instrumented`, `attack_no_tool_traffic` (the Relay tool-path check runs after the first round's attacks) | see the rows above |
 | Defense | `defenders_failed`, `attacks_out_of_scope` | add or fix a defender |
+| Apply (write the guardrail set to the guard backend and `plugins.toml`) | `apply_failed` | see the row above |
 | Deploy | none: a failed deploy does not stop the run, it marks the round failed (`victim_control.ok` false in the report) | the deploy output in the round log; `openshell-ops` |
 | Validation | `victim_unavailable`, `guardrail_judge_failed` | see the rows above |
 

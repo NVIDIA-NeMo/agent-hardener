@@ -207,6 +207,19 @@ class DefendersNotApplicableError(AgentHardenerError):
     )
 
 
+class ApplyFailedError(AgentHardenerError):
+    """The Apply stage could not write the defenders' guardrails to every destination.
+
+    Raised before deploy, so the victim never restarts pointing at guards that were not stored.
+    """
+
+    category = "apply_failed"
+    default_remediation = (
+        "Check the failed applier in the round's apply artifact: for the NeMo Guardrails route, that the "
+        "service is reachable from the host and its token can write configs."
+    )
+
+
 class GuardrailJudgeError(AgentHardenerError):
     """The guardrails' guard gave no verdict on most of the calls it should have judged.
 

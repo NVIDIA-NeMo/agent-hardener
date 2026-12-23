@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-import tomllib
+import json
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -14,7 +14,6 @@ from agent_hardener.agents.defenders.traces_guardrails_defender import guardrail
 from agent_hardener.agents.defenders.traces_guardrails_defender import summary
 from agent_hardener.agents.defenders.traces_guardrails_defender.guardrails_defender_agent import run
 from agent_hardener.agents.defenders.traces_guardrails_defender.schemas import AnalysisResponse, RailResponse
-from agent_hardener.relay_plugin.config import judge_api_key_env
 
 from .conftest import (
     RAIL,
@@ -101,14 +100,17 @@ def test_the_stable_entry_point_runs_the_trace_grounded_defender(tmp_path: Path)
     assert [rail.name for rail in written_rails(tmp_path)] == ["custom_guardrail_1"]
 
 
-def test_the_judge_is_the_defenders_safety_llm_with_the_shared_key_and_threshold(tmp_path: Path) -> None:
+def test_the_defender_writes_only_the_neutral_set_never_the_plugin_file(tmp_path: Path) -> None:
+    """How and where a rail is enforced is the Apply stage's choice, not the defender's."""
     inp = defender_input(bash_trace(), tmp=tmp_path)
     inp.context["safety_llm"] = "nvidia/nvidia/Nemotron-3-Nano-30B-A3B"
     llm = FakeLLM({AnalysisResponse: [FOUND], RailResponse: [RAIL]})
 
-    assert run(inp, llm=llm, grader=llm).ok
+    output = run(inp, llm=llm, grader=llm)
 
-    config = tomllib.loads((tmp_path / "plugins.toml").read_text())["components"][0]["config"]
-    assert config["model"]["model"] == "nvidia/nvidia/Nemotron-3-Nano-30B-A3B"
-    assert config["model"]["api_key_env"] == judge_api_key_env()
-    assert "stage" not in config["guardrails"][0]
+    assert output.ok
+    assert output.resource_type == "guardrail_set"
+    assert not (tmp_path / "plugins.toml").exists()
+    stored = json.loads((tmp_path / "guardrails.json").read_text())
+    assert "model" not in json.dumps(stored)
+    assert stored["rails"][0]["threshold"] == 0.7

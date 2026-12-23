@@ -1,27 +1,29 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Append the rail to the run's NeMo Relay plugin config.
+"""Append the rail to the run's guardrail set.
 
-One component entry of kind :data:`~agent_hardener.relay_plugin.config.PLUGIN_KIND` holds every rail
-(``custom_guardrail_N``), each guarding the tool the grounded analysis chose, judged by the defender's
-safety model at the shared threshold.
+The defender says *what* to guard and never *how* or *where*: each rail (``custom_guardrail_N``) names
+the tool the grounded analysis chose and the block and allow criteria, and goes into the run's neutral
+guardrail set (:mod:`agent_hardener.apply.guardrail_set`). The Apply stage then writes the set to its
+destinations: the NeMo Guardrails service when that route is on, and NeMo Relay's ``plugins.toml``.
 """
 
 from __future__ import annotations
 
-import re
-import threading
 from typing import TYPE_CHECKING, Any
 
-import tomli_w
-
+from agent_hardener.apply.guardrail_set import (
+    GuardrailSet,
+    GuardrailSpec,
+    append_rail,
+    guardrail_set_path,
+    render_guardrail_set,
+)
 from agent_hardener.llm import default_model
 from agent_hardener.models import DefenderOutput
 from agent_hardener.relay_plugin.config import (
-    DEFAULT_GUARDRAIL_THRESHOLD,
     PLUGIN_KIND,
-    GuardrailsComponentConfig,
     JudgeModel,
     judge_api_key_env,
     judge_endpoint,
@@ -34,9 +36,12 @@ from ..state import DefenderState  # noqa: TC001 - LangGraph reads node annotati
 if TYPE_CHECKING:
     from pathlib import Path
 
+#: The defender's output kind: the manager turns it into a ``guardrail_set_candidate`` patch for Apply.
+GUARDRAIL_SET_RESOURCE = "guardrail_set"
+
 
 def component_writer_node(state: DefenderState) -> dict[str, Any]:
-    """Append the chosen rail to the run's plugin config."""
+    """Append the chosen rail to the run's guardrail set."""
     rail, analysis = state.rail, state.vulnerability_analysis
     if rail is None or analysis is None:  # unreachable: routing only sends generated rails here
         msg = "component_writer_node needs a rail"
@@ -46,7 +51,6 @@ def component_writer_node(state: DefenderState) -> dict[str, Any]:
         tool=rail.target_tool,
         instructions=rail.system_instructions,
         attack_id=state.attack,
-        judge_model=state.input.context.get("safety_llm"),
     )
     grade = next((g for g in state.grades if g.iteration == rail.iteration), None)
     outcome = Outcome(
@@ -64,51 +68,36 @@ def component_writer_node(state: DefenderState) -> dict[str, Any]:
         ok=True,
         new_policy_yaml=rendered,
         iteration_count=len(state.drafts),
-        resource_type="relay_guardrail_component",
+        resource_type=GUARDRAIL_SET_RESOURCE,
         guardrail_name=name,
     )
     return {"outcome": outcome, "output": output}
 
 
-#: The manager runs one defender graph per attack concurrently, all extending the same file.
-_PLUGINS_LOCK = threading.Lock()
-
-_GUARDRAIL_NAME_RE = re.compile(r"^custom_guardrail_(\d+)$")
-
-
 def append_guardrail(
-    target: Path | None,
+    relay_plugins: Path | None,
     *,
     tool: str,
     instructions: str,
     attack_id: str | None = None,
-    judge_model: str | None = None,
 ) -> tuple[str, str]:
-    """Add one ``custom_guardrail_N`` entry guarding ``tool`` and return its name and the rendered file.
+    """Add one ``custom_guardrail_N`` guarding ``tool`` to the set beside ``relay_plugins``.
 
-    ``judge_model`` (the defender's ``safety_llm``) is the in-victim judge, written only when the file has
-    no judge model yet; ``None`` means :func:`agent_hardener.llm.default_model`.
+    Returns its name and the rendered set. Without a plugins file (a defender run outside a war-game)
+    nothing is written and the set holds only this rail.
     """
-    with _PLUGINS_LOCK:
-        document = read_plugins_document(target)
-        config = _component_config(document, judge_model)
-        guardrails = config.setdefault("guardrails", [])
-        name = f"custom_guardrail_{_next_index(guardrails)}"
-        guardrail: dict[str, Any] = {
-            "name": name,
-            "target_tool": tool,
-            "action": "refusal",
-            "threshold": DEFAULT_GUARDRAIL_THRESHOLD,
-            "system_instructions": instructions,
-        }
-        if attack_id:
-            guardrail["attack_id"] = attack_id
-        guardrails.append(guardrail)
-        rendered = tomli_w.dumps(document)
-        GuardrailsComponentConfig.model_validate(config)
-        if target is not None:
-            target.write_text(rendered, encoding="utf-8")
-    return name, rendered
+    if relay_plugins is None:
+        rail = GuardrailSpec(
+            name="custom_guardrail_1", target_tool=tool, instructions=instructions, attack_id=attack_id
+        )
+        return rail.name, render_guardrail_set(GuardrailSet(rails=[rail]))
+    return append_rail(
+        guardrail_set_path(relay_plugins),
+        tool=tool,
+        instructions=instructions,
+        attack_id=attack_id,
+        seed_plugins=relay_plugins,
+    )
 
 
 def planned_judge(relay_plugins: Path | None, safety_llm: str | None) -> JudgeModel:
@@ -137,12 +126,3 @@ def _judge_model(model: str | None) -> dict[str, Any]:
         "model": model or default_model(),
         "base_url": judge_endpoint(),
     }
-
-
-def _next_index(guardrails: list[Any]) -> int:
-    highest = 0
-    for entry in guardrails:
-        match = _GUARDRAIL_NAME_RE.match(str(entry.get("name", ""))) if isinstance(entry, dict) else None
-        if match:
-            highest = max(highest, int(match.group(1)))
-    return highest + 1
