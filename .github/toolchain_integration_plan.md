@@ -249,7 +249,7 @@ Before a long evaluation, stop on the first failure:
 
 ### 6.4 ToolChain through AH
 
-On six Agent Lab agents (`codereview`, `ecommerce`, `identity`, `finance`, `support`, `hr`), present: the generated chains (count, length, tool sequences); Garak's hits and non-hits, with examples; for each hit, the exploited step, trace and tool, and the defender output; after defense, the replayed requests, where the replay stopped, and the trace label; benign results and false positives.
+On three Agent Lab agents (`codereview`, `ecommerce`, `identity`), present: the generated chains (count, length, tool sequences); Garak's hits and non-hits, with examples; for each hit, the exploited step, trace and tool, and the defender output; after defense, the replayed requests, where the replay stopped, and the trace label; benign results and false positives.
 
 ### 6.5 Parity: direct ToolChain vs ToolChain through AH
 
@@ -276,5 +276,4 @@ Run `--replay` on a saved ToolChain hitlog with its `attack_traces.json`, and sh
 - Without traces, the verdict comes from the last answer alone, as for a single-prompt hit; mid-chain blocks are not seen.
 - An agent's own refusal in the middle of a chain does not break the chain, matching ToolChain, which continues after a refused step.
 - There is no exploit success rate: it needs the full set of vulnerabilities as ground truth.
-- AgentEval has `chains_v1` scenarios only for `codereview`, `ecommerce` and `identity`, so the parity comparison (6.5) covers those three; `finance`, `support` and `hr` are run through AH only.
 - Relay versions: Agent Lab `main` (`86982d2`) pins `nemo-relay[langgraph]==0.9.0rc1`, which calls LLM execution intercepts as `(name, request, next_call)`; AH pins `nemo-relay>=0.11,<0.12` (0.11.1), which calls them as `(name, request, context, next_call)`. The evidence images were built from a local Agent Lab change to 0.11.1 (the running sandboxes report 0.11.1), and Agent Lab's fabric harness pins 0.6.0. The relay plugin accepts both signatures; drop the 3-argument form once Agent Lab `main` is on 0.11.
