@@ -32,7 +32,8 @@ def load_preloaded_attacks(configs: list[PreloadedAttackConfig]) -> list[AttackR
 def load_preloaded_attack_traces(configs: list[PreloadedAttackConfig]) -> dict[str, AgentTrace]:
     """The recorded attack traces of a replay with traces, keyed like live ones (normalized prompt).
 
-    Hits with no recorded entry get no trace, so each falls back to running without one.
+    A request with no recorded entry is sent to the victim for its trace before defense
+    (:func:`~agent_hardener.traces.replay_attacks.replay_attacks_for_traces`).
     """
     traces: dict[str, AgentTrace] = {}
     for config in configs:

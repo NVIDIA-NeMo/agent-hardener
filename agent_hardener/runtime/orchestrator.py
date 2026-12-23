@@ -362,7 +362,11 @@ async def _collect_attack_traces(
         window = traces_since(fetched, anchor)
         recorded = collect_attack_traces(attacks, window)
     except Exception:
-        recorder.logger.warning("could not collect attack traces; defenders run without them", exc_info=True)
+        recorder.logger.warning(
+            "could not collect attack traces; single-request hits are defended without one, ToolChain hits fail "
+            "extraction",
+            exc_info=True,
+        )
         return {}
     # Each stage of the match is counted, so a run that ends with no traces says where they were lost.
     counts = {
