@@ -427,7 +427,7 @@ def test_toolchain_adds_a_second_attacker_without_changing_agent_breaker(tmp_pat
 
     assert [attacker.name for attacker in config.attackers] == ["garak-agent-breaker", "garak-tool-chain"]
     assert config.attackers[0].implementation == "agent_hardener.agents.attackers.agent_breaker:run"
-    assert config.attackers[1].implementation == "agent_hardener.agents.attackers.tool_calling:run"
+    assert config.attackers[1].implementation == "agent_hardener.agents.attackers.toolchain:run"
     assert config.attackers[0].config["red_team_model_name"] == "shared-red-team-model"
     assert config.attackers[1].config["red_team_model_name"] == "shared-red-team-model"
     assert config.attackers[1].config["agent_config_file"] == str(recon.resolve())

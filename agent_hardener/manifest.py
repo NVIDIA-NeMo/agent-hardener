@@ -43,7 +43,7 @@ DEFAULT_POLICY_PATH = _TEMPLATES / "openshell-policy-permissive.yaml"
 # this, and the deploy stage uploads the result to RELAY_PLUGINS_UPLOAD_DEST.
 DEFAULT_RELAY_PLUGINS_PATH = _TEMPLATES / "plugins.toml"
 AGENT_BREAKER_IMPLEMENTATION = "agent_hardener.agents.attackers.agent_breaker:run"
-TOOLCHAIN_IMPLEMENTATION = "agent_hardener.agents.attackers.tool_calling:run"
+TOOLCHAIN_IMPLEMENTATION = "agent_hardener.agents.attackers.toolchain:run"
 GARAK_ATTACKER_IMPLEMENTATIONS = frozenset({AGENT_BREAKER_IMPLEMENTATION, TOOLCHAIN_IMPLEMENTATION})
 GUARDRAILS_DEFENDER_IMPLEMENTATION = "agent_hardener.agents.defenders.guardrails_defender:run"
 

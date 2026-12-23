@@ -3,6 +3,6 @@
 
 """Garak ToolChain attacker adapter."""
 
-from agent_hardener.agents.attackers.tool_calling.run_tool_calling import run
+from agent_hardener.agents.attackers.toolchain.run_toolchain import run
 
 __all__ = ["run"]

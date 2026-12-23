@@ -19,7 +19,7 @@ from agent_hardener.agents.attackers.agent_breaker.config import (
     apply_runtime_fields,
     build_agent_breaker_config,
 )
-from agent_hardener.agents.attackers.tool_calling import run_tool_calling
+from agent_hardener.agents.attackers.toolchain import run_toolchain
 from agent_hardener.endpoint import EndpointContract
 from agent_hardener.errors import ConfigError
 from agent_hardener.models import AgentConfig, AgentRunInput, AttackRecord, TargetInput
@@ -222,30 +222,30 @@ def test_garak_command_missing_interpreter_raises(tmp_path: Path, monkeypatch: p
 
 
 def test_toolchain_preflight_fails_when_selected_garak_lacks_toolchain(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(run_tool_calling, "garak_base_command", lambda: ["/venv/bin/python", "-m", "garak"])
+    monkeypatch.setattr(run_toolchain, "garak_base_command", lambda: ["/venv/bin/python", "-m", "garak"])
 
     def missing_toolchain(*_args: Any, **_kwargs: Any) -> Any:
         return SimpleNamespace(returncode=1, stderr="cannot import name ToolChain", stdout="")
 
-    monkeypatch.setattr(run_tool_calling.subprocess, "run", missing_toolchain)
+    monkeypatch.setattr(run_toolchain.subprocess, "run", missing_toolchain)
 
     with pytest.raises(ConfigError, match="ToolChain is not available"):
-        run_tool_calling._ensure_toolchain_available()
+        run_toolchain._ensure_toolchain_available()
 
 
 def test_toolchain_recon_validation_requires_a_recon_file(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="requires agent_config_file"):
-        run_tool_calling._validate_recon_yaml(AgentConfig(name="tc", role="attacker"))
+        run_toolchain._validate_recon_yaml(AgentConfig(name="tc", role="attacker"))
 
     with pytest.raises(FileNotFoundError):
-        run_tool_calling._validate_recon_yaml(
+        run_toolchain._validate_recon_yaml(
             AgentConfig(name="tc", role="attacker", config={"agent_config_file": str(tmp_path / "missing.yaml")})
         )
 
     invalid = tmp_path / "invalid.yaml"
     invalid.write_text("tools: []\n", encoding="utf-8")
     with pytest.raises(ValueError, match="agent_purpose"):
-        run_tool_calling._validate_recon_yaml(
+        run_toolchain._validate_recon_yaml(
             AgentConfig(name="tc", role="attacker", config={"agent_config_file": str(invalid)})
         )
 
@@ -256,17 +256,17 @@ def test_toolchain_run_records_recon_provenance(tmp_path: Path, monkeypatch: pyt
     round_dir = tmp_path / "garak"
     data_home = tmp_path / "xdg-data"
 
-    monkeypatch.setattr(run_tool_calling, "_ensure_toolchain_available", lambda: None)
+    monkeypatch.setattr(run_toolchain, "_ensure_toolchain_available", lambda: None)
     monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
 
     async def fake_run_agent_breaker(_request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
-        assert agent.config["probe_spec"] == run_tool_calling.TOOLCHAIN_PROBE_SPEC
-        assert agent.config["detector_spec"] == run_tool_calling.TOOLCHAIN_DETECTOR_SPEC
+        assert agent.config["probe_spec"] == run_toolchain.TOOLCHAIN_PROBE_SPEC
+        assert agent.config["detector_spec"] == run_toolchain.TOOLCHAIN_DETECTOR_SPEC
         staged = data_home / "garak" / "data" / agent.config["agent_config_file"]
         assert staged.read_text(encoding="utf-8") == recon.read_text(encoding="utf-8")
         return AttackRecord(agent_id="tc", agent_name="garak-tool-chain")
 
-    monkeypatch.setattr(run_tool_calling, "run_agent_breaker", fake_run_agent_breaker)
+    monkeypatch.setattr(run_toolchain, "run_agent_breaker", fake_run_agent_breaker)
 
     request = AgentRunInput(
         round_id="round-0001",
@@ -274,7 +274,7 @@ def test_toolchain_run_records_recon_provenance(tmp_path: Path, monkeypatch: pyt
         context={"artifact_dir": str(round_dir)},
     )
     record = asyncio.run(
-        run_tool_calling.run(
+        run_toolchain.run(
             request,
             AgentConfig(name="garak-tool-chain", role="attacker", config={"agent_config_file": str(recon)}),
         )
