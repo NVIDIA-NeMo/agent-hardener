@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import os
 import tomllib
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -77,8 +77,8 @@ def judge_credentials() -> dict[str, str]:
 DEFAULT_GUARDRAIL_THRESHOLD = 0.7
 
 
-class JudgeModel(BaseModel):
-    """The LLM that decides whether a tool call is the attack or ordinary use."""
+class DirectGuard(BaseModel):
+    """The LLM that judges the tool calls when the plugin calls"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -90,8 +90,23 @@ class JudgeModel(BaseModel):
     api_key_env: str = DEFAULT_JUDGE_API_KEY_ENV
 
 
-class Guardrail(BaseModel):
-    """One tool the war-game hardened, and the instructions that decide when to refuse it."""
+class NemoGuardrailsGuard(BaseModel):
+    """The NeMo Guardrails service that judges the tool calls"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["nemo_guardrails"]
+    #: The service as the victim's sandbox reaches it.
+    base_url: str = Field(min_length=1)
+    workspace: str = Field(min_length=1)
+    #: The model the service judges with, as the service names it.
+    model: str = Field(min_length=1)
+    #: Name of the env var holding the service token — never the token itself.
+    api_key_env: str = Field(min_length=1)
+
+
+class PluginGuardrail(BaseModel):
+    """One guardrail as ``plugins.toml`` holds it: a tool, and the instructions that decide when to refuse it."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -103,6 +118,8 @@ class Guardrail(BaseModel):
     threshold: float = Field(default=DEFAULT_GUARDRAIL_THRESHOLD, ge=0.0, le=1.0)
     #: The attack that motivated this guardrail, so the run report and Studio can pair them.
     attack_id: str | None = None
+    #: Where the NeMo Guardrails service stored this guardrail (``<workspace>/<name>``).
+    config_id: str | None = None
 
 
 #: What the agent answers once a guardrail has refused. Deliberately generic: it is the only thing
@@ -116,13 +133,24 @@ class GuardrailsComponentConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    model: JudgeModel
-    guardrails: list[Guardrail] = Field(default_factory=list)
+    model: DirectGuard
+    #: Who judges the tool calls, when that is not the plugin calling ``model`` itself.
+    guard: NemoGuardrailsGuard | None = None
+    guardrails: list[PluginGuardrail] = Field(default_factory=list)
     #: The agent's final answer after a refusal. Safe to add under ``extra="forbid"`` because the
     #: plugin is copied into the victim image from this same tree
     #: (``agent_hardener.openshell.relay_victim.GUARDRAIL_PACKAGE``), so the defender that writes
     #: this key and the plugin that reads it are always the same version.
     blocked_message: str = Field(default=DEFAULT_BLOCKED_MESSAGE, min_length=1)
+
+    @model_validator(mode="after")
+    def _stored_in_the_service(self) -> Self:
+        """Require a ``config_id`` on every guardrail: without one the service checks its default config."""
+        missing = [rail.name for rail in self.guardrails if not rail.config_id]
+        if self.guard is not None and missing:
+            msg = f"guardrails without a config_id for the NeMo Guardrails service: {', '.join(missing)}"
+            raise ValueError(msg)
+        return self
 
 
 def configured_guardrails(document: dict[str, Any]) -> list[dict[str, Any]]:
@@ -131,7 +159,7 @@ def configured_guardrails(document: dict[str, Any]) -> list[dict[str, Any]]:
     Tolerant by design: it reads files the defenders wrote *and* files an operator hand-edited, and
     both the run report and the console renderer call it while a run is in flight. A malformed entry
     is skipped rather than raised on, because the schema check that matters happens where the
-    guardrail is written (:mod:`agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer`)
+    guardrail is written (:mod:`agent_hardener.appliers.nemo_relay_applier`)
     and again where it is loaded, inside the victim.
     """
     components = document.get("components")

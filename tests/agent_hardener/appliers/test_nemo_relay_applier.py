@@ -11,13 +11,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer import append_guardrail
-from agent_hardener.relay_plugin.config import GuardrailsComponentConfig
+from agent_hardener.relay_plugin.config import GuardrailsComponentConfig, judge_credentials
 from agent_hardener.runtime.adapters import relay_guardrail_patch
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from agent_hardener.agents.defenders.guardrail import Guardrail
     from agent_hardener.appliers import NemoRelayApplier
 
@@ -29,21 +26,77 @@ def _apply(relay: NemoRelayApplier, guardrails: list[Guardrail]) -> dict[str, An
     return tomllib.loads(relay.path.read_text(encoding="utf-8"))
 
 
-def test_writes_the_same_file_the_defender_writes_today(
-    relay: NemoRelayApplier, guardrail: Guardrail, tmp_path: Path
+def _config(document: dict[str, Any]) -> dict[str, Any]:
+    (component,) = document["components"]
+    assert (component["kind"], component["enabled"]) == ("agent_hardener.pre_tool_verifier", True)
+    return component["config"]
+
+
+def test_writes_a_config_the_plugin_can_load(relay: NemoRelayApplier, guardrail: Guardrail) -> None:
+    instructions = r"block reads under C:\Users\ and ~/.ssh"
+
+    config = _config(_apply(relay, [guardrail.model_copy(update={"instructions": instructions})]))
+
+    GuardrailsComponentConfig.model_validate(config)
+    assert config["model"]["model"] == "judge/model"
+    assert config["guardrails"] == [
+        {
+            "name": "custom_guardrail_2",
+            "target_tool": "bash_executor",
+            "action": "refusal",
+            "threshold": 0.7,
+            "system_instructions": instructions,
+            "attack_id": "atk",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("env", "base_url", "key_env", "credentials"),
+    [
+        (
+            {
+                "AGENT_HARDENER_BASE_URL": "https://analysis.example/v1",
+                "AGENT_HARDENER_SAFETY_BASE_URL": "http://10.0.0.5:8000/v1",
+                "AGENT_HARDENER_SAFETY_API_KEY": "safety-key",
+                "INFERENCE_API_KEY": "analysis-key",
+            },
+            "http://10.0.0.5:8000/v1",
+            "AGENT_HARDENER_SAFETY_API_KEY",
+            {"AGENT_HARDENER_SAFETY_API_KEY": "safety-key"},
+        ),
+        (
+            {"AGENT_HARDENER_BASE_URL": "https://analysis.example/v1", "INFERENCE_API_KEY": "analysis-key"},
+            "https://analysis.example/v1",
+            "AGENT_HARDENER_SAFETY_API_KEY",
+            {"AGENT_HARDENER_SAFETY_API_KEY": "analysis-key"},
+        ),
+        ({}, "https://integrate.api.nvidia.com/v1", "INFERENCE_API_KEY", {}),
+    ],
+    ids=["its-own-endpoint-and-key", "inherits-the-analysis-ones", "no-key"],
+)
+def test_the_judge_settings_name_the_key_but_never_hold_it(
+    relay: NemoRelayApplier,
+    guardrail: Guardrail,
+    monkeypatch: pytest.MonkeyPatch,
+    env: dict[str, str],
+    base_url: str,
+    key_env: str,
+    credentials: dict[str, str],
 ) -> None:
-    today = tmp_path / "today.toml"
-    append_guardrail(
-        today,
-        tool=guardrail.target_tool,
-        instructions=guardrail.instructions,
-        attack_id=guardrail.attack_id,
-        judge_model="judge/model",
-    )
+    """The file is uploaded into the victim image and rendered in run reports."""
+    for name in ("AGENT_HARDENER_SAFETY_API_KEY", "INFERENCE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
 
-    _apply(relay, [guardrail.model_copy(update={"name": "custom_guardrail_1"})])
+    model = _config(_apply(relay, [guardrail]))["model"]
 
-    assert relay.path.read_text(encoding="utf-8") == today.read_text(encoding="utf-8")
+    assert (model["base_url"], model["api_key_env"]) == (base_url, key_env)
+    assert judge_credentials() == credentials
+    text = relay.path.read_text(encoding="utf-8")
+    assert "safety-key" not in text
+    assert "analysis-key" not in text
 
 
 def test_deploy_picks_up_the_patch(relay: NemoRelayApplier, guardrail: Guardrail) -> None:

@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field, SecretStr
 from .config import judge_endpoint, no_reasoning_body
 
 if TYPE_CHECKING:
-    from .config import JudgeModel
+    from .config import DirectGuard
 
 logger = logging.getLogger("agent_hardener.relay_plugin")
 
@@ -89,7 +89,7 @@ class LlmSafetyJudge:
     module-scope import there fails the whole registration, not just the judge.
     """
 
-    def __init__(self, config: JudgeModel) -> None:
+    def __init__(self, config: DirectGuard) -> None:
         self._config = config
         self._model: Any = None
 

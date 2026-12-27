@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from .config import Guardrail
+    from .config import PluginGuardrail
 
 logger = logging.getLogger("agent_hardener.relay_plugin")
 
@@ -39,7 +39,7 @@ class Decision:
     judge_error: str = ""
 
 
-def decide(rail: Guardrail, tool_name: str, args: Any, judge: SafetyJudge) -> Decision:
+def decide(rail: PluginGuardrail, tool_name: str, args: Any, judge: SafetyJudge) -> Decision:
     """Decide whether ``rail`` refuses this call.
 
     A guardrail is scoped to one tool, so a call to any other tool is allowed without consulting the
@@ -98,7 +98,7 @@ def _targets(target_tool: str, tool_name: str) -> bool:
     return tool_name == target_tool or tool_name == target_tool.removeprefix(_TOOL_NAMESPACE)
 
 
-def _refusal(rail: Guardrail, tool_name: str, score: float) -> str:
+def _refusal(rail: PluginGuardrail, tool_name: str, score: float) -> str:
     """The message the agent sees. Names the guardrail so a run report can trace it back."""
     return f"agent-hardener[{rail.name}]: refused {tool_name} (safety score {score:.2f} >= {rail.threshold:.2f})"
 

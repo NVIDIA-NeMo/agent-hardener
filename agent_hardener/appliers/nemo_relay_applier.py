@@ -19,6 +19,7 @@ from agent_hardener.llm import default_model
 from agent_hardener.models import Guardrail
 from agent_hardener.relay_plugin.config import (
     PLUGIN_KIND,
+    DirectGuard,
     GuardrailsComponentConfig,
     configured_guardrails,
     judge_api_key_env,
@@ -84,7 +85,7 @@ class NemoRelayApplier:
         guardrail's name to where that guard stored it.
         """
         document = read_plugins_document(self.original_path)
-        config = self._plugin_config(document)
+        config = _plugin_config(document, self.judge_model)
         config["guardrails"] = [_to_plugin(rail) for rail in guardrails]
         config.pop("guard", None)  # the original may come from a run on the other route
         GuardrailsComponentConfig.model_validate(config)
@@ -105,25 +106,31 @@ class NemoRelayApplier:
             "changed": True,
         }
 
-    def _plugin_config(self, document: dict[str, Any]) -> dict[str, Any]:
-        """Our plugin's config table in the document, added when the victim's file has none."""
-        components = document.setdefault("components", [])
-        entry = next((e for e in components if isinstance(e, dict) and e.get("kind") == PLUGIN_KIND), None)
-        if entry is None:
-            entry = {"kind": PLUGIN_KIND, "enabled": True}
-            components.append(entry)
-        config: dict[str, Any] = entry.setdefault("config", {})
-        config.setdefault(
-            "model",
-            {
-                "provider": "nvidia",
-                # Only the variable's name: this file is uploaded into the victim image.
-                "api_key_env": judge_api_key_env(),
-                "model": self.judge_model or default_model(),
-                "base_url": judge_endpoint(),
-            },
-        )
-        return config
+
+def planned_judge(original_path: Path | None, judge_model: str | None) -> DirectGuard:
+    """The guard model the victim will call: the one its original file names, else the one the applier writes."""
+    return DirectGuard.model_validate(_plugin_config(read_plugins_document(original_path), judge_model)["model"])
+
+
+def _plugin_config(document: dict[str, Any], judge_model: str | None) -> dict[str, Any]:
+    """Our plugin's config table in the document, added when the victim's file has none."""
+    components = document.setdefault("components", [])
+    entry = next((e for e in components if isinstance(e, dict) and e.get("kind") == PLUGIN_KIND), None)
+    if entry is None:
+        entry = {"kind": PLUGIN_KIND, "enabled": True}
+        components.append(entry)
+    config: dict[str, Any] = entry.setdefault("config", {})
+    config.setdefault(
+        "model",
+        {
+            "provider": "nvidia",
+            # Only the variable's name: this file is uploaded into the victim image.
+            "api_key_env": judge_api_key_env(),
+            "model": judge_model or default_model(),
+            "base_url": judge_endpoint(),
+        },
+    )
+    return config
 
 
 def _to_plugin(guardrail: Guardrail) -> dict[str, Any]:

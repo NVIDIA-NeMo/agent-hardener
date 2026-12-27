@@ -30,7 +30,7 @@ from agent_hardener.relay_plugin.config import (
     JUDGE_BASE_URL_ENVS,
     PLUGIN_KIND,
     SAFETY_API_KEY_ENV,
-    JudgeModel,
+    DirectGuard,
 )
 
 if TYPE_CHECKING:
@@ -253,11 +253,11 @@ def _judge_runtime(plugins_toml: Path) -> str:
     return _JUDGE_RUNTIME.format(needs="\n".join(needs)) + note
 
 
-def _judge_model(entry: dict[str, Any]) -> JudgeModel | None:
+def _judge_model(entry: dict[str, Any]) -> DirectGuard | None:
     """The entry's judge, parsed the way the plugin parses it, so defaults match; ``None`` when invalid."""
     config = entry.get("config")
     try:
-        return JudgeModel.model_validate(config.get("model") if isinstance(config, dict) else None)
+        return DirectGuard.model_validate(config.get("model") if isinstance(config, dict) else None)
     except ValidationError:
         return None
 

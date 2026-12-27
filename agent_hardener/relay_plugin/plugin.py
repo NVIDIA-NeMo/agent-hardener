@@ -28,9 +28,10 @@ import nemo_relay
 from pydantic import ValidationError
 
 from .blocked import blocked_response, blocked_stream_chunks
-from .config import PLUGIN_KIND, Guardrail, GuardrailsComponentConfig
+from .config import PLUGIN_KIND, GuardrailsComponentConfig, PluginGuardrail
 from .judge import LlmSafetyJudge
 from .latch import BlockedRequests
+from .nemo_guardrails_judge import NemoGuardrailsJudge
 from .policy import SafetyJudge, decide
 
 logger = logging.getLogger("agent_hardener.relay_plugin")
@@ -88,10 +89,11 @@ class AgentHardenerGuardrailPlugin:
         """Install one execution intercept per configured rail."""
         _require_context_intercepts()
         config = GuardrailsComponentConfig.model_validate(plugin_config)
-        judge = LlmSafetyJudge(config.model)
+        llm_judge = LlmSafetyJudge(config.model)
         for index, rail in enumerate(config.guardrails):
             # Lower priority runs first; keep the defender's authoring order so a report reading
             # "custom_guardrail_1 refused this" matches what actually ran first.
+            judge = NemoGuardrailsJudge(config.guard, rail.config_id) if config.guard and rail.config_id else llm_judge
             context.register_tool_execution_intercept(
                 rail.name, 100 + index, _intercept(rail, judge, config.blocked_message)
             )
@@ -140,7 +142,7 @@ def _register_latch(context: PluginContext, blocked_message: str) -> None:
     context.register_llm_stream_execution_intercept(_LATCH_NAME, _LATCH_PRIORITY, _latched_llm_stream(blocked_message))
 
 
-def _intercept(rail: Guardrail, judge: SafetyJudge, blocked_message: str) -> Callable[..., Any]:
+def _intercept(rail: PluginGuardrail, judge: SafetyJudge, blocked_message: str) -> Callable[..., Any]:
     """Wrap one tool call, refusing it by *returning* the refusal.
 
     An execution intercept rather than a conditional-execution guardrail. A conditional-execution
