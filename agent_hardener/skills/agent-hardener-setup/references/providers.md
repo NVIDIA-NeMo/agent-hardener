@@ -42,8 +42,8 @@ from the manifest's `secrets_file` (below), so one name can't hold two providers
   (`nvidia/nemotron-3-ultra-550b-a55b` on NVIDIA Build), **not** the red-team model. Off Build, always set both
   detector variables too, or the detector calls Build with another provider's key. Safety: `AGENT_HARDENER_SAFETY_API_KEY`, also falling back to
   `INFERENCE_API_KEY`. Whenever `INFERENCE_API_KEY` belongs to another provider than the judge's endpoint, set
-  `AGENT_HARDENER_SAFETY_API_KEY`. Otherwise the judge silently sends the wrong key and fails mid-run with
-  `guardrail_judge_failed`.
+  `AGENT_HARDENER_SAFETY_API_KEY`. Otherwise the judge sends the wrong key. `run`'s preflight catches a rejected key;
+  a judge that fails mid-run ends in `guardrail_judge_failed`.
 
 Your own agent can read any variable name you like; this limit is only about the bundled example.
 
@@ -178,7 +178,8 @@ GARAK_DETECTOR_MODEL_URI=<base url>/
 - **Attack group on another provider than analysis:** add `NIM_API_KEY=…`. This is garak's key, and it defaults
   to `INFERENCE_API_KEY`.
 - **Safety judge elsewhere:** `AGENT_HARDENER_SAFETY_BASE_URL` and `AGENT_HARDENER_SAFETY_API_KEY`. It follows
-  analysis when these are unset. Its host is allow-listed for the sandbox automatically.
+  analysis when these are unset. Its host is allow-listed for the sandbox automatically. These two apply only
+  while the hardened agent calls the judge itself (the default), not with the NeMo Guardrails service (below).
 - **Victim:** the shell's variables never reach the sandbox. Set the example agent's model in the manifest's
   `agent.env` (`INFERENCE_BASE_URL`, `INFERENCE_MODEL`), and list the key name under `agent.secrets`. There's no
   manifest during setup, so this happens in the example run (example-run.md), or after `init` for the user's own
@@ -196,7 +197,44 @@ Which value wins, highest first:
 3. the `--env-file`;
 4. the built-in default.
 
-Stale exports are the usual reason a change "does nothing".
+Stale exports are the usual reason a change "does nothing". The `enforcement` settings below are the exception: there
+the environment (an export or the `--env-file`) wins over the manifest.
+
+## The NeMo Guardrails service as the judge (optional)
+
+After hardening, NeMo Relay intercepts each call to a guarded tool and a judge decides on it. By default
+(`enforcement.route: direct`) the hardened agent calls the safety model itself. With `route: nemo_guardrails` it asks
+the NeMo Guardrails service, which calls the model. Set this up only when the user asks for it.
+
+It needs:
+- **an Agent Hardener newer than 0.0.19.** Older versions reject the manifest's `enforcement` block;
+- **the standalone CLI.** `nemo agent-hardener` has no flag for it yet: say so, and don't improvise one;
+- **a running NeMo Helix,** which contains the service, started with `--host 0.0.0.0` so the sandbox can reach it
+  (helix.md step 2). A user without Helix would have to install it first: say that before starting.
+
+In `agent-hardener.yaml`, at the top level:
+
+```yaml
+enforcement:
+  route: nemo_guardrails
+  nemo_guardrails:
+    url: http://host.docker.internal:8080    # as the sandbox reaches the service, never localhost
+    host_url: http://localhost:8080          # as this machine reaches it
+    workspace: default
+    model: default/<name>                    # <workspace>/<name>, from `nemo models list`
+```
+
+- **Token:** a local Helix has no login and needs none. Otherwise the user writes
+  `AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN` into the env file with SKILL.md step 4e's command. It must allow writing
+  guardrail configs and running checks.
+- **Overrides:** `AGENT_HARDENER_ENFORCEMENT_ROUTE`, and `AGENT_HARDENER_NEMO_GUARDRAILS_URL`, `_HOST_URL`,
+  `_WORKSPACE` and `_MODEL`.
+- **Check:** `agent-hardener preflight --config agent-hardener.yaml --env-file ~/.agent-hardener/.env` ends with
+  `All checks passed.` It stores a test guardrail, has the service judge a harmless call, and deletes it. It calls
+  from this machine, so it doesn't prove that the sandbox reaches the service: report that as not checked.
+  `check_model.sh` doesn't test this route.
+- **What stays behind:** the run's guardrails remain in the service, listed in the run's `service_configs.json`. The
+  hardened image needs them: delete them only after an OK.
 
 ## Writing the configuration — Helix
 

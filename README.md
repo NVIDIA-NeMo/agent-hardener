@@ -66,6 +66,21 @@ that landed into defenses, deploys them, and validates the result. The next roun
 - **OpenShell policy defender:** turns attacks that made the agent reach the network into a tighter OpenShell
   sandbox network policy.
 
+### Applying the guardrails
+
+Before the agent is redeployed, the **Apply** stage writes the guardrails to the agent's NeMo Relay
+`plugins.toml`. From then on, Relay intercepts every call to a guarded tool, and a judge model checks it against the
+guardrail's description of the attack:
+
+| Verdict | The tool call | The rest of the request |
+|---|---|---|
+| `allow` | runs | continues |
+| `block` | is refused | is blocked too |
+| `unknown`: the judge failed or gave no clear answer | is refused | continues |
+
+By default the Relay plugin calls the judge model itself. It can ask the NeMo Guardrails service instead: see
+[Guardrail judge](#guardrail-judge).
+
 ### Validators
 
 - **Attack replay:** sends every landed attack again to the hardened agent and checks it is now blocked.
@@ -235,6 +250,35 @@ agent:
     INFERENCE_MODEL: "nvidia/nemotron-3-ultra-550b-a55b"
 ```
 
+### Guardrail judge
+
+`enforcement.route` in the manifest chooses who judges the calls to guarded tools. It needs an Agent Hardener newer
+than 0.0.19.
+
+| Route | Who calls the judge model | Its settings |
+|---|---|---|
+| `direct` (default) | the Relay plugin, from inside the OpenShell sandbox | the analysis model, endpoint and key; `AGENT_HARDENER_SAFETY_BASE_URL` and `AGENT_HARDENER_SAFETY_API_KEY` override the last two |
+| `nemo_guardrails` | the NeMo Guardrails service, part of NeMo Helix | the `enforcement.nemo_guardrails` block |
+
+```yaml
+# agent-hardener.yaml
+enforcement:
+  route: nemo_guardrails
+  nemo_guardrails:
+    url: http://host.docker.internal:8080    # the service, as the OpenShell sandbox reaches it
+    host_url: http://localhost:8080          # the service, as this machine reaches it (default: url)
+    workspace: default
+    model: default/<model>                   # a model the service can call, as `nemo models list` names it
+```
+
+- **Token:** if the service requires one, set `AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN` in `.env`. It must allow
+  writing guardrail configs and running checks.
+- **Environment variables** override the manifest here: `AGENT_HARDENER_ENFORCEMENT_ROUTE`, and
+  `AGENT_HARDENER_NEMO_GUARDRAILS_URL`, `_HOST_URL`, `_WORKSPACE` and `_MODEL`.
+- **Preflight** stores a test guardrail in the service, has it judge a harmless call, and deletes it.
+- **Cleanup:** each guardrail stays in the service as a config named `agent-hardener-<run id>-…`, because the
+  hardened agent needs it. The run lists them in `service_configs.json`.
+
 ## Run on your own agent
 
 ### The manifest
@@ -332,12 +376,19 @@ how many replayed attacks were blocked, and how many benign requests still passe
 | Landed attacks | `<run>/round_<N>/attacks.json` | The attacks garak sent in that round and which ones landed; garak's own report and hitlog are in `round_<N>/garak/` |
 | Attack traces | `<run>/round_<N>/attack_traces.json` | What each attack made the agent do, step by step, from NeMo Relay. The guardrails defender works from these, and they show whether a landed attack was real or a false positive. |
 | Generated defenses | `<run>/mitigations.json` | The OpenShell sandbox policy and the guardrails before and after hardening |
+| Guardrails | `<run>/guardrails.json` | Every guardrail the defenders wrote in this run: the tool it guards and the attack it describes |
+| Stored service configs | `<run>/service_configs.json` | Only on the `nemo_guardrails` route: the configs the run stored in the NeMo Guardrails service |
 | Validation results | `<run>/validation.json` | For each replayed attack, whether it was blocked, and for each benign request, whether it still passed |
 | Round report | `<run>/round_<N>/report.json` | One round's attacks and defense iterations together; useful when a run has more than one round |
 | Hardened image | `<run>/hardened-image/` | A Dockerfile that layers the run's guardrails onto your agent's image, plus the hardened OpenShell sandbox policy and a README on deploying it |
 
-To deploy the hardened image, give it the key named by `api_key_env` in its `plugins.toml`, normally
-`AGENT_HARDENER_SAFETY_API_KEY`. Without that key the guardrail judge fails and every tool call is allowed.
+The hardened image has to reach its guardrail judge. Without it, every call to a guarded tool is refused.
+
+- **`direct` route:** give the image the key named by `api_key_env` in its `plugins.toml`, normally
+  `AGENT_HARDENER_SAFETY_API_KEY`, and network access to the judge's endpoint.
+- **`nemo_guardrails` route:** keep the stored configs, give the image `AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN` if the
+  service requires a token, and make sure it can reach the `base_url` under `guard` in `plugins.toml`. That is the
+  address the OpenShell sandbox used, so change it if the image runs elsewhere.
 
 ## Troubleshooting
 
@@ -350,6 +401,9 @@ Every classified failure prints a category, a message and a suggested fix. Commo
 | `unrecognized subcommand`, or gRPC `UNIMPLEMENTED` from OpenShell | OpenShell older than v0.1.6 | Upgrade OpenShell; see the [setup guide](docs/SETUP.md) |
 | `sandbox` error, gateway not connected | Docker is not running, or the gateway was not set up | Start Docker, then rerun `agent-hardener setup` |
 | `victim_unavailable` at build | Wrong `project_dir` or Dockerfile, or the image is missing what the OpenShell sandbox needs | See [What your agent needs](#what-your-agent-needs) |
+| `guardrail_apply_failed` | The guardrails could not be written to `plugins.toml` or stored in the NeMo Guardrails service, so nothing was deployed | Read the error; on the `nemo_guardrails` route, check that the service is up and the token may write configs |
+| `guardrail_judge_failed` | The judge failed on most calls to guarded tools, so they were refused without a verdict | Check the judge's key, endpoint and model, or the NeMo Guardrails service: see [Guardrail judge](#guardrail-judge) |
+| The log says `guardrail safety judge failed on N/M guarded tool calls` | The judge failed on some calls. They were refused, and a replayed attack among them can count as blocked | Fix the judge (often a rate limit) and rerun before trusting the blocked count |
 | `victim_not_instrumented` | The agent is not connected to NeMo Relay | Attach the Relay middleware and activate the Relay plugin |
 | Every model call from the agent fails, but health checks pass | `SSL_CERT_FILE` is set in the image | Remove it from the image |
 | `benign_suite_failed` | `run` was started without a benign suite | Run `agent-hardener synth-benign` and pass `--benign-suite` |

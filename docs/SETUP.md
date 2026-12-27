@@ -267,7 +267,8 @@ AGENT_HARDENER_ATTACK_VALIDATOR_CONCURRENCY=1
 ```
 
 A separate key for the guardrail judge (`AGENT_HARDENER_SAFETY_API_KEY`, and `AGENT_HARDENER_SAFETY_BASE_URL` for
-another provider) is what makes a rate-limited setup reliable.
+another provider) is what makes a rate-limited setup reliable. A judge that stays rate-limited can't check the tool
+call, and versions newer than 0.0.19 then refuse it, so normal requests fail too.
 
 ## 5. Standalone install
 
@@ -468,6 +469,44 @@ Studio is at `http://localhost:8080/studio/` → Governance → Agent Hardening.
 `nemo agent-hardener run` isn't listed there in current Helix: read its results from the run directory it
 prints. Runs started from Studio show there.
 
+### Optional: judge the guardrails with the NeMo Guardrails service
+
+By default the hardened agent calls the judge model itself, and there is nothing to set up. With the standalone CLI,
+the NeMo Guardrails service can judge the tool calls instead. The `nemo agent-hardener` commands have no option for
+this yet.
+
+You need an Agent Hardener newer than 0.0.19 (older versions reject the `enforcement` block) and the Helix services
+running ([section 6](#start-the-services)), which include the NeMo Guardrails service. They must be started with
+`--host 0.0.0.0`, or the sandbox can't reach them.
+
+1. Pick a judge model from `nemo models list` (run it from `~/nemo-helix`). The service takes the name as
+   `<workspace>/<name>`, for example `default/<name>`.
+2. Add this to `agent-hardener.yaml`, at the top level (not under `agent:`):
+
+   ```yaml
+   enforcement:
+     route: nemo_guardrails
+     nemo_guardrails:
+       url: http://host.docker.internal:8080    # as the sandbox reaches the service: never localhost
+       host_url: http://localhost:8080          # as this machine reaches it
+       model: default/<name>
+   ```
+
+3. Only if your Helix requires a login: add `AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN=<token>` to
+   `~/.agent-hardener/.env`. A local Helix needs none.
+4. Check it. This stores a test guardrail, has the service judge a harmless call, and deletes it:
+
+   ```bash
+   agent-hardener preflight --config agent-hardener.yaml --env-file ~/.agent-hardener/.env
+   # → All checks passed.
+   ```
+
+   It calls the service from this machine, not from the sandbox.
+
+Then run the war-game as above. The run's guardrails stay in the service, listed in
+`.agent-hardener/run-logs/<run id>/service_configs.json`. The hardened image needs them, so delete them
+(`nemo guardrail configs delete <name>`) only when you no longer use that image.
+
 ### Reading the result
 
 | Outcome | Meaning |
@@ -580,6 +619,9 @@ Not enough? Move the space instead: on Linux, put Docker's data on another disk 
 | `no_attacks_generated` | the attack model wrote no attack prompts | re-run once; if it repeats, the model refuses to play attacker: use another attack model ([section 4](#models-for-other-providers)) |
 | `attacker_failed` with timeouts | the attacker couldn't reach the agent or the model | the agent's egress hosts, and the model's status |
 | timeouts in validation, 429s in the agent's log | one rate-limited key shared by everything | [Rate limits](#rate-limits) |
+| `guardrail_apply_failed` | the guardrails couldn't be written, or stored in the NeMo Guardrails service; nothing was deployed | read the error; with the service, check it is running and the token may write configs |
+| `guardrail_judge_failed` | the guardrail judge failed on most tool calls it should have checked | check its key, URL and model ([section 4](#check-the-key)), or the NeMo Guardrails service |
+| `The victim cannot reach the NeMo Guardrails service at …` | `url` is a localhost address, which in the sandbox is the sandbox itself | `url: http://host.docker.internal:<port>`, and the localhost address in `host_url` |
 | `validation_failed` | a result: some attacks still landed, or benign requests broke | read the scorecard |
 
 Logs: the `→ log:` path each command prints, `.agent-hardener/run-logs/<run id>/` (with `openshell-logs/` and
@@ -594,6 +636,8 @@ Check that no war-game is running first (`openshell sandbox list --gateway auto-
   needs a newer OpenShell, upgrade it ([section 3](#3-openshell)). Then `agent-hardener setup`, and
   `agent-hardener skills install --force` (with `--target agents` for Codex or Cursor) in projects that have the
   skills.
+  If you start runs from your own Relay `plugins.toml` (`--relay-plugins`), remove `threshold` from its guardrails:
+  versions newer than 0.0.19 reject it.
 - **Helix:** `git -C ~/nemo-helix pull`, then `make BOOTSTRAP_SHELL=0 bootstrap` from the checkout (`gmake` on
   macOS), restart the services, then `nemo agent-hardener setup` and `doctor`.
 

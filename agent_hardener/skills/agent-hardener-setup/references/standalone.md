@@ -108,7 +108,10 @@ bash <skill-dir>/scripts/check_ports.sh 8000                                # 80
 There is no `doctor` command in standalone. These three checks, plus a clean `agent-hardener setup`, are the
 equivalent. `agent-hardener run` also runs its own preflight before building anything:
 - the OpenShell CLI and version, the gateway, Docker, compose and garak;
-- a one-token call to every model it will use.
+- a one-token call to every model it will use;
+- with `enforcement.route: nemo_guardrails`, a test guardrail in the NeMo Guardrails service (providers.md).
+
+`agent-hardener preflight --config <manifest> --env-file <key file>` runs the same checks without starting a run.
 
 A bad input therefore fails in seconds, with a cause and a fix.
 

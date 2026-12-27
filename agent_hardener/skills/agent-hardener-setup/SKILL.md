@@ -148,6 +148,8 @@ probe already answered:
    defaults), also ask which model to use for Agent Hardener and which for the example agent.
    No key yet? NVIDIA Build's or OpenRouter's free tier is the quickest start: offer the steps (providers.md,
    "Getting a key") and say up front that a full war-game needs more than a free key.
+   Don't ask who judges the guardrails: the default needs no setup. Only when the user asks for the NeMo Guardrails
+   service, follow providers.md, "The NeMo Guardrails service as the judge".
    On the Helix path with a saved remote context (helix.md §0), also ask which workspace to use.
 3. **Ports:** keep the defaults (8000 for the agent under test, 8080 for Helix) or name others. The gateway's
    17670 can't move (ports.md).

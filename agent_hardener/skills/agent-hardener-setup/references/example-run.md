@@ -30,7 +30,8 @@ Cheap checks, each of which has cost a failed run when skipped:
 one, unless they already said. If yes, or they don't know, propose adding these lines to the env file before
 `run`, and add them after a yes (they change every later run). If the question goes unanswered, ask again.
 Why: after hardening, the guardrail judge inside the agent calls the model on every tool call, while the
-validators send requests in parallel; on one rate-limited key that overruns the validators' timeouts (seen live):
+validators send requests in parallel; on one rate-limited key that overruns the validators' timeouts (seen live).
+Versions newer than 0.0.19 also refuse a tool call the judge couldn't check, so benign requests fail:
 
 ```bash
 AGENT_HARDENER_DEFENDER_CONCURRENCY=1
