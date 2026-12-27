@@ -36,6 +36,7 @@ from agent_hardener.openshell.egress import (
 from agent_hardener.openshell.gateway import docker_endpoint
 from agent_hardener.openshell.lifecycle import OpenShellConfig, OpenShellLifecycle, read_env_file, wait_for_http_health
 from agent_hardener.openshell.policy_egress import (
+    allow_guardrails_service,
     apply_victim_binaries,
     bind_provider_credentials,
     inject_backend_egress,
@@ -234,6 +235,8 @@ def prepare_relay_victim(config: OpenShellConfig) -> OpenShellConfig:
     inject_backend_egress(config.policy_path, backend_endpoints, spec.victim_binaries, dest)
     inject_discovered_egress(dest, discovered, spec.victim_binaries, dest)
     policy = yaml.safe_load(dest.read_text(encoding="utf-8")) or {}
+    if config.guardrails_service is not None:
+        allow_guardrails_service(policy, config.guardrails_service)
     # The template's own blocks name the NAT-era interpreter path, which grants a Fabric victim
     # nothing; retarget them at this victim before anything is uploaded.
     apply_victim_binaries(policy, spec.victim_binaries)

@@ -418,12 +418,14 @@ def expand(
         "victim_policy_path": str(policy_path),
         "victim_relay_plugins_path": str(relay_plugins_path),
     }
+    enforcement = manifest.enforcement
+    service = enforcement.nemo_guardrails if enforcement.route == "nemo_guardrails" else None
     data: dict[str, Any] = {
         "storage": storage,
         "run": {"rounds": 1},
         "garak": garak.model_dump(),
         "traces": (manifest.traces or TracesConfig()).model_dump(),
-        "enforcement": manifest.enforcement.model_dump(),
+        "enforcement": enforcement.model_dump(),
         "victim_control": {
             "type": "openshell",
             "config": {
@@ -442,6 +444,7 @@ def expand(
                 "sandbox_timeout": 300,
                 "cwd": str(manifest_dir) if manifest_dir is not None else None,
                 "relay_victim": _relay_victim_block(agent, manifest.backends),
+                "guardrails_service": service.model_dump() if service else None,
                 # Map the plugins file's basename to the in-sandbox system-policy path, so the
                 # deploy loop resolves a destination for the hardened guardrail set.
                 "uploads": [f"{relay_plugins_path}:{RELAY_PLUGINS_UPLOAD_DEST}"],

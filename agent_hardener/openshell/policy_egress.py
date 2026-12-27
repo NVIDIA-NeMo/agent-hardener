@@ -12,20 +12,23 @@ idempotently so it survives the permissive transform and policy-repair cycles.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import yaml  # type: ignore[import-untyped]
 
+from agent_hardener.openshell.egress.discoverer import resolve_private_ips
 from agent_hardener.openshell.egress.host_gateway import HOST_GATEWAY_ALIAS, host_gateway_allowed_ips
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from agent_hardener.agents.defenders.openshell_defender_v2.policy.schema import DenyRule
-    from agent_hardener.models import BackendEndpoint
+    from agent_hardener.models import BackendEndpoint, NemoGuardrailsSettings
     from agent_hardener.openshell.egress.base import PolicyEndpoint
 
 RELAY_VICTIM_BACKENDS_KEY = "relay_victim_backends"
 RELAY_VICTIM_DISCOVERED_EGRESS_KEY = "relay_victim_discovered_egress"
+GUARDRAILS_SERVICE_KEY = "guardrails_service"
 
 
 def normalize_host_gateway_allowed_ips(policy: dict) -> dict:
@@ -175,6 +178,28 @@ def bind_provider_credentials(policy: dict[str, Any], provider: str) -> dict[str
             ):
                 endpoint["credential_binding"] = {"provider": provider}
     return policy
+
+
+def allow_guardrails_service(policy: dict[str, Any], service: NemoGuardrailsSettings) -> None:
+    """Let the guardrail plugin ask the NeMo Guardrails service for checks, and nothing else.
+
+    The attacked agent shares the sandbox, so with full access it could rewrite the guardrails that block it.
+    """
+    url = urlsplit(service.url)
+    host = str(url.hostname)
+    check_path = f"{url.path.rstrip('/')}/apis/guardrails/v2/workspaces/{service.workspace}/checks"
+    endpoint: dict[str, object] = {
+        "host": host,
+        "port": url.port or (443 if url.scheme == "https" else 80),
+        "protocol": "rest",
+        "enforcement": "enforce",
+        "rules": [{"allow": {"method": "POST", "path": check_path}}],
+    }
+    if private_ips := resolve_private_ips(host):
+        endpoint["allowed_ips"] = private_ips
+    policy.setdefault("network_policies", {})[GUARDRAILS_SERVICE_KEY] = _egress_block(
+        "guardrails-service", [endpoint], []
+    )
 
 
 def reconcile_shared_endpoint_settings(policy: dict[str, Any]) -> dict[str, Any]:
