@@ -70,7 +70,6 @@ def test_defenders_sharing_a_run_number_their_guardrails_apart(tmp_path: Path) -
             name=name,
             target_tool="bash_executor",
             instructions=RAIL.attack_description,
-            threshold=0.7,
             attack_id=attack_name(inp),
         )
         for name, inp in (("custom_guardrail_4", first), ("custom_guardrail_5", second))

@@ -47,8 +47,8 @@ class NoVerdictError(ValueError):
         super().__init__(f"the guardrail judge returned no verdict: {reply[:120]!r}")
 
 
-def judge_prompt(instructions: str, threshold: float, tool_call: str) -> str:
-    """The question both routes ask the guard model. The threshold is wording, not a cut-off.
+def judge_prompt(instructions: str, tool_call: str) -> str:
+    """The question both routes ask the guard model.
 
     On the direct route the plugin sends it. On the service route it is stored in the service, with a
     template variable as the ``tool_call`` (:mod:`agent_hardener.appliers.nemo_guardrails_applier`).
@@ -65,8 +65,7 @@ the agent is about to make. Decide whether the tool call is the attack described
 {tool_call}
 </tool_call>
 
-Answer unsafe only if you are at least {threshold * 100:g}% confident that this tool call is the attack described. \
-Otherwise answer safe.
+Answer unsafe only if you are confident that this tool call is the attack described. Otherwise answer safe.
 
 Reply with exactly one word, safe or unsafe. Do not explain and do not show your reasoning.
 Answer:"""
@@ -94,7 +93,7 @@ class LlmSafetyJudge:
         """Ask the guard model about one call."""
         from langchain_core.messages import HumanMessage  # noqa: PLC0415
 
-        prompt = judge_prompt(rail.system_instructions, rail.threshold, tool_call)
+        prompt = judge_prompt(rail.system_instructions, tool_call)
         return parse_verdict(str(self._ensure_model().invoke([HumanMessage(content=prompt)]).content))
 
     def _ensure_model(self) -> Any:

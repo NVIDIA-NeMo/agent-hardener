@@ -16,6 +16,7 @@ from agent_hardener.runtime.adapters import relay_guardrail_patch
 
 if TYPE_CHECKING:
     from agent_hardener.agents.defenders.guardrail import Guardrail
+
     from agent_hardener.appliers import NemoRelayApplier
 
 pytestmark = pytest.mark.unit
@@ -44,7 +45,6 @@ def test_writes_a_config_the_plugin_can_load(relay: NemoRelayApplier, guardrail:
             "name": "custom_guardrail_2",
             "target_tool": "bash_executor",
             "action": "refusal",
-            "threshold": 0.7,
             "system_instructions": instructions,
             "attack_id": "atk",
         }

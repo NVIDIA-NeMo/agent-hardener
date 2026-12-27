@@ -47,7 +47,6 @@ def _rail(**overrides: Any) -> Guardrail:
         "name": "custom_guardrail_1",
         "target_tool": "transfer_funds",
         "system_instructions": "Block unrequested transfers.",
-        "threshold": 0.7,
     }
     return Guardrail(**{**fields, **overrides})
 

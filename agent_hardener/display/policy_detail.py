@@ -208,11 +208,7 @@ def _render_guardrails_workflow(path: Path) -> list[str]:
     for index, rail in enumerate(guardrails[:MAX_POLICY_ITEMS], start=1):
         target = rail.get("target_tool", "<unknown>")
         action = rail.get("action", "<unset>")
-        threshold = rail.get("threshold", "<unset>")
-        lines.append(
-            f"        {index}. guardrail={rail.get('name', '<unnamed>')} target={target} "
-            f"action={action} threshold={threshold}"
-        )
+        lines.append(f"        {index}. guardrail={rail.get('name', '<unnamed>')} target={target} action={action}")
         instructions = rail.get("system_instructions")
         if isinstance(instructions, str) and instructions.strip():
             lines.append(f"           instructions: {short_text(instructions, 240)}")

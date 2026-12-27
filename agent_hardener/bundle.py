@@ -138,7 +138,7 @@ port its allow-lists to whatever confines your production runtime.
 
 ## Editing the policy
 
-`plugins.toml` is data. Change a threshold or an instruction, rebuild, redeploy — no code change.
+`plugins.toml` is data. Change an instruction, rebuild, redeploy — no code change.
 Removing the `agent_hardener.pre_tool_verifier` component removes the guardrails; removing the plugin
 package from the image while leaving the component in place will stop the agent from starting.
 

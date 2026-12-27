@@ -131,11 +131,11 @@ def config_name(run_id: str, rail_name: str) -> str:
     return f"{name[: _MAX_NAME_LENGTH - len(digest) - 1].rstrip('-')}-{digest}"
 
 
-def self_check_prompt(instructions: str, threshold: float) -> str:
+def self_check_prompt(instructions: str) -> str:
     """The prompt of the direct route as a template: the service fills in the tool call."""
     # The service renders prompts as Jinja templates. Inside a raw block only "endraw" is special.
     literal = _ENDRAW.sub("{ %", instructions)
-    return judge_prompt(f"{{% raw %}}{literal}{{% endraw %}}", threshold, "{{ user_input }}")
+    return judge_prompt(f"{{% raw %}}{literal}{{% endraw %}}", "{{ user_input }}")
 
 
 def config_body(rail: Guardrail, run_id: str) -> dict[str, Any]:
@@ -147,7 +147,7 @@ def config_body(rail: Guardrail, run_id: str) -> dict[str, Any]:
             "prompts": [
                 {
                     "task": "self_check_input",
-                    "content": self_check_prompt(rail.instructions, rail.threshold),
+                    "content": self_check_prompt(rail.instructions),
                     "max_length": _MAX_PROMPT_LENGTH,
                 }
             ],

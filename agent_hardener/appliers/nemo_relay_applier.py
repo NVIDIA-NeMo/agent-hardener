@@ -139,7 +139,6 @@ def _to_plugin(guardrail: Guardrail) -> dict[str, Any]:
         "name": guardrail.name,
         "target_tool": guardrail.target_tool,
         "action": guardrail.action,
-        "threshold": guardrail.threshold,
         "system_instructions": guardrail.instructions,
     }
     if guardrail.attack_id:

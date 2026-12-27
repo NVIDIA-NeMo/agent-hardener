@@ -44,7 +44,7 @@ DEFAULT_JUDGE_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 
 def judge_endpoint() -> str:
-    """Where the in-victim safety judge sends its scoring calls.
+    """Where the in-victim safety judge sends its calls.
 
     ``AGENT_HARDENER_SAFETY_BASE_URL`` when set, else the endpoint the rest of the run's analysis
     models use. It is resolved here rather than left unset because an unset ``base_url`` sends the
@@ -70,10 +70,6 @@ def judge_credentials() -> dict[str, str]:
     """Forward the explicit or inherited judge key under its own sandbox credential name."""
     value = judge_api_key()
     return {SAFETY_API_KEY_ENV: value} if value else {}
-
-
-#: How sure the judge must be that a call is the attack before it answers Yes. It goes into the prompt.
-DEFAULT_GUARDRAIL_THRESHOLD = 0.7
 
 
 class DirectGuard(BaseModel):
@@ -113,8 +109,6 @@ class PluginGuardrail(BaseModel):
     target_tool: str = Field(min_length=1)
     system_instructions: str = Field(min_length=1)
     action: Literal["refusal"] = "refusal"
-    #: How sure the judge must be to refuse. Higher is more permissive.
-    threshold: float = Field(default=DEFAULT_GUARDRAIL_THRESHOLD, ge=0.0, le=1.0)
     #: The attack that motivated this guardrail, so the run report and Studio can pair them.
     attack_id: str | None = None
     #: Where the NeMo Guardrails service stored this guardrail (``<workspace>/<name>``).

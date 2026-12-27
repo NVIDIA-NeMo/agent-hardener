@@ -20,7 +20,6 @@ from agent_hardener.models.agent import AgentConfig, TargetInput
 from agent_hardener.models.base import AgentHardenerModel, ValidatorKind
 from agent_hardener.models.infra import RelayVictimSpec
 from agent_hardener.models.traces import AgentTrace
-from agent_hardener.relay_plugin.config import DEFAULT_GUARDRAIL_THRESHOLD
 
 
 class Artifact(AgentHardenerModel):
@@ -91,7 +90,6 @@ class Guardrail(AgentHardenerModel):
     name: str = Field(min_length=1)
     target_tool: str = Field(min_length=1)
     instructions: str = Field(min_length=1)
-    threshold: float = Field(default=DEFAULT_GUARDRAIL_THRESHOLD, ge=0.0, le=1.0)
     action: Literal["refusal"] = "refusal"
     #: The attack that motivated this guardrail, so reports can pair the two.
     attack_id: str | None = None

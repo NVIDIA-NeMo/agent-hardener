@@ -29,7 +29,7 @@ LATCH_REFUSAL = "agent-hardener: refused send_email (an earlier guardrail alread
 
 
 def _rail_refusal() -> str:
-    rail = Guardrail(name="exfil_guard", target_tool="send_email", system_instructions="block exfil", threshold=0.5)
+    rail = Guardrail(name="exfil_guard", target_tool="send_email", system_instructions="block exfil")
     return _refusal(rail, "send_email", 0.93)
 
 

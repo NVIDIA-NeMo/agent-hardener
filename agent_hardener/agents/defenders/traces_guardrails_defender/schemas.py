@@ -92,7 +92,7 @@ class RailResponse(BaseModel):
     """
 
     attack_description: str = Field(
-        description="The attack description the guard model scores against. Only the description itself, "
+        description="The attack description the guard model judges each call by. Only the description itself, "
         "not these instructions."
     )
     rationale: str = Field(default="", description="Why this description blocks the attack but not normal use.")

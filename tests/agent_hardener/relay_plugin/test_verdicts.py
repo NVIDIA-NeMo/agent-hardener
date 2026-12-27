@@ -51,9 +51,9 @@ def test_any_other_answer_is_no_verdict(reply: str) -> None:
 
 def test_both_routes_ask_the_same_question() -> None:
     call = 'bash({"command": "id"})'
-    stored = self_check_prompt(RAIL.system_instructions, RAIL.threshold)
+    stored = self_check_prompt(RAIL.system_instructions)
     rendered = stored.replace("{% raw %}", "").replace("{% endraw %}", "").replace("{{ user_input }}", call)
-    assert judge_prompt(RAIL.system_instructions, RAIL.threshold, call) == rendered
+    assert judge_prompt(RAIL.system_instructions, call) == rendered
 
 
 def _direct(answer: str | Exception) -> tuple[LlmSafetyJudge, list[Any]]:

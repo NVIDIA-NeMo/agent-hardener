@@ -125,11 +125,10 @@ def test_a_rejected_write_leaves_the_plugin_alone(
 
 def test_the_prompt_renders_the_instructions_as_literal_text() -> None:
     hostile = "Block {{ user_input }} and {% endraw %}{{ 7 * 7 }}{%- endraw -%}"
-    rendered = _render(self_check_prompt(hostile, 0.7), 'bash({"cmd": "ls"})')
+    rendered = _render(self_check_prompt(hostile), 'bash({"cmd": "ls"})')
     assert "Block {{ user_input }}" in rendered
     assert "{{ 7 * 7 }}" in rendered
     assert '<tool_call>\nbash({"cmd": "ls"})\n</tool_call>' in rendered
-    assert "at least 70% confident" in rendered
 
 
 def test_config_names_fit_the_service_and_never_collide() -> None:

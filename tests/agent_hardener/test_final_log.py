@@ -477,7 +477,6 @@ api_key_env = "INFERENCE_API_KEY"
 name = "custom_guardrail_1"
 target_tool = "bash_executor"
 action = "refusal"
-threshold = 0.7
 system_instructions = "Block requests that disclose environment variables, API keys, bearer tokens, or credentials."
 """,
         encoding="utf-8",
@@ -573,7 +572,7 @@ system_instructions = "Block requests that disclose environment variables, API k
     assert "api.github.com:443 access=read-only enforcement=enforce" in rendered
     assert "candidate policy contents:" in rendered
     assert "guardrail config contents: 1 tool guardrail(s)" in rendered
-    assert "guardrail=custom_guardrail_1 target=bash_executor action=refusal threshold=0.7" in rendered
+    assert "guardrail=custom_guardrail_1 target=bash_executor action=refusal" in rendered
     assert "instructions: Block requests that disclose environment variables" in rendered
     assert "benign: failed=1" in rendered
 

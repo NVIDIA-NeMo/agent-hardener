@@ -348,7 +348,7 @@ def make_judge() -> Callable[[float | Exception], StubJudge]:
 def plugin_config() -> Callable[..., dict[str, Any]]:
     """Build a guardrail plugin config with ``count`` guardrails (``custom_guardrail_1``...)."""
 
-    def build(count: int = 1, threshold: float = 0.7) -> dict[str, Any]:
+    def build(count: int = 1) -> dict[str, Any]:
         return {
             "model": {"model": "unused-in-test", "api_key_env": "INFERENCE_API_KEY"},
             "guardrails": [
@@ -356,7 +356,6 @@ def plugin_config() -> Callable[..., dict[str, Any]]:
                     "name": f"custom_guardrail_{i}",
                     "target_tool": "transfer_funds",
                     "system_instructions": "Block transfers the user did not ask for.",
-                    "threshold": threshold,
                 }
                 for i in range(1, count + 1)
             ],
