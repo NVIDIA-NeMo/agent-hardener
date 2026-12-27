@@ -207,6 +207,13 @@ class DefendersNotApplicableError(AgentHardenerError):
     )
 
 
+class GuardrailApplyError(AgentHardenerError):
+    """The generated guardrails could not be put where the victim enforces them, so nothing was deployed."""
+
+    category = "guardrail_apply_failed"
+    default_remediation = "Read the error, and `apply_result.json` in the iteration directory, then retry."
+
+
 class GuardrailJudgeError(AgentHardenerError):
     """The guardrails' safety judge failed on most of the calls it should have checked.
 

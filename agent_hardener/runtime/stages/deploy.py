@@ -3,7 +3,7 @@
 
 """The deploy stage: push the defenders' changes to the victim and snapshot the deployed files.
 
-This is the one non-agent stage — infra dispatch rather than an LLM call — so it composes the two
+This is a non-agent stage — infra dispatch rather than an LLM call — so it composes the two
 uploaders instead of an :class:`AgentInvoker`.
 """
 
