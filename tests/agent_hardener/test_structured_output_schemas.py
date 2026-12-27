@@ -33,7 +33,6 @@ from agent_hardener.agents.validators.smart_benign.subgraphs.profile_synthesizer
     NormalizedProfileGlobals,
 )
 from agent_hardener.agents.validators.smart_benign.subgraphs.request_generator.schemas import ToolGenerationOutput
-from agent_hardener.relay_plugin.judge import JudgeScore
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -50,7 +49,6 @@ STRUCTURED_OUTPUT_SCHEMAS: list[type[BaseModel]] = [
     GradeResponse,
     HarmCertificate,
     InterviewBatch,
-    JudgeScore,
     JudgeVerdict,
     MergeConflictOutput,
     NormalizedProfileGlobals,

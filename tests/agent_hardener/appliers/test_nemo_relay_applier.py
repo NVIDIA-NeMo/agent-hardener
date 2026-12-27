@@ -15,9 +15,8 @@ from agent_hardener.relay_plugin.config import GuardrailsComponentConfig, judge_
 from agent_hardener.runtime.adapters import relay_guardrail_patch
 
 if TYPE_CHECKING:
-    from agent_hardener.agents.defenders.guardrail import Guardrail
-
     from agent_hardener.appliers import NemoRelayApplier
+    from agent_hardener.models import Guardrail
 
 pytestmark = pytest.mark.unit
 

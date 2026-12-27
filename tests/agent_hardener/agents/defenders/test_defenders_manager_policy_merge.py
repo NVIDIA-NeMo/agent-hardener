@@ -77,9 +77,7 @@ def test_all_four_incident_defenders_survive_the_merge(tmp_path: Path) -> None:
         task_meta,
         results,
         enriched_context,
-        relay_plugins_path=None,
         victim_policy_path=victim_policy_path,
-        target_relay_plugins=None,
     )
 
     merged = load_policy_from_yaml(victim_policy_path.read_text(encoding="utf-8"))
@@ -96,9 +94,7 @@ def test_no_write_when_no_candidates_produced_a_policy(tmp_path: Path) -> None:
         [(None, None)],
         results,
         {},
-        relay_plugins_path=None,
         victim_policy_path=victim_policy_path,
-        target_relay_plugins=None,
     )
 
     assert victim_policy_path.read_text(encoding="utf-8") == "sentinel: unchanged\n"

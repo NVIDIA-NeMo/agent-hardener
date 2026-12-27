@@ -327,20 +327,20 @@ def relay_probe(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 class StubJudge:
-    """A judge that returns a fixed score, or raises the given exception."""
+    """A judge that returns a fixed verdict, or raises the given exception."""
 
-    def __init__(self, score: float | Exception) -> None:
-        self._score = score
+    def __init__(self, verdict: str | Exception) -> None:
+        self._verdict = verdict
 
-    def score(self, instructions: str, tool_name: str, args: str) -> float:
-        del instructions, tool_name, args
-        if isinstance(self._score, Exception):
-            raise self._score
-        return self._score
+    def check(self, rail: Any, tool_call: str) -> str:
+        del rail, tool_call
+        if isinstance(self._verdict, Exception):
+            raise self._verdict
+        return self._verdict
 
 
 @pytest.fixture
-def make_judge() -> Callable[[float | Exception], StubJudge]:
+def make_judge() -> Callable[[str | Exception], StubJudge]:
     return StubJudge
 
 

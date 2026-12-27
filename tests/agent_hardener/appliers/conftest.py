@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from agent_hardener.agents.defenders.guardrail import Guardrail
 from agent_hardener.appliers import NemoRelayApplier
+from agent_hardener.models import Guardrail
 
 if TYPE_CHECKING:
     from pathlib import Path

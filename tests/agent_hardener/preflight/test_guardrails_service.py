@@ -31,11 +31,11 @@ ROOT = "/apis/guardrails/v2/workspaces/team"
 
 
 class _Service(HTTPServer):
-    """Gives one fixed reply per operation, keeping every request."""
+    """Gives one fixed reply per operation (``None`` hangs up instead), keeping every request."""
 
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
-        self.replies: dict[str, tuple[int, Any]] = {
+        self.replies: dict[str, tuple[int, Any] | None] = {
             "configs": (201, {}),
             "checks": (200, {"status": "success"}),
             "delete": (200, {}),
@@ -62,7 +62,10 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _answer(self, operation: str, body: Any) -> None:
         self.server.requests.append((self.command, self.path, self.headers.get("Authorization"), body))
-        status, reply = self.server.replies[operation]
+        answer = self.server.replies[operation]
+        if answer is None:
+            return
+        status, reply = answer
         payload = json.dumps(reply).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -164,8 +167,18 @@ def test_a_guard_that_blocks_a_harmless_call_is_only_a_warning(
     assert "team/guard blocked a harmless test call" in warnings[0]
 
 
-def test_a_failed_delete_does_not_fail_the_run(tmp_path: Path, service: _Service) -> None:
-    service.replies["delete"] = (404, {})
+def test_a_service_that_hangs_up_on_the_test_call_is_reported_as_unreachable(tmp_path: Path, service: _Service) -> None:
+    service.replies["checks"] = None
+    with pytest.raises(ModelUnavailableError, match="did not answer"):
+        preflight_guardrails_service(_session(tmp_path, service.url))
+    assert service.operations[-1] == "DELETE"
+
+
+@pytest.mark.parametrize("reply", [(404, {}), None], ids=["refused", "hung-up"])
+def test_a_failed_delete_does_not_fail_the_run(
+    tmp_path: Path, service: _Service, reply: tuple[int, Any] | None
+) -> None:
+    service.replies["delete"] = reply
     preflight_guardrails_service(_session(tmp_path, service.url))
     assert service.operations[-1] == "DELETE"
 

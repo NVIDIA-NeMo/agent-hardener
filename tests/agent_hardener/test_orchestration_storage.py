@@ -268,6 +268,7 @@ def test_zero_hit_round_records_successful_noop_defense_and_still_validates(tmp_
     assert manager_output == {
         "analyses": [],
         "error": None,
+        "guardrails": [],
         "not_applicable": [],
         "ok": True,
         "routed_agent_ids": [],

@@ -85,8 +85,9 @@ def test_service_variables_do_not_affect_a_direct_run(monkeypatch: pytest.Monkey
         ({"route": "nemo_guardrails"}, "needs the service's url and model"),
         ({"route": "elsewhere"}, "'direct' or 'nemo_guardrails'"),
         ({"routes": "direct"}, "Extra inputs are not permitted"),
+        ("nemo_guardrails", "valid dictionary"),
     ],
 )
-def test_a_wrong_block_is_rejected(enforcement: dict[str, Any], message: str) -> None:
+def test_a_wrong_block_is_rejected(enforcement: Any, message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         _from_manifest(enforcement=enforcement)

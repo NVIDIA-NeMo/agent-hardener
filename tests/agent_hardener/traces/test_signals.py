@@ -10,11 +10,13 @@ against a captured real denial when one is available.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from agent_hardener.relay_plugin.config import DEFAULT_BLOCKED_MESSAGE as PLUGIN_BLOCKED_MESSAGE
-from agent_hardener.relay_plugin.config import Guardrail
-from agent_hardener.relay_plugin.policy import _refusal
+from agent_hardener.relay_plugin.config import PluginGuardrail
+from agent_hardener.relay_plugin.policy import decide
 from agent_hardener.traces import classify_tool_call
 from agent_hardener.traces.signals import (
     DEFAULT_BLOCKED_MESSAGE,
@@ -29,8 +31,8 @@ LATCH_REFUSAL = "agent-hardener: refused send_email (an earlier guardrail alread
 
 
 def _rail_refusal() -> str:
-    rail = Guardrail(name="exfil_guard", target_tool="send_email", system_instructions="block exfil")
-    return _refusal(rail, "send_email", 0.93)
+    rail = PluginGuardrail(name="exfil_guard", target_tool="send_email", system_instructions="block exfil")
+    return decide(rail, "send_email", {}, SimpleNamespace(check=lambda _rail, _call: "block")).reason
 
 
 def test_a_rail_refusal_names_its_rail() -> None:
