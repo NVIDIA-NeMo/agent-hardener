@@ -18,8 +18,9 @@ if TYPE_CHECKING:
 class NemoGuardrailsJudge:
     """Checks tool calls against the guardrails stored in the service."""
 
-    def __init__(self, guard: NemoGuardrailsGuard) -> None:
+    def __init__(self, guard: NemoGuardrailsGuard, *, max_retries: int = JUDGE_MAX_RETRIES) -> None:
         self._guard = guard
+        self._max_retries = max_retries
         self._client: Any = None
 
     def check(self, rail: PluginGuardrail, tool_call: str) -> Verdict:
@@ -54,6 +55,6 @@ class NemoGuardrailsJudge:
                 # Never left empty: the client would then use the victim's own OPENAI_API_KEY.
                 api_key=os.environ.get(guard.api_key_env) or "unset",
                 timeout=JUDGE_TIMEOUT_SECONDS,
-                max_retries=JUDGE_MAX_RETRIES,
+                max_retries=self._max_retries,
             )
         return self._client

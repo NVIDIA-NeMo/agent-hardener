@@ -36,6 +36,8 @@ def preflight_run_models(session: SessionConfig) -> None:
 
 
 def _judge_uses(session: SessionConfig) -> list[ModelUse]:
+    if session.enforcement.route == "nemo_guardrails":
+        return []  # the service calls the guard model: see preflight.guardrails_service
     defender = next((d for d in session.defenders if d.implementation == GUARDRAILS_DEFENDER_IMPLEMENTATION), None)
     if defender is None:
         return []

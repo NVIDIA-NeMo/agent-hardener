@@ -75,7 +75,7 @@ class NemoGuardrailsApplier:
         async with self._client() as client:
             for rail in rails:
                 name = config_name(self.run_id, rail.name)
-                await self._store(client, name, _config_body(rail, self.run_id))
+                await self._store(client, name, config_body(rail, self.run_id))
                 _record(self.inventory_path, settings.workspace, name, rail.name)
                 config_ids[rail.name] = f"{settings.workspace}/{name}"
         guard = {
@@ -138,7 +138,8 @@ def self_check_prompt(instructions: str, threshold: float) -> str:
     return judge_prompt(f"{{% raw %}}{literal}{{% endraw %}}", threshold, "{{ user_input }}")
 
 
-def _config_body(rail: Guardrail, run_id: str) -> dict[str, Any]:
+def config_body(rail: Guardrail, run_id: str) -> dict[str, Any]:
+    """What the service stores for one guardrail."""
     return {
         "description": f"Written by Agent Hardener, run {run_id}, guardrail {rail.name}",
         "data": {
