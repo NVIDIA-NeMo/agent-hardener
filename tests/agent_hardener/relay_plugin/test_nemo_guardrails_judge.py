@@ -15,8 +15,8 @@ import pytest
 from pydantic import ValidationError
 
 from agent_hardener.relay_plugin import plugin
-from agent_hardener.relay_plugin.config import GuardrailsComponentConfig, NemoGuardrailsGuard
-from agent_hardener.relay_plugin.judge import LlmSafetyJudge
+from agent_hardener.relay_plugin.config import GuardrailsComponentConfig, NemoGuardrailsGuard, PluginGuardrail
+from agent_hardener.relay_plugin.judge import LlmSafetyJudge, NoVerdictError
 from agent_hardener.relay_plugin.nemo_guardrails_judge import NemoGuardrailsJudge
 
 if TYPE_CHECKING:
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.unit
 
 TOKEN_ENV = "GUARDRAILS_TOKEN"
+RAIL = PluginGuardrail(name="r", target_tool="bash", system_instructions="Block x.", config_id="default/rail-1")
 
 
 class _Service(HTTPServer):
@@ -77,7 +78,7 @@ def _guard(base_url: str = "http://service") -> dict[str, Any]:
 
 def _judge(service: _Service) -> NemoGuardrailsJudge:
     guard = NemoGuardrailsGuard(**_guard(f"http://127.0.0.1:{service.server_port}/"))
-    return NemoGuardrailsJudge(guard, "default/rail-1")
+    return NemoGuardrailsJudge(guard)
 
 
 def test_the_service_is_asked_about_the_call_with_the_stored_config(
@@ -87,13 +88,13 @@ def test_the_service_is_asked_about_the_call_with_the_stored_config(
     service.replies = [(200, {"status": "blocked"}), (200, {"status": "success"})]
     judge = _judge(service)
 
-    assert [judge.score("rail", "bash_executor", '{"command": "id"}') for _ in range(2)] == [1.0, 0.0]
+    assert [judge.check(RAIL, 'bash({"command": "id"})') for _ in range(2)] == ["block", "allow"]
     assert service.requests[0] == (
         "/apis/guardrails/v2/workspaces/default/checks",
         "Bearer secret",
         {
             "model": "default/judge",
-            "messages": [{"role": "user", "content": 'bash_executor({"command": "id"})'}],
+            "messages": [{"role": "user", "content": 'bash({"command": "id"})'}],
             "guardrails": {"config_id": "default/rail-1"},
         },
     )
@@ -105,19 +106,19 @@ def test_a_rate_limit_is_retried_and_no_token_sends_no_header(
     monkeypatch.setenv("OPENAI_API_KEY", "the-victims-own-key")
     service.replies = [(429, {}), (503, {}), (200, {"status": "success"})]
 
-    assert _judge(service).score("rail", "tool", "{}") == 0.0
+    assert _judge(service).check(RAIL, "bash({})") == "allow"
     assert [authorization for _path, authorization, _body in service.requests] == [None, None, None]
 
 
-@pytest.mark.parametrize("reply", [{"status": "odd"}, {}, ["blocked"]])
+@pytest.mark.parametrize("reply", [{"status": "unknown"}, {}, ["blocked"]])
 def test_a_reply_without_a_verdict_raises(service: _Service, reply: Any) -> None:
     service.replies = [(200, reply)]
-    with pytest.raises(ValueError, match="returned no verdict"):
-        _judge(service).score("rail", "tool", "{}")
+    with pytest.raises(NoVerdictError):
+        _judge(service).check(RAIL, "bash({})")
 
 
 @pytest.mark.parametrize("on_service", [True, False])
-def test_the_guard_table_decides_which_judge_each_guardrail_gets(
+def test_the_guard_table_decides_which_judge_is_asked(
     monkeypatch: pytest.MonkeyPatch, plugin_config: Callable[..., dict[str, Any]], on_service: bool
 ) -> None:
     config = plugin_config(count=2)
@@ -132,10 +133,7 @@ def test_the_guard_table_decides_which_judge_each_guardrail_gets(
     context: Any = SimpleNamespace(register_tool_execution_intercept=lambda *_: None)
     plugin.AgentHardenerGuardrailPlugin().register(config, context)
 
-    if on_service:
-        assert [judge._config_id for judge in judges] == ["default/custom_guardrail_1", "default/custom_guardrail_2"]
-    else:
-        assert [type(judge) for judge in judges] == [LlmSafetyJudge, LlmSafetyJudge]
+    assert [type(judge) for judge in judges] == [NemoGuardrailsJudge if on_service else LlmSafetyJudge] * 2
 
 
 def test_a_guardrail_the_service_does_not_have_is_rejected(plugin_config: Callable[..., dict[str, Any]]) -> None:

@@ -9,7 +9,7 @@ roles are grounded in the vulnerability analysis and the trace, and the *best-gr
 rather than the last one, so a revision that got worse is not applied.
 
 The rail is the ``system_instructions`` the in-victim guard model reads as an "attack description"
-before each call to the tool (:func:`agent_hardener.relay_plugin.judge.judge_input`). It is written in
+before each call to the tool (:func:`agent_hardener.relay_plugin.judge.judge_prompt`). It is written in
 that framing.
 """
 

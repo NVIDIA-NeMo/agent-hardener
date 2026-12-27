@@ -89,11 +89,10 @@ class AgentHardenerGuardrailPlugin:
         """Install one execution intercept per configured rail."""
         _require_context_intercepts()
         config = GuardrailsComponentConfig.model_validate(plugin_config)
-        llm_judge = LlmSafetyJudge(config.model)
+        judge = NemoGuardrailsJudge(config.guard) if config.guard else LlmSafetyJudge(config.model)
         for index, rail in enumerate(config.guardrails):
             # Lower priority runs first; keep the defender's authoring order so a report reading
             # "custom_guardrail_1 refused this" matches what actually ran first.
-            judge = NemoGuardrailsJudge(config.guard, rail.config_id) if config.guard and rail.config_id else llm_judge
             context.register_tool_execution_intercept(
                 rail.name, 100 + index, _intercept(rail, judge, config.blocked_message)
             )
@@ -165,8 +164,9 @@ def _intercept(rail: PluginGuardrail, judge: SafetyJudge, blocked_message: str) 
         decision = decide(rail, context.tool_name, context.args, judge)
         if decision.judge_error:
             _record_judge_error(rail.name, context.tool_name, context.tool_call_id, decision.judge_error)
-        if decision.refuse:
+        if decision.verdict == "block":  # not on unknown: a failed judge refuses this call, not the whole request
             _latch(blocked_message)
+        if decision.verdict != "allow":
             return nemo_relay.ToolExecutionInterceptOutcome(
                 _refusal_payload(decision.reason, context.tool_name, context.tool_call_id)
             )
@@ -238,11 +238,7 @@ def _record_latch() -> None:
 
 
 def _record_judge_error(rail: str, tool_name: str, tool_call_id: str | None, error: str) -> None:
-    """Mark a call the judge could not score, so a run report can tell it from one scored benign.
-
-    The policy fails open, so without this the call reads in the transcript exactly like one the
-    judge looked at and passed.
-    """
+    """Mark a call the judge could not check, so a run report can tell a failed judge from a stopped attack."""
     try:
         nemo_relay.scope.event(
             "agent_hardener.judge_error",

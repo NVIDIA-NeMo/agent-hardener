@@ -72,8 +72,8 @@ Each guarded tool call is one LLM round trip to the safety judge, so the contain
 
 {needs}
 
-**Without them the judge errors and every call is allowed**: the guardrail fails open, by design,
-and says so only in the log.
+**Without them the judge errors and every guarded call is refused**: the guardrail fails closed, by
+design, and gives the reason only in the log.
 """
 
 _SAFETY_KEY_NOTE = f"""
@@ -92,7 +92,8 @@ _DEFAULT_ENDPOINT = (
 _UNREAD_JUDGE_RUNTIME = """\
 Each guarded tool call is one LLM round trip to the safety judge, so the container needs the key
 named by `api_key_env` in `plugins.toml` and network reach to its `base_url`. **Without them the judge
-errors and every call is allowed**: the guardrail fails open, by design, and says so only in the log.
+errors and every guarded call is refused**: the guardrail fails closed, by design, and gives the reason
+only in the log.
 """
 
 _NO_JUDGE_RUNTIME = """\

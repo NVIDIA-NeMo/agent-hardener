@@ -217,8 +217,8 @@ def prepare_relay_victim(config: OpenShellConfig) -> OpenShellConfig:
     # Agent Hardener's own injected dependency, allow-listed unconditionally: the guardrail plugin runs
     # a safety judge *inside* the victim, against the same analysis endpoint the rest of the run
     # uses. Discovery cannot find it — it is in no file the user wrote — and the sandbox is
-    # default-deny, so without this the judge's call is dropped, the guardrail fails open, and the
-    # run reports an attack landing against a guardrail that was installed and never consulted.
+    # default-deny, so without this the judge's call is dropped, and the guardrail refuses
+    # every call to the tools it guards.
     sources: list[EgressSource] = [
         ManualEgressSource([*spec.egress, judge_endpoint()]),
         # The composed Dockerfile carries the author's ENV plus the manifest's agent.env, so it is

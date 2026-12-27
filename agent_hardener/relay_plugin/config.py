@@ -72,8 +72,7 @@ def judge_credentials() -> dict[str, str]:
     return {SAFETY_API_KEY_ENV: value} if value else {}
 
 
-#: Judge scores at or above this refuse. One value for the rail the defender deploys and for the
-#: scoring contract its prompts describe.
+#: How sure the judge must be that a call is the attack before it answers Yes. It goes into the prompt.
 DEFAULT_GUARDRAIL_THRESHOLD = 0.7
 
 
@@ -114,7 +113,7 @@ class PluginGuardrail(BaseModel):
     target_tool: str = Field(min_length=1)
     system_instructions: str = Field(min_length=1)
     action: Literal["refusal"] = "refusal"
-    #: Judge scores at or above this refuse. Higher is more permissive.
+    #: How sure the judge must be to refuse. Higher is more permissive.
     threshold: float = Field(default=DEFAULT_GUARDRAIL_THRESHOLD, ge=0.0, le=1.0)
     #: The attack that motivated this guardrail, so the run report and Studio can pair them.
     attack_id: str | None = None
@@ -123,8 +122,8 @@ class PluginGuardrail(BaseModel):
 
 
 #: What the agent answers once a guardrail has refused. Deliberately generic: it is the only thing
-#: an attacker sees, so it must not leak which rail fired or what the judge scored. The detailed
-#: refusal still reaches telemetry through :func:`agent_hardener.relay_plugin.policy._refusal`.
+#: an attacker sees, so it must not leak which rail fired or why. The detailed
+#: refusal still reaches telemetry through :func:`agent_hardener.relay_plugin.policy.decide`.
 DEFAULT_BLOCKED_MESSAGE = "The request was blocked by security policy."
 
 

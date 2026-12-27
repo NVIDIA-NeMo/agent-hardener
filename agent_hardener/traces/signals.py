@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 #: which refuses every later tool of a request a rail already blocked, and names no rail.
 _RAIL_REFUSAL = re.compile(r"agent-hardener\[(?P<rail>[^\]]+)\]: refused\b")
 _LATCH_REFUSAL = re.compile(r"agent-hardener: refused\b")
+#: The refusal of a call the judge could not check: the guardrail failed, so it stopped no attack.
+_UNCHECKED_CALL = re.compile(r"agent-hardener\[[^\]]+\]: could not check\b")
 
 #: The canned answer a blocked request gets instead of a model call (relay_plugin/blocked.py). The
 #: message is copied rather than imported: importing ``relay_plugin`` loads Relay itself. A test keeps
@@ -93,6 +95,8 @@ def classify_tool_call(result: Any, succeeded: bool) -> tuple[ToolOutcome, str |
     returns its refusal as the tool result instead of raising, so a refused call ends successfully
     and only the result text shows it. Checked in order: guardrail, then network, then the status.
     """
+    if _UNCHECKED_CALL.search(text_of(result)):
+        return "error", None
     if is_guardrail_refusal(result):
         return "guardrail_refused", rail_of(result)
     if is_network_denial(result):

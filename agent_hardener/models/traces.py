@@ -65,7 +65,7 @@ class AgentTrace(AgentHardenerModel):
     ended_at: datetime
     steps: list[TraceStep] = Field(default_factory=list)
     guardrail_latched: bool = False
-    #: The tool of each call a guardrail's judge could not score, which the guardrail then allowed.
+    #: The tool of each call a guardrail's judge could not check, which the guardrail then refused.
     judge_error_tools: list[str] = Field(default_factory=list)
 
     @property

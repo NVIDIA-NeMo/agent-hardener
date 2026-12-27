@@ -8,30 +8,24 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any
 
-from .judge import JUDGE_MAX_RETRIES
+from .judge import JUDGE_MAX_RETRIES, JUDGE_TIMEOUT_SECONDS, NoVerdictError
 
 if TYPE_CHECKING:
-    from .config import NemoGuardrailsGuard
-
-CHECK_TIMEOUT_SECONDS = 30.0
-
-#: The service answers with a status, and the policy still compares a score with the guardrail's threshold.
-_SCORES = {"success": 0.0, "blocked": 1.0}
+    from .config import NemoGuardrailsGuard, PluginGuardrail
+    from .policy import Verdict
 
 
 class NemoGuardrailsJudge:
-    """Checks tool calls against one guardrail stored in the service."""
+    """Checks tool calls against the guardrails stored in the service."""
 
-    def __init__(self, guard: NemoGuardrailsGuard, config_id: str) -> None:
+    def __init__(self, guard: NemoGuardrailsGuard) -> None:
         self._guard = guard
-        self._config_id = config_id
         self._client: Any = None
 
-    def score(self, instructions: str, tool_name: str, args: str) -> float:
-        """Check one call: 1.0 when the service blocks it, 0.0 when it allows it."""
+    def check(self, rail: PluginGuardrail, tool_call: str) -> Verdict:
+        """Ask the service about one call. It holds the instructions already, in the rail's stored config."""
         from openai import Omit  # noqa: PLC0415 - as in _ensure_client
 
-        del instructions  # the service has them, in the stored config
         # Without a token, send no header rather than a made-up one: a local service may have no authentication.
         headers = {} if os.environ.get(self._guard.api_key_env) else {"Authorization": Omit()}
         reply = self._ensure_client().post(
@@ -39,16 +33,15 @@ class NemoGuardrailsJudge:
             cast_to=object,
             body={
                 "model": self._guard.model,
-                "messages": [{"role": "user", "content": f"{tool_name}({args})"}],
-                "guardrails": {"config_id": self._config_id},
+                "messages": [{"role": "user", "content": tool_call}],
+                "guardrails": {"config_id": rail.config_id},
             },
             options={"headers": headers},
         )
         status = reply.get("status") if isinstance(reply, dict) else None
-        if status not in _SCORES:
-            msg = f"the NeMo Guardrails service returned no verdict: {str(reply)[:120]}"
-            raise ValueError(msg)
-        return _SCORES[status]
+        if status not in ("success", "blocked"):
+            raise NoVerdictError(str(reply))
+        return "block" if status == "blocked" else "allow"
 
     def _ensure_client(self) -> Any:
         """The OpenAI client, for its retries. Imported on first use, as in :class:`.judge.LlmSafetyJudge`."""
@@ -60,7 +53,7 @@ class NemoGuardrailsJudge:
                 base_url=f"{guard.base_url.rstrip('/')}/apis/guardrails/v2/workspaces/{guard.workspace}",
                 # Never left empty: the client would then use the victim's own OPENAI_API_KEY.
                 api_key=os.environ.get(guard.api_key_env) or "unset",
-                timeout=CHECK_TIMEOUT_SECONDS,
+                timeout=JUDGE_TIMEOUT_SECONDS,
                 max_retries=JUDGE_MAX_RETRIES,
             )
         return self._client
