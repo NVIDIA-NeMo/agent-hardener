@@ -15,14 +15,15 @@ import httpx
 import pytest
 from jinja2.sandbox import SandboxedEnvironment
 
-from agent_hardener.appliers import NemoGuardrailsApplier, NemoGuardrailsSettings
+from agent_hardener.appliers import NemoGuardrailsApplier
 from agent_hardener.appliers.nemo_guardrails_applier import INVENTORY_FILENAME, config_name, self_check_prompt
+from agent_hardener.models import NemoGuardrailsSettings
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from agent_hardener.agents.defenders.guardrail import Guardrail
     from agent_hardener.appliers import NemoRelayApplier
+    from agent_hardener.models import Guardrail
 
 pytestmark = pytest.mark.unit
 

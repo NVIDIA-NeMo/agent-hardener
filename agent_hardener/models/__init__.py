@@ -43,6 +43,8 @@ from agent_hardener.models.infra import (
 )
 from agent_hardener.models.reports import RoundIterationReport, RoundReport
 from agent_hardener.models.session import (
+    EnforcementConfig,
+    NemoGuardrailsSettings,
     RunConcurrencySettings,
     RunSettings,
     SessionConfig,
@@ -70,8 +72,10 @@ __all__ = [
     "DefenderSettings",
     "DefendersManagerInput",
     "DefendersManagerOutput",
+    "EnforcementConfig",
     "GarakSettings",
     "Guardrail",
+    "NemoGuardrailsSettings",
     "PreloadedAttackConfig",
     "RelayVictimSpec",
     "RoundIterationReport",

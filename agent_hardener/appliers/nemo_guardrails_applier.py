@@ -16,10 +16,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import httpx
-from pydantic import Field
 
 from agent_hardener.appliers.base import ApplierResult
-from agent_hardener.models import AgentHardenerModel
 from agent_hardener.rate_limits import AsyncRetryTransport, RetryPolicy
 from agent_hardener.relay_plugin.judge import judge_prompt
 from agent_hardener.storage import read_json, write_json
@@ -28,7 +26,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from agent_hardener.appliers.nemo_relay_applier import NemoRelayApplier
-    from agent_hardener.models import Guardrail
+    from agent_hardener.models import Guardrail, NemoGuardrailsSettings
 
 #: The run artifact listing every config the run wrote, so they can be found and deleted later.
 INVENTORY_FILENAME = "service_configs.json"
@@ -44,21 +42,6 @@ _MAX_PROMPT_LENGTH = 400_000
 _RETRY = RetryPolicy(server_error_delays_s=(1.0, 4.0), retry_transport_errors=True)
 
 _ENDRAW = re.compile(r"\{%(?=[-+]?\s*endraw)")
-
-
-class NemoGuardrailsSettings(AgentHardenerModel):
-    """Where the service is, and what it judges with."""
-
-    #: The service as the victim's sandbox reaches it.
-    url: str = Field(min_length=1)
-    #: The service as this host reaches it, when that differs.
-    host_url: str | None = None
-    workspace: str = Field(default="default", min_length=1)
-    #: The model the service judges with, as the service names it. Sent with each check, not stored.
-    model: str = Field(min_length=1)
-    #: The variable holding the service token, on the host and in the sandbox.
-    token_env: str = "AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN"  # noqa: S105 - a variable name  # pragma: allowlist secret
-    timeout_seconds: float = Field(default=30.0, gt=0)
 
 
 class NemoGuardrailsApplier:

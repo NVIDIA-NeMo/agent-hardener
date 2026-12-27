@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from agent_hardener.appliers import ApplierResult, NemoRelayApplier
+from agent_hardener.appliers import ApplierResult, NemoGuardrailsApplier, NemoRelayApplier
 from agent_hardener.errors import GuardrailApplyError
 from agent_hardener.events import EventType
 from agent_hardener.manifest import GUARDRAILS_DEFENDER_IMPLEMENTATION
@@ -63,7 +63,7 @@ class ApplyStage:
         return replace(defense, policy_patches=[*defense.policy_patches, *result.deploy_patches])
 
     def _applier(self, run_dir: Path | None) -> Applier:
-        """The applier for this run: always the direct route, until the manifest can choose the service."""
+        """The applier for the run's ``enforcement.route``."""
         plugins = self.config.target.agent_relay_plugins
         if run_dir is None or plugins is None:
             missing = "run directory" if run_dir is None else "Relay plugins file (target.agent_relay_plugins)"
@@ -72,4 +72,8 @@ class ApplyStage:
             (d for d in self.config.defenders if d.implementation == GUARDRAILS_DEFENDER_IMPLEMENTATION), None
         )
         judge_model = defender.config.get("safety_llm") if defender else None
-        return NemoRelayApplier(deployed_victim_file(run_dir, plugins), plugins, judge_model)
+        relay = NemoRelayApplier(deployed_victim_file(run_dir, plugins), plugins, judge_model)
+        enforcement = self.config.enforcement
+        if enforcement.route == "nemo_guardrails" and enforcement.nemo_guardrails is not None:
+            return NemoGuardrailsApplier(enforcement.nemo_guardrails, relay, run_id=run_dir.name, run_dir=run_dir)
+        return relay

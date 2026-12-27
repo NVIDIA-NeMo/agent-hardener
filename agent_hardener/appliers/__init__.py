@@ -10,13 +10,12 @@ The defenders say *what* to guard; an applier decides *how* it is enforced:
 """
 
 from agent_hardener.appliers.base import Applier, ApplierResult
-from agent_hardener.appliers.nemo_guardrails_applier import NemoGuardrailsApplier, NemoGuardrailsSettings
+from agent_hardener.appliers.nemo_guardrails_applier import NemoGuardrailsApplier
 from agent_hardener.appliers.nemo_relay_applier import NemoRelayApplier
 
 __all__ = [
     "Applier",
     "ApplierResult",
     "NemoGuardrailsApplier",
-    "NemoGuardrailsSettings",
     "NemoRelayApplier",
 ]

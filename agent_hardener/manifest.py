@@ -25,6 +25,7 @@ from agent_hardener.config import parse_config_data
 from agent_hardener.models import (
     AgentHardenerModel,
     DefenderSettings,
+    EnforcementConfig,
     GarakSettings,
     RelayVictimSpec,
     SessionConfig,
@@ -139,6 +140,7 @@ class AgentManifest(AgentHardenerModel):
     garak: GarakSettings | None = None
     defenders: DefenderSettings | None = None
     traces: TracesConfig | None = None
+    enforcement: EnforcementConfig = Field(default_factory=EnforcementConfig)
     overrides: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -421,6 +423,7 @@ def expand(
         "run": {"rounds": 1},
         "garak": garak.model_dump(),
         "traces": (manifest.traces or TracesConfig()).model_dump(),
+        "enforcement": manifest.enforcement.model_dump(),
         "victim_control": {
             "type": "openshell",
             "config": {

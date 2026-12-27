@@ -12,10 +12,19 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from agent_hardener.appliers import NemoGuardrailsApplier, NemoRelayApplier
 from agent_hardener.errors import GuardrailApplyError
 from agent_hardener.events import EventType
 from agent_hardener.manifest import GUARDRAILS_DEFENDER_IMPLEMENTATION
-from agent_hardener.models import AgentConfig, Guardrail, SessionConfig, StorageConfig, TargetInput
+from agent_hardener.models import (
+    AgentConfig,
+    EnforcementConfig,
+    Guardrail,
+    NemoGuardrailsSettings,
+    SessionConfig,
+    StorageConfig,
+    TargetInput,
+)
 from agent_hardener.runtime.adapters import OpenShellCommandResult
 from agent_hardener.runtime.orchestrator import Orchestrator
 from agent_hardener.runtime.stages import ApplyStage, DefenseResult, IterationContext
@@ -90,6 +99,19 @@ def test_a_failed_apply_is_recorded_and_never_deployed(tmp_path: Path) -> None:
 
     orchestrator.deploy.run.assert_not_called()
     assert not ctx.store.write_component.call_args.args[-1].ok
+
+
+def test_the_route_chooses_the_applier(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    assert isinstance(ApplyStage(config)._applier(tmp_path / "run-1"), NemoRelayApplier)
+
+    settings = NemoGuardrailsSettings(url="http://service:8080", model="default/guard")
+    config.enforcement = EnforcementConfig(route="nemo_guardrails", nemo_guardrails=settings)
+    applier = ApplyStage(config)._applier(tmp_path / "run-1")
+
+    assert isinstance(applier, NemoGuardrailsApplier)
+    assert (applier.settings, applier.run_id) == (settings, "run-1")
+    assert applier.relay.path == tmp_path / "run-1" / "victim-active-state" / "plugins.toml"
 
 
 @pytest.mark.parametrize(("has_run_dir", "missing"), [(False, "run directory"), (True, "Relay plugins file")])
