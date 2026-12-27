@@ -204,13 +204,42 @@ the environment (an export or the `--env-file`) wins over the manifest.
 
 After hardening, NeMo Relay intercepts each call to a guarded tool and a judge decides on it. By default
 (`enforcement.route: direct`) the hardened agent calls the safety model itself. With `route: nemo_guardrails` it asks
-the NeMo Guardrails service, which calls the model. Set this up only when the user asks for it.
+the NeMo Guardrails service, which calls the model. Set this up only when the user chose it.
 
 It needs:
-- **an Agent Hardener newer than 0.0.19.** Older versions reject the manifest's `enforcement` block;
-- **the standalone CLI.** `nemo agent-hardener` has no flag for it yet: say so, and don't improvise one;
-- **a running NeMo Helix,** which contains the service, started with `--host 0.0.0.0` so the sandbox can reach it
+- **an Agent Hardener newer than 0.0.19.** Older versions reject the manifest's `enforcement` block, and ignore the
+  environment variables without a word;
+- **a running NeMo Helix on this machine,** which contains the service, started with `--host 0.0.0.0` so the sandbox can reach it
   (helix.md step 2). A user without Helix would have to install it first: say that before starting.
+
+### On the Helix path
+
+`nemo agent-hardener` has no flag for it, but every run reads `~/.agent-hardener/.env`, so the settings go there.
+
+1. After `nemo agent-hardener setup`, check that the installed version has it:
+
+   ```bash
+   ~/.agent-hardener/venv/bin/python -c 'import agent_hardener.appliers' && echo supported
+   ```
+
+   An import error means it doesn't. Don't write the lines below: they would do nothing, and the run would look as if
+   it used the service. Tell the user that the default judge is used until a newer version is installed.
+2. Pick the model: the default that `nemo setup --auto` printed, or another from `nemo models list`, written as
+   `<workspace>/<name>`.
+3. Add to `~/.agent-hardener/.env` (no secrets here, so you can write them; change 8080 if Helix uses another port):
+
+   ```bash
+   AGENT_HARDENER_ENFORCEMENT_ROUTE=nemo_guardrails
+   AGENT_HARDENER_NEMO_GUARDRAILS_URL=http://host.docker.internal:8080
+   AGENT_HARDENER_NEMO_GUARDRAILS_HOST_URL=http://localhost:8080
+   AGENT_HARDENER_NEMO_GUARDRAILS_MODEL=default/<name>
+   ```
+
+They apply to every run that reads this file, standalone ones too; removing them restores the default judge. The
+`--safety-*` flags then have no effect. The next war-game's preflight tests the service before it builds
+anything, so until then report it as not checked.
+
+### On the standalone path
 
 In `agent-hardener.yaml`, at the top level:
 
@@ -224,12 +253,14 @@ enforcement:
     model: default/<name>                    # <workspace>/<name>, from `nemo models list`
 ```
 
+### On both paths
+
 - **Token:** a local Helix has no login and needs none. Otherwise the user writes
   `AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN` into the env file with SKILL.md step 4e's command. It must allow writing
   guardrail configs and running checks.
 - **Overrides:** `AGENT_HARDENER_ENFORCEMENT_ROUTE`, and `AGENT_HARDENER_NEMO_GUARDRAILS_URL`, `_HOST_URL`,
   `_WORKSPACE` and `_MODEL`.
-- **Check:** `agent-hardener preflight --config agent-hardener.yaml --env-file ~/.agent-hardener/.env` ends with
+- **Check (standalone):** `agent-hardener preflight --config agent-hardener.yaml --env-file ~/.agent-hardener/.env` ends with
   `All checks passed.` It stores a test guardrail, has the service judge a harmless call, and deletes it. It calls
   from this machine, so it doesn't prove that the sandbox reaches the service: report that as not checked.
   `check_model.sh` doesn't test this route.
@@ -239,7 +270,8 @@ enforcement:
 ## Writing the configuration — Helix
 
 - Register the provider in Helix: helix.md step 3. On the Helix path the env file holds only the key: model
-  settings go in the `nemo agent-hardener` flags below, not `AGENT_HARDENER_*`/`GARAK_*` lines.
+  settings go in the `nemo agent-hardener` flags below, not `AGENT_HARDENER_*`/`GARAK_*` lines. The one exception is
+  the NeMo Guardrails service (above).
 - Agent Hardener's groups: on Build with default models, nothing beyond `nemo agent-hardener setup`. Otherwise
   create a secret (helix.md step 5) and pass, on `init`, `manifest set` or `run`:
   ```

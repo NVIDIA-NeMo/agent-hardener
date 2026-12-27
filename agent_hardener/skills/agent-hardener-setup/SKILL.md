@@ -148,8 +148,12 @@ probe already answered:
    defaults), also ask which model to use for Agent Hardener and which for the example agent.
    No key yet? NVIDIA Build's or OpenRouter's free tier is the quickest start: offer the steps (providers.md,
    "Getting a key") and say up front that a full war-game needs more than a free key.
-   Don't ask who judges the guardrails: the default needs no setup. Only when the user asks for the NeMo Guardrails
-   service, follow providers.md, "The NeMo Guardrails service as the judge".
+   **Guardrail judge** (only when the path is NeMo Helix on this machine; a follow-up once the path is known): who
+   checks the hardened agent's tool calls? Offer the NeMo Guardrails service first, as the recommended option: it
+   already runs inside Helix and keeps the guardrails there. The alternative: the agent calls the judge model itself,
+   with nothing to set up. Say that the service needs an Agent Hardener newer than 0.0.19, and that with an older one
+   the agent calls the judge model itself until it is upgraded. On the standalone path don't ask; if the user wants
+   the service, providers.md, "The NeMo Guardrails service as the judge", covers both paths.
    On the Helix path with a saved remote context (helix.md §0), also ask which workspace to use.
 3. **Ports:** keep the defaults (8000 for the agent under test, 8080 for Helix) or name others. The gateway's
    17670 can't move (ports.md).
@@ -255,6 +259,9 @@ untested combination. [references/providers.md](references/providers.md) maps 40
 their check returned `200`. Fixing a model id or adding a missing line is [auto]; replacing a value the user
 chose themselves (a different model, another provider) is a one-line question first.
 
+**If the user chose the NeMo Guardrails service** as the judge: once `nemo agent-hardener setup` is done, follow
+providers.md, "The NeMo Guardrails service as the judge". It checks the installed version first.
+
 **f. Ports free.** `bash <skill-dir>/scripts/check_ports.sh --suggest 8000 8080 17670` (leave out 8080 for
 standalone). For a busy port the user wants to keep, offer the free port it suggests and where to set it
 (ports.md, "Offering free ports"); 17670 can't move. On
@@ -291,7 +298,8 @@ Give a short summary. Every claim in it rests on an output seen in this session;
 checked" (a repair's hand-off too):
 - what was installed or changed, with versions;
 - where keys live (file and variable names only);
-- the provider and models for each group;
+- the provider and models for each group, and who judges the guardrails when it is the NeMo Guardrails service (not
+  checked until the first run's preflight);
 - the ports;
 - what won't survive a reboot or logout (Helix services started with `nohup`; WSL shutting its VM down);
 - with a provider other than NVIDIA Build, standalone: that the example agent's own model is set in its manifest

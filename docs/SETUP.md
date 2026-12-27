@@ -471,17 +471,31 @@ prints. Runs started from Studio show there.
 
 ### Optional: judge the guardrails with the NeMo Guardrails service
 
-By default the hardened agent calls the judge model itself, and there is nothing to set up. With the standalone CLI,
-the NeMo Guardrails service can judge the tool calls instead. The `nemo agent-hardener` commands have no option for
-this yet.
+By default the hardened agent calls the judge model itself, and there is nothing to set up. The NeMo Guardrails
+service can judge the tool calls instead.
 
-You need an Agent Hardener newer than 0.0.19 (older versions reject the `enforcement` block) and the Helix services
+You need an Agent Hardener newer than 0.0.19 and the Helix services
 running ([section 6](#start-the-services)), which include the NeMo Guardrails service. They must be started with
 `--host 0.0.0.0`, or the sandbox can't reach them.
 
 1. Pick a judge model from `nemo models list` (run it from `~/nemo-helix`). The service takes the name as
    `<workspace>/<name>`, for example `default/<name>`.
-2. Add this to `agent-hardener.yaml`, at the top level (not under `agent:`):
+2. **On the Helix path,** check that the installed version supports it. 0.0.19 ignores these settings silently:
+
+   ```bash
+   ~/.agent-hardener/venv/bin/python -c 'import agent_hardener.appliers' && echo supported
+   ```
+
+   Then add these lines to `~/.agent-hardener/.env`. They apply to every run that reads the file:
+
+   ```bash
+   AGENT_HARDENER_ENFORCEMENT_ROUTE=nemo_guardrails
+   AGENT_HARDENER_NEMO_GUARDRAILS_URL=http://host.docker.internal:8080
+   AGENT_HARDENER_NEMO_GUARDRAILS_HOST_URL=http://localhost:8080
+   AGENT_HARDENER_NEMO_GUARDRAILS_MODEL=default/<name>
+   ```
+
+   **Standalone,** add this to `agent-hardener.yaml` instead, at the top level (not under `agent:`):
 
    ```yaml
    enforcement:
@@ -494,7 +508,7 @@ running ([section 6](#start-the-services)), which include the NeMo Guardrails se
 
 3. Only if your Helix requires a login: add `AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN=<token>` to
    `~/.agent-hardener/.env`. A local Helix needs none.
-4. Check it. This stores a test guardrail, has the service judge a harmless call, and deletes it:
+4. Check it. On Helix, the next war-game does this before it builds anything. Standalone, run the command below. It stores a test guardrail, has the service judge a harmless call, and deletes it:
 
    ```bash
    agent-hardener preflight --config agent-hardener.yaml --env-file ~/.agent-hardener/.env
@@ -503,8 +517,8 @@ running ([section 6](#start-the-services)), which include the NeMo Guardrails se
 
    It calls the service from this machine, not from the sandbox.
 
-Then run the war-game as above. The run's guardrails stay in the service, listed in
-`.agent-hardener/run-logs/<run id>/service_configs.json`. The hardened image needs them, so delete them
+Then run the war-game as above. The run's guardrails stay in the service, listed in `service_configs.json` in the
+run directory. The hardened image needs them, so delete them
 (`nemo guardrail configs delete <name>`) only when you no longer use that image.
 
 ### Reading the result
