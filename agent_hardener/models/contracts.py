@@ -158,6 +158,8 @@ class DefendersManagerOutput(AgentHardenerModel):
     not_applicable: list[str] = Field(default_factory=list)
     routed_agent_ids: list[str] = Field(default_factory=list)
     analyses: list[DefenderAnalysis] = Field(default_factory=list)
+    #: The guardrails the defenders wrote this time, in the order their attacks were routed.
+    guardrails: list[Guardrail] = Field(default_factory=list)
 
 
 class VictimResult(AgentHardenerModel):
@@ -207,6 +209,10 @@ ARTIFACT_DIR_KEY = "artifact_dir"
 # Well-known context key carrying the current victim policy YAML (text) the policy defender edits — seeded
 # from the run's initial (inferred) policy so the defender starts from it rather than an empty document.
 CURRENT_POLICY_KEY = "current_policy"
+
+# Well-known context key carrying the run's next guardrail numbers: one iterator shared by the defenders running
+# at the same time, so that no two guardrails get the same name.
+GUARDRAIL_NUMBERS_KEY = "guardrail_numbers"
 
 
 class AgentRunInput(AgentHardenerModel):

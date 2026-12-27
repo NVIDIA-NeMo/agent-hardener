@@ -15,6 +15,7 @@ from agent_hardener.models.base import AgentHardenerModel, AgentRole, ValidatorK
 from agent_hardener.models.contracts import (
     ARTIFACT_DIR_KEY,
     CURRENT_POLICY_KEY,
+    GUARDRAIL_NUMBERS_KEY,
     AgentRunInput,
     AgentRunOutput,
     Artifact,
@@ -52,6 +53,7 @@ from agent_hardener.models.session import (
 __all__ = [
     "ARTIFACT_DIR_KEY",
     "CURRENT_POLICY_KEY",
+    "GUARDRAIL_NUMBERS_KEY",
     "AgentConfig",
     "AgentHardenerModel",
     "AgentRole",

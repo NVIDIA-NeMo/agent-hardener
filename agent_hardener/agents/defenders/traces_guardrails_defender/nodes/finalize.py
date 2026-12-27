@@ -8,12 +8,9 @@ from __future__ import annotations
 from itertools import count
 from typing import Any
 
-from agent_hardener.models import Guardrail
+from agent_hardener.models import GUARDRAIL_NUMBERS_KEY, Guardrail
 
 from ..state import DefenderState  # noqa: TC001 - LangGraph reads node annotations at runtime
-
-#: Where the run may put an iterator of guardrail numbers in the context, for its defenders to share.
-GUARDRAIL_NUMBERS_KEY = "guardrail_numbers"
 
 
 def finalize_node(state: DefenderState) -> dict[str, Any]:

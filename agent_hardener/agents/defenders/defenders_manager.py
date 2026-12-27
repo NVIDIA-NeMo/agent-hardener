@@ -265,6 +265,11 @@ class DefendersManager:
             not_applicable=list(dict.fromkeys(not_applicable)),
             routed_agent_ids=routed_agent_ids,
             analyses=analyses,
+            guardrails=[
+                result.guardrail
+                for result in results
+                if not isinstance(result, BaseException) and result.ok and result.guardrail
+            ],
         )
 
     @staticmethod
