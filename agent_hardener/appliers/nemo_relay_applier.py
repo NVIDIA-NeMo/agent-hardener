@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING, Any
 
 import tomli_w
 
-from agent_hardener.agents.defenders.guardrail import Guardrail
 from agent_hardener.appliers.base import ApplierResult
 from agent_hardener.llm import default_model
+from agent_hardener.models import Guardrail
 from agent_hardener.relay_plugin.config import (
     PLUGIN_KIND,
     GuardrailsComponentConfig,

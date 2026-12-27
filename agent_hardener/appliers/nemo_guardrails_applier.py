@@ -26,8 +26,8 @@ from agent_hardener.storage import read_json, write_json
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from agent_hardener.agents.defenders.guardrail import Guardrail
     from agent_hardener.appliers.nemo_relay_applier import NemoRelayApplier
+    from agent_hardener.models import Guardrail
 
 #: The run artifact listing every config the run wrote, so they can be found and deleted later.
 INVENTORY_FILENAME = "service_configs.json"

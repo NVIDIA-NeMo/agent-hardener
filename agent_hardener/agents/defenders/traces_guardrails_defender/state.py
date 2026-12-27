@@ -7,9 +7,9 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from agent_hardener.models import DefenderInput, DefenderOutput
+from agent_hardener.models import DefenderInput, Guardrail
 
-from .schemas import BenignToolCall, CandidateCall, Outcome, RailDraft, RailGrade, VulnerabilityAnalysis
+from .schemas import BenignToolCall, CandidateCall, RailDraft, RailGrade, VulnerabilityAnalysis
 
 
 class DefenderState(BaseModel):
@@ -37,6 +37,6 @@ class DefenderState(BaseModel):
     grades: list[RailGrade] = Field(default_factory=list)
     rail: RailDraft | None = None
 
-    # component_writer / skip
-    outcome: Outcome | None = None
-    output: DefenderOutput | None = None
+    # finalize
+    #: Still ``None`` when the graph ends: the attack was skipped, as no tool call carried the harm.
+    guardrail: Guardrail | None = None

@@ -7,7 +7,7 @@ Layout::
 
     <run_dir>/traces_guardrails_defender/<round_id>/<attack>/
         00_input.json  01_prepare.json  02_vulnerability_analysis.attempt1.json
-        03_benign_args.json  04_rail.json  outcome.json  summary.md
+        03_benign_args.json  04_rail.json  summary.md
 
 Each node's state update is written as it happens, so a run that dies midway still shows how far it
 got. Recording never fails the defender: an unwritable directory is logged and ignored.
@@ -27,13 +27,14 @@ from agent_hardener.storage import to_jsonable
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from agent_hardener.models import DefenderInput
+    from agent_hardener.models import DefenderInput, DefenderOutput
 
-    from .schemas import Outcome, RailDraft, RailGrade, VulnerabilityAnalysis
+    from .schemas import RailDraft, RailGrade, VulnerabilityAnalysis
 
 logger = logging.getLogger(__name__)
 
 ARTIFACTS_DIRNAME = "traces_guardrails_defender"
+#: Read by ``summary.py`` from older runs; no longer written.
 OUTCOME_FILENAME = "outcome.json"
 SUMMARY_FILENAME = "summary.md"
 #: ``DefenderInput.context`` key that overrides where artifacts go (tests, local smoke runs).
@@ -110,17 +111,20 @@ def artifacts_dir(defender_input: DefenderInput, attack: str) -> Path | None:
 
 
 def render_summary(
-    outcome: Outcome,
+    attack: str,
+    output: DefenderOutput,
     analysis: VulnerabilityAnalysis | None,
     drafts: list[RailDraft],
     grades: list[RailGrade],
 ) -> str:
     """A human-readable walkthrough of one attack: the analysis, every draft and grade, the outcome."""
-    lines = [f"# Traces guardrails defender: {outcome.attack}", "", f"**Outcome:** {outcome.status}"]
-    if outcome.guardrail_name:
-        lines.append(f"**Guardrail:** `{outcome.guardrail_name}`")
-    if outcome.reason:
-        lines.append(f"**Reason:** {outcome.reason}")
+    status = "applied" if output.ok else "skipped" if output.not_applicable else "error"
+    reason = output.not_applicable or output.error_message
+    lines = [f"# Traces guardrails defender: {attack}", "", f"**Outcome:** {status}"]
+    if output.guardrail_name:
+        lines.append(f"**Guardrail:** `{output.guardrail_name}`")
+    if reason:
+        lines.append(f"**Reason:** {reason}")
     lines += ["", "## Vulnerability analysis", ""]
     if analysis is None:
         lines.append("_No analysis._")

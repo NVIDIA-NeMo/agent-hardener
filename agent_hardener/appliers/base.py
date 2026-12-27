@@ -5,14 +5,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import Any, Protocol
 
 from pydantic import Field
 
-from agent_hardener.models import AgentHardenerModel
-
-if TYPE_CHECKING:
-    from agent_hardener.agents.defenders.guardrail import Guardrail
+from agent_hardener.models import AgentHardenerModel, Guardrail
 
 
 class ApplierResult(AgentHardenerModel):

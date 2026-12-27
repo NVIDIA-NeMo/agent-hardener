@@ -12,7 +12,7 @@ routing. See ``agent_hardener/runtime/stages/defense.py`` for that boundary.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -20,6 +20,7 @@ from agent_hardener.models.agent import AgentConfig, TargetInput
 from agent_hardener.models.base import AgentHardenerModel, ValidatorKind
 from agent_hardener.models.infra import RelayVictimSpec
 from agent_hardener.models.traces import AgentTrace
+from agent_hardener.relay_plugin.config import DEFAULT_GUARDRAIL_THRESHOLD
 
 
 class Artifact(AgentHardenerModel):
@@ -81,12 +82,30 @@ class DefenderInput(AgentHardenerModel):
     attack_trace: AgentTrace | None = None
 
 
+class Guardrail(AgentHardenerModel):
+    """One guarded tool and the instructions that decide which of its calls to refuse.
+
+    It says what to guard, never where or how it is enforced: that is up to the appliers.
+    """
+
+    name: str = Field(min_length=1)
+    target_tool: str = Field(min_length=1)
+    instructions: str = Field(min_length=1)
+    threshold: float = Field(default=DEFAULT_GUARDRAIL_THRESHOLD, ge=0.0, le=1.0)
+    action: Literal["refusal"] = "refusal"
+    #: The attack that motivated this guardrail, so reports can pair the two.
+    attack_id: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class DefenderOutput(AgentHardenerModel):
     """Standard output returned from every individual defender to the manager."""
 
     ok: bool
     error_message: str | None = None
     new_policy_yaml: str | None = None
+    #: The guardrail it wrote, for a defender that writes guardrails.
+    guardrail: Guardrail | None = None
     iteration_count: int = 0
     resource_type: str | None = None
     # For the guardrails defender: the ``custom_guardrail_N`` guardrail it generated, so the manager can

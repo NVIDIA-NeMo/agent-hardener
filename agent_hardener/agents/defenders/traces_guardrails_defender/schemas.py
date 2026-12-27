@@ -159,22 +159,3 @@ class BenignToolCall(BaseModel):
     tool: str
     args: dict[str, Any]
     request: str
-
-
-OutcomeStatus = Literal["applied", "skipped", "error"]
-
-
-class Outcome(BaseModel):
-    """What the defender did for one attack: the one file to read when comparing runs."""
-
-    attack: str
-    status: OutcomeStatus
-    reason: str = ""
-    route: Route | None = None
-    fallback_reason: str | None = None
-    tool_name: str | None = None
-    guardrail_name: str | None = None
-    #: Score (out of 10) of the applied draft, ``None`` when the grader could not grade it.
-    grader_score: float | None = None
-    grader_iterations: int = 0
-    lint_warnings: list[str] = Field(default_factory=list)

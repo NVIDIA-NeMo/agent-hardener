@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import tomllib
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -24,7 +23,6 @@ from agent_hardener.agents.defenders.traces_guardrails_defender.schemas import (
 )
 from agent_hardener.models import BenignRequest, DefenderInput
 from agent_hardener.models.traces import AgentTrace, LlmCall, ToolCall
-from agent_hardener.relay_plugin.config import Guardrail, GuardrailsComponentConfig
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -155,11 +153,6 @@ def artifacts(tmp_path: Path, inp: DefenderInput) -> Path:
 
 def outcome(tmp_path: Path, inp: DefenderInput) -> dict[str, Any]:
     return json.loads((artifacts(tmp_path, inp) / "outcome.json").read_text())
-
-
-def written_rails(tmp_path: Path) -> list[Guardrail]:
-    config = tomllib.loads((tmp_path / "plugins.toml").read_text())["components"][0]["config"]
-    return GuardrailsComponentConfig.model_validate(config).guardrails
 
 
 @pytest.fixture(autouse=True)
