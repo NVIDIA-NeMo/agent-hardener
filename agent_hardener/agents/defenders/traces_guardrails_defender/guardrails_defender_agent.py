@@ -44,6 +44,7 @@ def run(
     recorder.write("input", _input_record(defender_input))
     if defender_input.attack_trace is None:
         output = DefenderOutput(ok=False, error_message=f"traces guardrails defender failed: {NO_TRACE_REASON}")
+        recorder.write("output", output)
         recorder.write_file(SUMMARY_FILENAME, render_summary(attack, output, None, [], []))
         logger.info("traces guardrails defender %s: %s", attack, NO_TRACE_REASON)
         return output
@@ -61,6 +62,7 @@ def run(
         output = DefenderOutput(
             ok=False, error_message=f"traces guardrails defender failed: {type(exc).__name__}: {exc}"
         )
+    recorder.write("output", output)
     recorder.write_file(
         SUMMARY_FILENAME,
         render_summary(attack, output, final.vulnerability_analysis, final.drafts, final.grades),

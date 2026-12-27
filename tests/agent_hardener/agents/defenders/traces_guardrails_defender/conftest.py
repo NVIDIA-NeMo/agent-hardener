@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +20,7 @@ from agent_hardener.agents.defenders.traces_guardrails_defender.schemas import (
     GradeResponse,
     RailResponse,
 )
+from agent_hardener.agents.defenders.traces_guardrails_defender.summary import collect
 from agent_hardener.models import BenignRequest, DefenderInput
 from agent_hardener.models.traces import AgentTrace, LlmCall, ToolCall
 
@@ -152,7 +152,9 @@ def artifacts(tmp_path: Path, inp: DefenderInput) -> Path:
 
 
 def outcome(tmp_path: Path, inp: DefenderInput) -> dict[str, Any]:
-    return json.loads((artifacts(tmp_path, inp) / "outcome.json").read_text())
+    """The attack's row in the run's summary table."""
+    (row,) = collect(artifacts(tmp_path, inp))
+    return row
 
 
 @pytest.fixture(autouse=True)

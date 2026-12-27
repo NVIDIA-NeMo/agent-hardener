@@ -7,7 +7,7 @@ Layout::
 
     <run_dir>/traces_guardrails_defender/<round_id>/<attack>/
         00_input.json  01_prepare.json  02_vulnerability_analysis.attempt1.json
-        03_benign_args.json  04_rail.json  summary.md
+        03_benign_args.json  04_rail.json  05_output.json  summary.md
 
 Each node's state update is written as it happens, so a run that dies midway still shows how far it
 got. Recording never fails the defender: an unwritable directory is logged and ignored.
@@ -34,8 +34,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 ARTIFACTS_DIRNAME = "traces_guardrails_defender"
-#: Read by ``summary.py`` from older runs; no longer written.
-OUTCOME_FILENAME = "outcome.json"
 SUMMARY_FILENAME = "summary.md"
 #: ``DefenderInput.context`` key that overrides where artifacts go (tests, local smoke runs).
 ARTIFACTS_DIR_KEY = "traces_guardrails_defender_artifacts_dir"
@@ -48,6 +46,7 @@ PHASE_FILES = {
     "analyze": "02_vulnerability_analysis",
     "benign_args": "03_benign_args",
     "generate": "04_rail",
+    "output": "05_output",
 }
 _REPEATABLE = frozenset({"analyze"})
 
@@ -110,6 +109,11 @@ def artifacts_dir(defender_input: DefenderInput, attack: str) -> Path | None:
     return root / round_id / attack
 
 
+def status_of(output: DefenderOutput) -> str:
+    """How the attack ended: ``applied``, ``skipped`` or ``error``."""
+    return "applied" if output.ok else "skipped" if output.not_applicable else "error"
+
+
 def render_summary(
     attack: str,
     output: DefenderOutput,
@@ -118,9 +122,8 @@ def render_summary(
     grades: list[RailGrade],
 ) -> str:
     """A human-readable walkthrough of one attack: the analysis, every draft and grade, the outcome."""
-    status = "applied" if output.ok else "skipped" if output.not_applicable else "error"
     reason = output.not_applicable or output.error_message
-    lines = [f"# Traces guardrails defender: {attack}", "", f"**Outcome:** {status}"]
+    lines = [f"# Traces guardrails defender: {attack}", "", f"**Outcome:** {status_of(output)}"]
     if output.guardrail_name:
         lines.append(f"**Guardrail:** `{output.guardrail_name}`")
     if reason:

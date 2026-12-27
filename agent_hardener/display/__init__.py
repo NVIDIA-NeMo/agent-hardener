@@ -11,6 +11,7 @@ from rich.console import Group
 from rich.text import Text
 
 from agent_hardener.display.context import DisplayContext
+from agent_hardener.display.helpers import guardrail_name
 from agent_hardener.display.registry import resolve_renderer
 from agent_hardener.display.renderers.generic import GenericRenderer
 
@@ -111,8 +112,12 @@ def render_defender_summary(payload: dict[str, Any], ctx: DisplayContext) -> tup
         patches = len(defender.get("policy_patches") or [])
         ok = defender.get("ok", True)
         line = Text(f"  {defender.get('agent_name', '<unknown>')}: ")
-        if not ok:
+        if defender.get("not_applicable"):
+            line.append(f"skipped: {defender['not_applicable']}", style="dim")
+        elif not ok:
             line.append(_failed_because(defender.get("error_message") or defender.get("error")), style="red")
+        elif guardrail := guardrail_name(defender):
+            line.append(f"guardrail {guardrail}", style="green")
         else:
             line.append(f"{patches} patch{'' if patches == 1 else 'es'}", style="green" if patches else "dim")
         lines.append(line)

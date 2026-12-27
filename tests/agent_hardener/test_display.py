@@ -84,6 +84,22 @@ def test_render_defender_summary_headlines() -> None:
     assert not verbose
 
 
+def test_the_console_names_a_guardrail_and_does_not_call_a_skip_a_failure() -> None:
+    defenders = [
+        {"agent_name": "rails", "ok": True, "metadata": {"guardrail_name": "custom_guardrail_1"}},
+        {"agent_name": "rails", "ok": False, "not_applicable": "no tool rail: no tool calls"},
+    ]
+
+    lines, verbose = render_defender_summary({"defenders": defenders}, DisplayContext(verbose=True))
+
+    assert [line.plain for line in lines] == [
+        "  rails: guardrail custom_guardrail_1",
+        "  rails: skipped: no tool rail: no tool calls",
+    ]
+    assert "ok=yes, guardrail=custom_guardrail_1" in verbose[0].plain
+    assert "no defender policy or guardrail patches" not in verbose[0].plain
+
+
 def test_render_validator_summary_and_generic_verbose(tmp_path: Path) -> None:
     artifact = tmp_path / "notes.txt"
     artifact.write_text("x\n", encoding="utf-8")

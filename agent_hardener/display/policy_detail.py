@@ -19,6 +19,7 @@ from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
+from agent_hardener.display.helpers import guardrail_name
 from agent_hardener.final_log import (
     MAX_POLICY_ITEMS,
     fmt_bool,
@@ -48,15 +49,13 @@ def render_policy_detail(
     """
     lines = ["Policy and guardrail results:"]
     openshell_patches = [patch for patch in patches if patch.get("type") == "openshell_policy_candidate"]
-    workflow_patches = [patch for patch in patches if patch.get("type") == "victim_workflow_candidate"]
     changed_openshell = [patch for patch in openshell_patches if patch.get("changed") is not False]
     lines.append(f"  OpenShell policy candidate created: {fmt_bool(bool(openshell_patches))}")
     lines.append(
         f"  OpenShell policy candidates changed/applied candidates: {len(changed_openshell)}/{len(openshell_patches)}"
     )
-    lines.append(f"  guardrails workflow candidate created: {fmt_bool(bool(workflow_patches))}")
     lines.extend(_render_defender_statuses(defenders))
-    if not patches:
+    if not patches and not any(map(guardrail_name, defenders)):
         lines.append("  no defender policy or guardrail patches were produced")
     else:
         for patch in patches:
@@ -74,9 +73,11 @@ def _render_defender_statuses(defenders: list[dict[str, Any]]) -> list[str]:
     lines = [f"  defender agents: {succeeded}/{len(defenders)} succeeded"]
     for defender in defenders:
         patch_count = len(defender.get("policy_patches", [])) if isinstance(defender.get("policy_patches"), list) else 0
+        guardrail = guardrail_name(defender)
+        produced = f"guardrail={guardrail}" if guardrail else f"patches={patch_count}"
         line = (
             f"  - defender {defender.get('agent_name', defender.get('agent_id', '<unknown>'))}: "
-            f"ok={fmt_bool(defender.get('ok'))}, patches={patch_count}"
+            f"ok={fmt_bool(defender.get('ok'))}, {produced}"
         )
         if defender.get("summary"):
             line += f", summary={short_text(str(defender['summary']), 160)}"

@@ -121,7 +121,7 @@ def test_attack_values_copied_into_the_rail_are_flagged_to_the_grader(tmp_path: 
 
     run(inp, llm=llm, grader=llm)
 
-    assert "/etc/passwd" in outcome(tmp_path, inp)["lint_warnings"]
+    assert outcome(tmp_path, inp)["lint_warnings"] == 2  # the whole command, and its path
     assert "Copied attack values found verbatim in it: /etc/passwd" in llm.prompts[GradeResponse][0][1].content
 
 

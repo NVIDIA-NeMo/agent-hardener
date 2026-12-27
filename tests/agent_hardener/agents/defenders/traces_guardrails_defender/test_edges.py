@@ -118,7 +118,7 @@ def test_list_argument_values_are_linted_too(tmp_path: Path) -> None:
 
     run(inp, llm=llm, grader=llm)
 
-    assert outcome(tmp_path, inp)["lint_warnings"] == ["/etc/shadow-backup"]
+    assert outcome(tmp_path, inp)["lint_warnings"] == 1
 
 
 def test_the_default_model_serves_every_role_and_grades_at_temperature_zero(

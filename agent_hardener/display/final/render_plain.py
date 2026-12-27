@@ -144,7 +144,6 @@ def _render_comparison_policy_lines(report: dict[str, Any]) -> list[str]:
     lines = [
         "     policy/workflow: "
         f"OpenShell candidate={fmt_bool(bool(openshell_patches))}, "
-        f"guardrails candidate={fmt_bool(bool(workflow_patches))}, "
         f"defenders={defender_successes}/{len(defenders)} succeeded"
     ]
     round_dir = round_dir_from_report(report)

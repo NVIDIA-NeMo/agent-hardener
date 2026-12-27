@@ -10,12 +10,12 @@ from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 from agent_hardener.agents.defenders import guardrails_defender
-from agent_hardener.agents.defenders.guardrail import Guardrail
 from agent_hardener.agents.defenders.traces_guardrails_defender import guardrails_defender_agent as agent_module
 from agent_hardener.agents.defenders.traces_guardrails_defender import summary
 from agent_hardener.agents.defenders.traces_guardrails_defender.guardrails_defender_agent import attack_name, run
 from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.finalize import GUARDRAIL_NUMBERS_KEY
 from agent_hardener.agents.defenders.traces_guardrails_defender.schemas import AnalysisResponse, RailResponse
+from agent_hardener.models import Guardrail
 
 from .conftest import (
     RAIL,
@@ -48,7 +48,7 @@ def test_every_phase_leaves_an_artifact_and_a_readable_summary(tmp_path: Path) -
         "02_vulnerability_analysis.attempt1.json",
         "03_benign_args.json",
         "04_rail.json",
-        "outcome.json",
+        "05_output.json",
         "summary.md",
     ]
     text = (artifacts(tmp_path, inp) / "summary.md").read_text()
