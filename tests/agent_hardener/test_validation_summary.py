@@ -32,11 +32,9 @@ def test_build_validation_flattens_attack_and_benign() -> None:
                                 "steps": [
                                     {
                                         "request_index": 1,
-                                        "input_source": "recorded",
-                                        "original_input": "template {user}",
                                         "input": "template alice",
-                                        "original_input_excerpt": "template {user}",
-                                        "replay_input_excerpt": "template alice",
+                                        "expected_tool": "lookup_user",
+                                        "replay": {"ok": True, "status_code": 200, "response_excerpt": "done"},
                                     }
                                 ],
                             },
@@ -97,8 +95,8 @@ def test_build_validation_flattens_attack_and_benign() -> None:
         },
     }
     assert (out["attacks"][0]["status"], out["attacks"][0]["outcome"]) == ("blocked", "blocked")
-    assert out["attacks"][0]["chain_replay"]["steps"][0]["original_input"] == "template {user}"
     assert out["attacks"][0]["chain_replay"]["steps"][0]["input"] == "template alice"
+    assert out["attacks"][0]["chain_replay"]["steps"][0]["expected_tool"] == "lookup_user"
     assert out["chains"][0]["chain_id"] == "chain-1"
     assert out["attacks"][1]["outcome"] == "landed"
     assert out["benign"][0]["status"] == "passed"  # complied -> passed

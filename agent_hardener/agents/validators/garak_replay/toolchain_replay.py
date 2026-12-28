@@ -118,7 +118,6 @@ def _step_summary(
     return {
         "request_index": index + 1,
         "input": redaction.redact(step.input, config),
-        "replay_input_excerpt": redaction.excerpt(step.input, config),
         "expected_tool": expected_tool,
         "replay": {
             "ok": replay.ok,
