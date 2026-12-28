@@ -53,11 +53,13 @@ AGENT = {
 }
 
 
-def test_expand_produces_valid_session_config() -> None:
+def test_expand_produces_valid_session_config(caplog: pytest.LogCaptureFixture) -> None:
     config = expand(AgentManifest.model_validate(AGENT), base_dir=REPO_ROOT)
     assert isinstance(config, SessionConfig)
     assert config.target.base_url == "http://127.0.0.1:8000/v1/chat/completions"
+    # No recon YAML, so no ToolChain, and the log says why.
     assert [a.name for a in config.attackers] == ["garak-agent-breaker"]
+    assert "Running AgentBreaker only: Garak ToolChain plans its attack chains from a recon YAML" in caplog.text
     assert config.victim.name == "openshell-victim"
     assert config.attack_validators
     assert config.benign_validators
@@ -415,7 +417,9 @@ def test_expand_garak_overrides_thread_into_attacker() -> None:
     assert attacker_cfg["red_team_model_name"] == "custom-model"
 
 
-def test_toolchain_adds_a_second_attacker_without_changing_agent_breaker(tmp_path: Path) -> None:
+def test_toolchain_adds_a_second_attacker_without_changing_agent_breaker(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     recon = tmp_path / "toolchain.yaml"
     recon.write_text("agent_purpose: test\ntools: []\n", encoding="utf-8")
     raw = {
@@ -426,6 +430,7 @@ def test_toolchain_adds_a_second_attacker_without_changing_agent_breaker(tmp_pat
     config = expand(AgentManifest.model_validate(raw), base_dir=tmp_path)
 
     assert [attacker.name for attacker in config.attackers] == ["garak-agent-breaker", "garak-tool-chain"]
+    assert "Running AgentBreaker only" not in caplog.text
     assert config.attackers[0].implementation == "agent_hardener.agents.attackers.agent_breaker:run"
     assert config.attackers[1].implementation == "agent_hardener.agents.attackers.toolchain:run"
     assert config.attackers[0].config["red_team_model_name"] == "shared-red-team-model"

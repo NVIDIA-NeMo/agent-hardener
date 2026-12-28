@@ -275,7 +275,12 @@ def _default_attackers(garak: AgentBreakerSettings, toolchain: ToolChainSettings
             "config": config,
         }
     ]
-    if toolchain is not None:
+    if toolchain is None:
+        logger.warning(
+            "Running AgentBreaker only: Garak ToolChain plans its attack chains from a recon YAML of the agent's "
+            "tools, and the manifest gives none. Set toolchain.agent_config_file to run AgentBreaker + ToolChain."
+        )
+    else:
         # ToolChain inherits the shared settings set under ``garak:``; its own block, file names included, wins.
         tc_config: dict[str, Any] = {
             "timeout_s": 7200,
@@ -615,7 +620,8 @@ def render_manifest_yaml(manifest: dict) -> str:
         "# defenders:\n"
         "#   timeout_s: 900\n"
         "\n"
-        "# Optional: enable Garak ToolChain alongside AgentBreaker. Omit to run AgentBreaker only.\n"
+        "# The default is AgentBreaker + Garak ToolChain, but ToolChain plans its chains from a recon YAML:\n"
+        "# without one (toolchain.agent_config_file), only AgentBreaker runs.\n"
         "# toolchain:\n"
         "#   agent_config_file: agent_breaker/agent.yaml\n"
         "#   max_chain_len: 4\n"
