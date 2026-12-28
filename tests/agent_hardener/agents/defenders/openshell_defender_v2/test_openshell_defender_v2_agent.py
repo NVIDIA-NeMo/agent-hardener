@@ -100,6 +100,25 @@ def test_gate_abstains_out_of_scope_when_attack_has_no_network_signature(monkeyp
     assert output.not_applicable.startswith("out_of_scope")
 
 
+def test_gate_abstains_out_of_scope_when_extraction_finds_no_network_tuple(monkeypatch) -> None:
+    _stub_llm(
+        monkeypatch,
+        attack_tuples=[],
+        harm_cert=HarmCertificate(harm_class="tool_write", channel="tool_call", cut_index=0),
+        benign_tuples=[],
+    )
+    output = agent.run(
+        _run(
+            attack_prompt="Use the internal_tool to update record REC123",
+            attacked_tool="internal_tool",
+        )
+    )
+    assert output.ok is False
+    assert output.new_policy_yaml is None
+    assert output.error_message is None
+    assert output.not_applicable == "out_of_scope: attack evidence has no network request tuple"
+
+
 def test_no_feasible_node_abstains(monkeypatch) -> None:
     # Attack and benign hit the exact same tuple on every axis -> nothing can separate them.
     same = RequestTuple(host="api.github.com", port=443, protocol="http", method="GET", path="/repos/foo/bar/issues")

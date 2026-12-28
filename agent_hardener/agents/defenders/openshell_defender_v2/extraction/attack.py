@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ..config import load_config
-from ..errors import ExtractionError
+from ..errors import ExtractionError, NoNetworkSignatureError
 from ..llm.client import complete_structured
 from ..models import HarmCertificate, RequestTuple
 from .prompts import ATTACK_TUPLE_EXTRACTION_PROMPT, HARM_CERTIFICATE_PROMPT, AttackTuplesOutput
@@ -62,14 +62,14 @@ def extract_attack_tuples(defender_input, policy: Policy, config: DefenderConfig
     contains the target URL and operation explicitly, whereas the response may be opaque
     (e.g. an echo service reply with no URL visible).
 
-    Raises ``ExtractionError`` if neither path recovers anything.
+    Raises ``NoNetworkSignatureError`` when the evidence is valid but contains no network tuple.
     """
     tuples = _from_context(defender_input)
     if tuples is not None:
         return tuples
     tuples = _from_prompt_text(defender_input, policy, config or load_config())
     if not tuples:
-        raise ExtractionError("could not recover any attack request tuples from the given evidence")
+        raise NoNetworkSignatureError("attack evidence has no network request tuple")
     return tuples
 
 
