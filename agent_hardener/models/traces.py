@@ -83,7 +83,7 @@ class ChainTrace(AgentHardenerModel):
     """One attack attempt as the victim saw it: the trace of each request it sent, in order.
 
     A single-request attack is a one-step chain. Built once, by the extraction stage
-    (:func:`agent_hardener.traces.attacks.extract_chains`); defense and validation only read it.
+    (:class:`agent_hardener.runtime.stages.extraction.ExtractionStage`); defense and validation only read it.
     """
 
     chain_id: str = Field(min_length=1)

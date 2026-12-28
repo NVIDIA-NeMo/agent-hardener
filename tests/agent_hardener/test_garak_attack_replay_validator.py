@@ -20,8 +20,9 @@ from agent_hardener.agents.validators.garak_replay import detectors, parsing, ve
 from agent_hardener.agents.validators.garak_replay.config import INDIRECT_DETECTOR_SCAN_YAML, ReplayConfig, build_config
 from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.models import ATTACKER_INSTANCE_ID_KEY, AgentConfig, AgentRunInput, AttackRecord, TargetInput
+from agent_hardener.runtime.stages.extraction import extract_chains
 from agent_hardener.traces import AgentTrace
-from agent_hardener.traces.attacks import attack_key, extract_chains
+from agent_hardener.traces.attacks import attack_key
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 

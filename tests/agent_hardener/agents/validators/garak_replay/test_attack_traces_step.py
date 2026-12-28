@@ -20,8 +20,9 @@ from agent_hardener.agents.validators.garak_replay import parsing, verdict
 from agent_hardener.agents.validators.garak_replay import traces as trace_section
 from agent_hardener.models import ATTACKER_INSTANCE_ID_KEY, AgentConfig, AgentRunInput, AttackRecord, TargetInput
 from agent_hardener.runtime.run_context import RunContext
+from agent_hardener.runtime.stages.extraction import extract_chains
 from agent_hardener.traces import AgentTrace, ToolCall
-from agent_hardener.traces.attacks import attack_key, extract_chains
+from agent_hardener.traces.attacks import attack_key
 from agent_hardener.traces.testing import FakeTraceProvider
 
 T0 = datetime(2026, 10, 7, 12, 0, tzinfo=UTC)

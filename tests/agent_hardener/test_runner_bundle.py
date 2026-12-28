@@ -21,7 +21,7 @@ from agent_hardener.final_log.validation_summary import build_validation
 from agent_hardener.models import ATTACKER_INSTANCE_ID_KEY, AgentConfig, AgentRunInput, AttackRecord, TargetInput
 from agent_hardener.openshell.relay_victim import RELAY_PLUGINS_UPLOAD_DEST
 from agent_hardener.runtime import runner
-from agent_hardener.traces.attacks import extract_chains
+from agent_hardener.runtime.stages.extraction import extract_chains
 
 if TYPE_CHECKING:
     from conftest import BuildMission, MissionHarness

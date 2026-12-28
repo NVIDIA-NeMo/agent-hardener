@@ -8,7 +8,7 @@ each pipeline step. Each stage takes the per-round :class:`~agent_hardener.runti
 and owns its own events + artifact writes; the agent stages additionally share one single-agent
 invoker (:class:`AgentInvoker`) by composition — there is no shared base class, because the stages
 have different shapes (attack = fan-out, defense = LLM routing, validation = typed per-agent fan-out,
-victim = single call) and are never used polymorphically. ``DefenseStage`` *uses*
+victim = single call, extraction = no agent) and are never used polymorphically. ``DefenseStage`` *uses*
 :class:`~agent_hardener.agents.defenders.defenders_manager.DefendersManager` (which stays in
 ``agents/defenders/``); deployment is the one non-agent step (:class:`DeployStage`).
 """
@@ -18,6 +18,7 @@ from agent_hardener.runtime.stages.attack import AttackStage
 from agent_hardener.runtime.stages.context import DefenseResult, IterationContext
 from agent_hardener.runtime.stages.defense import DefenseStage
 from agent_hardener.runtime.stages.deploy import DeployStage
+from agent_hardener.runtime.stages.extraction import ExtractionStage
 from agent_hardener.runtime.stages.validation import ValidationStage
 from agent_hardener.runtime.stages.victim import VictimStage
 
@@ -27,6 +28,7 @@ __all__ = [
     "DefenseResult",
     "DefenseStage",
     "DeployStage",
+    "ExtractionStage",
     "IterationContext",
     "ValidationStage",
     "VictimStage",

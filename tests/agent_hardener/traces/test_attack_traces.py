@@ -170,6 +170,12 @@ def test_the_round_records_the_attack_traces_and_hands_each_defender_its_trace(t
     (entry,) = load_recording(tmp_path / ATTACK_TRACES_FILENAME)
     assert entry.trace.trace_id == "live"  # the stale attempt before the anchor is not picked
     assert [inp.attack_trace.trace_id for inp in CAPTURED] == ["live"]
+    events = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text().splitlines()]
+    phases = [(event["event"], event["phase"]) for event in events if event["event"].startswith("phase_")]
+    extraction = [phase for phase in phases if phase[1] == "extraction"]
+    assert extraction == [("phase_started", "extraction"), ("phase_completed", "extraction")]
+    assert phases.index(extraction[0]) == phases.index(("phase_completed", "attackers")) + 1
+    assert phases.index(extraction[1]) + 1 == phases.index(("phase_started", "defenders"))
 
 
 def test_no_provider_or_no_live_attackers_records_nothing(tmp_path: Path) -> None:

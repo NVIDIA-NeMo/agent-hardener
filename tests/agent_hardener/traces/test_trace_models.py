@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from agent_hardener.agents.validators.garak_replay.parsing import iter_supported_hits
 from agent_hardener.models import ATTACKER_INSTANCE_ID_KEY, AttackRecord
+from agent_hardener.runtime.stages.extraction import extract_chains
 from agent_hardener.traces import (
     AgentTrace,
     ChainTrace,
@@ -19,7 +20,7 @@ from agent_hardener.traces import (
     ToolCall,
     render_trace,
 )
-from agent_hardener.traces.attacks import attack_key, extract_chains, record_chain
+from agent_hardener.traces.attacks import attack_key, record_chain
 from agent_hardener.traces.testing import FakeTraceProvider
 
 T0 = datetime(2026, 10, 7, 12, 0, tzinfo=UTC)

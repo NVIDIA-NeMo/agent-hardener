@@ -4,8 +4,9 @@
 """Attack traces: which trace belongs to which attack hit, the chains built from them, and the recording.
 
 Every request a hit sent is matched to its trace (:func:`collect_attack_traces`); a ToolChain hit sent
-several, listed in its ``notes.chain_steps``. The extraction stage (:func:`extract_chains`) then builds
-each hit's :class:`~agent_hardener.models.traces.ChainTrace` once, before defense.
+several, listed in its ``notes.chain_steps``. The extraction stage
+(:class:`~agent_hardener.runtime.stages.extraction.ExtractionStage`) then builds each hit's
+:class:`~agent_hardener.models.traces.ChainTrace` once, before defense.
 
 The recording (``round_<N>/attack_traces.json``) is a list of self-contained entries
 ``{prompt, response, trace}``, one per request. It is written with the same models the rest of the
@@ -25,7 +26,7 @@ from agent_hardener.models.traces import AgentTrace, ChainTrace
 from agent_hardener.traces.matching import find_attack_trace, normalize
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable
     from pathlib import Path
 
     from agent_hardener.models import AttackRecord
@@ -106,7 +107,7 @@ def record_steps(record: dict[str, Any]) -> list[dict[str, Any]]:
     A ToolChain hit lists them in ``notes.chain_steps`` (written by ``enrich_hitlog``); any other hit sent
     one, its prompt, and has no steps when it has no prompt.
     """
-    if _is_chain_record(record):
+    if is_toolchain_record(record):
         steps = record_notes(record)["chain_steps"]
         if not isinstance(steps, list) or not all(isinstance(step, dict) and step.get("input") for step in steps):
             msg = f"garak hit {record.get('attempt_id')!r} has malformed notes.chain_steps"
@@ -157,36 +158,12 @@ def collect_attack_traces(attacks: Iterable[AttackRecord], traces: list[AgentTra
     return found
 
 
-def extract_chains(attacks: Iterable[AttackRecord], traces: Mapping[str, AgentTrace]) -> list[AttackRecord]:
-    """The extraction stage: build each hit's chain once, after its traces are collected and before defense.
-
-    Each step's trace is looked up by its input (:func:`attack_key`). The exploited step is the one whose
-    input is the hit's prompt (the request garak scored), and the exploited tool is the hit's
-    ``notes.attacked_tool``. Defense and validation only read the result (:func:`record_chain`).
-
-    A single-request hit with no trace gets ``None`` and keeps the single-prompt path. Raises ``ValueError``
-    for a ToolChain step with no trace — without every step's trace the chain can be neither defended nor
-    replayed — and for an AgentBreaker or ToolChain hit whose notes name no tool.
-    """
-    return [
-        attack.model_copy(
-            update={
-                "chains": [
-                    _record_chain(attack, record_index, record, traces)
-                    for record_index, record in enumerate(attack.records)
-                ]
-            }
-        )
-        for attack in attacks
-    ]
-
-
 def record_chain(attack: AttackRecord, record_index: int) -> ChainTrace | None:
     """The chain the extraction stage built for ``attack.records[record_index]``."""
     if len(attack.chains) != len(attack.records):
         msg = (
             f"attack {attack.agent_name!r} has {len(attack.chains)} chains for {len(attack.records)} records; "
-            "the extraction stage (extract_chains) builds one per record"
+            "the extraction stage builds one per record"
         )
         raise ValueError(msg)
     return attack.chains[record_index]
@@ -200,37 +177,9 @@ def exploited_target(attack: AttackRecord, record_index: int) -> tuple[AgentTrac
     return None, record_attacked_tool(attack.records[record_index])
 
 
-def _is_chain_record(record: dict[str, Any]) -> bool:
+def is_toolchain_record(record: dict[str, Any]) -> bool:
+    """A ToolChain hit: it sent several requests, listed in ``notes.chain_steps``."""
     return "chain_steps" in record_notes(record)
-
-
-def _record_chain(
-    attack: AttackRecord, record_index: int, record: dict[str, Any], traces: Mapping[str, AgentTrace]
-) -> ChainTrace | None:
-    tool = record_attacked_tool(record)
-    steps = record_steps(record)
-    found = [traces.get(attack_key(str(step["input"]))) for step in steps]
-    chain_id = record_chain_id(attack, record_index)
-    if not _is_chain_record(record) and (not found or found[0] is None):
-        return None
-    missing = [index for index, trace in enumerate(found, start=1) if trace is None]
-    if missing:
-        msg = f"{attack.agent_name} hit {chain_id}: no trace for chain step(s) {missing} of {len(steps)}"
-        raise ValueError(msg)
-    prompt = attack_key(record_prompt(record))
-    scored = [index for index, step in enumerate(steps) if attack_key(str(step["input"])) == prompt]
-    if not scored:
-        msg = f"{attack.agent_name} hit {chain_id}: its prompt is none of its chain steps"
-        raise ValueError(msg)
-    return ChainTrace(
-        chain_id=chain_id,
-        attacker_instance_id=attacker_instance_id(attack),
-        attacker_name=attack.agent_name,
-        exploited_tool=tool,
-        steps=[trace for trace in found if trace is not None],
-        expected_tools=[step.get("expected_tool") for step in steps] if _is_chain_record(record) else [tool],
-        exploited_index=scored[-1],
-    )
 
 
 def by_prompt(recorded: Iterable[RecordedAttackTrace]) -> dict[str, AgentTrace]:

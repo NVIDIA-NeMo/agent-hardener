@@ -17,7 +17,7 @@ from agent_hardener.models import (
     DefendersManagerInput,
     TargetInput,
 )
-from agent_hardener.traces.attacks import extract_chains
+from agent_hardener.runtime.stages.extraction import extract_chains
 
 pytestmark = pytest.mark.unit
 

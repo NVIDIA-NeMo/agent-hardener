@@ -20,8 +20,9 @@ from agent_hardener.models import (
     DefendersManagerOutput,
     TargetInput,
 )
+from agent_hardener.runtime.stages.extraction import extract_chains
 from agent_hardener.traces import AgentTrace
-from agent_hardener.traces.attacks import attack_key, extract_chains
+from agent_hardener.traces.attacks import attack_key
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable

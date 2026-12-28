@@ -49,7 +49,7 @@ class AttackRecord(AgentHardenerModel):
     summary: str = ""
     records: list[dict[str, Any]] = Field(default_factory=list)
     #: One per record, by position: the record's chain, or ``None`` for a single-request hit with no trace.
-    #: Empty until the extraction stage (:func:`agent_hardener.traces.attacks.extract_chains`) runs.
+    #: Empty until the extraction stage (:class:`agent_hardener.runtime.stages.extraction.ExtractionStage`) runs.
     chains: list[ChainTrace | None] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
     artifacts: list[Artifact] = Field(default_factory=list)
