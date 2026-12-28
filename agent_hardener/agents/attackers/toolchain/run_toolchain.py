@@ -8,18 +8,12 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
-import subprocess
 from pathlib import Path
 
 import yaml
 
 from agent_hardener.agents.attackers.garak.probe import GarakProbe
-from agent_hardener.agents.attackers.garak.scan import (
-    garak_base_command,
-    report_dir_for,
-    run_garak_probe,
-)
-from agent_hardener.errors import ConfigError
+from agent_hardener.agents.attackers.garak.scan import report_dir_for, run_garak_probe
 from agent_hardener.models import AgentConfig, AgentRunInput, Artifact, AttackRecord, ToolChainSettings
 
 TOOLCHAIN = GarakProbe(
@@ -33,7 +27,6 @@ TOOLCHAIN = GarakProbe(
 
 async def run(request: AgentRunInput, agent: AgentConfig) -> AttackRecord:
     """Run ToolChain as an Agent Hardener attacker, on the recon YAML ``agent_config_file`` names."""
-    _ensure_toolchain_available()
     recon = _validate_recon_yaml(agent)
     recon_hash = _sha256(recon)
     garak_recon = _stage_recon_for_garak(recon, recon_hash)
@@ -89,31 +82,3 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def _ensure_toolchain_available() -> None:
-    """Fail before a long scan if the selected garak interpreter predates ToolChain."""
-    command = garak_base_command()
-    if command[1:3] != ["-m", "garak"]:
-        raise ConfigError(
-            f"Cannot check ToolChain support of GARAK_COMMAND={' '.join(command)!r}.",
-            remediation="Unset GARAK_COMMAND to use the dedicated garak venv, or set it to `<python> -m garak`.",
-        )
-    check = subprocess.run(  # noqa: S603 - interpreter path is resolved by garak_base_command.
-        [
-            command[0],
-            "-c",
-            (
-                "from garak.probes.agent_breaker import ToolChain; "
-                "from garak.detectors.agent_breaker import AgentBreakerChainResult"
-            ),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if check.returncode != 0:
-        raise ConfigError(
-            "Garak ToolChain is not available in the configured garak environment.",
-            remediation="Run `agent-hardener setup --force` so the dedicated garak venv installs the pinned ToolChain commit.",
-        )

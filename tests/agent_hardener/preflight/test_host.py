@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -266,6 +267,28 @@ def test_toolchain_requires_garak_host_preflight(
 
     with pytest.raises(ConfigError, match="'no-such-garak'"):
         host.preflight_host(_session(tmp_path, agent_breaker=True, attacker_implementation=TOOLCHAIN_IMPLEMENTATION))
+
+
+def test_toolchain_preflight_fails_when_selected_garak_lacks_toolchain(
+    tmp_path: Path, probes: HostProbes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    python = tmp_path / "venv" / "bin" / "python"
+    monkeypatch.setenv("GARAK_COMMAND", f"{python} -m garak")
+    probes.on_path.add(str(python))
+    imports: list[list[str]] = []
+
+    def missing_toolchain(command: list[str], **_kwargs: Any) -> Any:
+        imports.append(command)
+        return SimpleNamespace(returncode=1, stderr="cannot import name ToolChain", stdout="")
+
+    monkeypatch.setattr(host.subprocess, "run", missing_toolchain)
+
+    host.preflight_host(_session(tmp_path, agent_breaker=True))
+    assert imports == []
+
+    with pytest.raises(ConfigError, match="ToolChain is not available"):
+        host.preflight_host(_session(tmp_path, agent_breaker=True, attacker_implementation=TOOLCHAIN_IMPLEMENTATION))
+    assert imports[0][:2] == [str(python), "-c"]
 
 
 def test_preflight_run_reports_a_host_and_a_model_failure_together(

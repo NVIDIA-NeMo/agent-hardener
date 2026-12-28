@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -225,18 +224,6 @@ def test_garak_command_missing_interpreter_raises(tmp_path: Path, monkeypatch: p
         scan.garak_base_command()
 
 
-def test_toolchain_preflight_fails_when_selected_garak_lacks_toolchain(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(run_toolchain, "garak_base_command", lambda: ["/venv/bin/python", "-m", "garak"])
-
-    def missing_toolchain(*_args: Any, **_kwargs: Any) -> Any:
-        return SimpleNamespace(returncode=1, stderr="cannot import name ToolChain", stdout="")
-
-    monkeypatch.setattr(run_toolchain.subprocess, "run", missing_toolchain)
-
-    with pytest.raises(ConfigError, match="ToolChain is not available"):
-        run_toolchain._ensure_toolchain_available()
-
-
 def test_toolchain_recon_validation_requires_a_recon_file(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="requires agent_config_file"):
         run_toolchain._validate_recon_yaml(AgentConfig(name="tc", role="attacker"))
@@ -260,7 +247,6 @@ def test_toolchain_run_records_recon_provenance(tmp_path: Path, monkeypatch: pyt
     round_dir = tmp_path / "garak"
     data_home = tmp_path / "xdg-data"
 
-    monkeypatch.setattr(run_toolchain, "_ensure_toolchain_available", lambda: None)
     monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
 
     async def fake_run_garak_probe(_request: AgentRunInput, agent: AgentConfig, probe: Any) -> AttackRecord:
