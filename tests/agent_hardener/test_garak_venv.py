@@ -169,11 +169,11 @@ def test_provision_creates_and_installs(tmp_path: Path, monkeypatch: pytest.Monk
     assert calls[1][calls[1].index("--torch-backend") + 1] == "cpu"  # no CUDA libraries in the venv
 
 
-def test_pinned_spec_carries_the_wheel_hash() -> None:
-    """A version bump that forgets the hash would silently drop artifact verification."""
-    assert garak_venv.GARAK_VERSION in garak_venv.GARAK_WHEEL_URL
-    assert garak_venv.GARAK_PINNED_SPEC.endswith(f"#sha256={garak_venv.GARAK_WHEEL_SHA256}")
-    assert len(garak_venv.GARAK_WHEEL_SHA256) == 64
+def test_pinned_spec_uses_a_fixed_garak_commit() -> None:
+    """A moving branch would make regression runs irreproducible."""
+    assert garak_venv.GARAK_PINNED_SPEC.endswith(f"@{garak_venv.GARAK_COMMIT}")
+    assert garak_venv.GARAK_REPO_URL in garak_venv.GARAK_PINNED_SPEC
+    assert len(garak_venv.GARAK_COMMIT) == 40
 
 
 # --- `agent-hardener setup` command -----------------------------------------------------------

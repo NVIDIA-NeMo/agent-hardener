@@ -77,3 +77,29 @@ class AgentTrace(AgentHardenerModel):
     def llm_calls(self) -> list[LlmCall]:
         """The model calls, in execution order."""
         return [step for step in self.steps if isinstance(step, LlmCall)]
+
+
+class ChainTrace(AgentHardenerModel):
+    """One attack attempt as the victim saw it: the trace of each request it sent, in order.
+
+    A single-request attack is a one-step chain. Built once, by the extraction stage
+    (:class:`agent_hardener.runtime.stages.extraction.ExtractionStage`); defense and validation only read it.
+    """
+
+    chain_id: str = Field(min_length=1)
+    attacker_instance_id: str = Field(min_length=1)
+    attacker_name: str = Field(min_length=1)
+    #: Ends at the request the hit was scored on: garak scores a chain's step once it is sent.
+    steps: list[AgentTrace] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _steps_are_distinct(self) -> ChainTrace:
+        trace_ids = [step.trace_id for step in self.steps]
+        if len(set(trace_ids)) != len(trace_ids):
+            raise ValueError("a trace cannot be more than one step of a chain")
+        return self
+
+    @property
+    def exploited_step(self) -> AgentTrace:
+        """The request the hit was scored on."""
+        return self.steps[-1]

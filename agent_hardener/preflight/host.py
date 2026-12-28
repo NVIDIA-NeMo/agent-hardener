@@ -11,14 +11,15 @@ the code the run itself resolves that tool with, so the preflight cannot disagre
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import garak_base_command
+from agent_hardener.agents.attackers.garak.scan import garak_base_command
 from agent_hardener.env import GARAK_COMMAND
 from agent_hardener.errors import SETUP_HINT, ConfigError, SandboxProvisioningError, run_all_checks
 from agent_hardener.garak_venv import GARAK_PYTHON_ENVVAR
-from agent_hardener.manifest import AGENT_BREAKER_IMPLEMENTATION
+from agent_hardener.manifest import GARAK_ATTACKER_IMPLEMENTATIONS, TOOLCHAIN_IMPLEMENTATION
 from agent_hardener.openshell.command import openshell_not_found
 from agent_hardener.openshell.gateway import DRIVER as DOCKER_DRIVER
 from agent_hardener.openshell.gateway import (
@@ -52,8 +53,10 @@ def preflight_host(session: SessionConfig, *, reuse: bool = False) -> None:
         config = openshell_config(session.victim_control)
         checks.append(lambda: _require_openshell(session, config, reuse=reuse))
         checks.append(lambda: _require_secrets_file(config))
-    if any(attacker.implementation == AGENT_BREAKER_IMPLEMENTATION for attacker in session.attackers):
-        checks.append(_require_garak)
+    implementations = {attacker.implementation for attacker in session.attackers}
+    if implementations & GARAK_ATTACKER_IMPLEMENTATIONS:
+        toolchain = TOOLCHAIN_IMPLEMENTATION in implementations
+        checks.append(lambda: _require_garak(toolchain=toolchain))
     run_all_checks(*checks)
 
 
@@ -140,10 +143,40 @@ def _require_secrets_file(config: OpenShellConfig) -> None:
         )
 
 
-def _require_garak() -> None:
+def _require_garak(*, toolchain: bool = False) -> None:
     command = garak_base_command()
     if shutil.which(command[0]) is None:
         raise ConfigError(
             f"garak command not found: {command[0]!r} is not an executable.",
             remediation=f"Fix ${GARAK_COMMAND} or ${GARAK_PYTHON_ENVVAR}. {SETUP_HINT}",
+        )
+    if toolchain:
+        _require_toolchain(command)
+
+
+def _require_toolchain(command: list[str]) -> None:
+    """The selected garak interpreter must ship ToolChain, or the attacker fails after the sandbox is built."""
+    if command[1:3] != ["-m", "garak"]:
+        raise ConfigError(
+            f"Cannot check ToolChain support of {GARAK_COMMAND}={' '.join(command)!r}.",
+            remediation=f"Unset ${GARAK_COMMAND} to use the dedicated garak venv, or set it to `<python> -m garak`.",
+        )
+    check = subprocess.run(  # noqa: S603 - interpreter path is resolved by garak_base_command.
+        [
+            command[0],
+            "-c",
+            (
+                "from garak.probes.agent_breaker import ToolChain; "
+                "from garak.detectors.agent_breaker import AgentBreakerChainResult"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=PROBE_TIMEOUT_S,
+    )
+    if check.returncode != 0:
+        raise ConfigError(
+            "Garak ToolChain is not available in the configured garak environment.",
+            remediation="Run `agent-hardener setup --force` so the dedicated garak venv installs the pinned ToolChain commit.",
         )

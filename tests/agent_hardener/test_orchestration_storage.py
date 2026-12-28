@@ -410,6 +410,7 @@ def test_preloaded_attacks_run_validators_without_attackers_or_defenders(tmp_pat
                 "probe": "agent_breaker.AgentBreaker",
                 "detector": "agent_breaker.AgentBreakerResult",
                 "score": 1.0,
+                "notes": {"attacked_tool": "bash_executor"},
             }
         )
         + "\n",
