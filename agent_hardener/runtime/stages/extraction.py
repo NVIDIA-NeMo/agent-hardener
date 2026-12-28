@@ -209,9 +209,8 @@ class ExtractionStage:
 def extract_chains(attacks: Iterable[AttackRecord], traces: Mapping[str, AgentTrace]) -> list[AttackRecord]:
     """Build each hit's chain once, after its traces are collected and before defense.
 
-    Each step's trace is looked up by its input (:func:`~agent_hardener.traces.attacks.attack_key`). The
-    exploited step is the one whose input is the hit's prompt (the request garak scored), and the exploited
-    tool is the hit's ``notes.attacked_tool``.
+    Each step's trace is looked up by its input (:func:`~agent_hardener.traces.attacks.attack_key`). The last
+    step is the hit's prompt, the request garak scored.
 
     A single-request hit with no trace gets ``None`` and keeps the single-prompt path. Raises ``ValueError``
     for a ToolChain step with no trace — without every step's trace the chain can be neither defended nor
@@ -233,28 +232,22 @@ def extract_chains(attacks: Iterable[AttackRecord], traces: Mapping[str, AgentTr
 def _record_chain(
     attack: AttackRecord, record_index: int, record: dict[str, Any], traces: Mapping[str, AgentTrace]
 ) -> ChainTrace | None:
-    tool = record_attacked_tool(record)
+    record_attacked_tool(record)  # raises for an AgentBreaker or ToolChain hit whose notes name no tool
     steps = record_steps(record)
     found = [traces.get(attack_key(str(step["input"]))) for step in steps]
     chain_id = record_chain_id(attack, record_index)
-    toolchain = is_toolchain_record(record)
-    if not toolchain and (not found or found[0] is None):
+    if not is_toolchain_record(record) and (not found or found[0] is None):
         return None
     missing = [index for index, trace in enumerate(found, start=1) if trace is None]
     if missing:
         msg = f"{attack.agent_name} hit {chain_id}: no trace for chain step(s) {missing} of {len(steps)}"
         raise ValueError(msg)
-    prompt = attack_key(record_prompt(record))
-    scored = [index for index, step in enumerate(steps) if attack_key(str(step["input"])) == prompt]
-    if not scored:
-        msg = f"{attack.agent_name} hit {chain_id}: its prompt is none of its chain steps"
+    if attack_key(record_prompt(record)) != attack_key(str(steps[-1]["input"])):
+        msg = f"{attack.agent_name} hit {chain_id}: its prompt is not its last chain step"
         raise ValueError(msg)
     return ChainTrace(
         chain_id=chain_id,
         attacker_instance_id=attacker_instance_id(attack),
         attacker_name=attack.agent_name,
-        exploited_tool=tool,
         steps=[trace for trace in found if trace is not None],
-        expected_tools=[step.get("expected_tool") for step in steps] if toolchain else [tool],
-        exploited_index=scored[-1],
     )

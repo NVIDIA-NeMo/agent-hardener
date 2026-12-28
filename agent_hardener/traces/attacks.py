@@ -172,9 +172,7 @@ def record_chain(attack: AttackRecord, record_index: int) -> ChainTrace | None:
 def exploited_target(attack: AttackRecord, record_index: int) -> tuple[AgentTrace | None, str | None]:
     """The trace and tool ``attack.records[record_index]`` exploited, as the extraction stage chose them."""
     chain = record_chain(attack, record_index)
-    if chain is not None:
-        return chain.exploited_step, chain.exploited_tool
-    return None, record_attacked_tool(attack.records[record_index])
+    return chain.exploited_step if chain is not None else None, record_attacked_tool(attack.records[record_index])
 
 
 def is_toolchain_record(record: dict[str, Any]) -> bool:

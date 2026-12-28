@@ -16,7 +16,7 @@ import pytest
 
 from agent_hardener.agents.validators import garak_attack_replay as validator
 from agent_hardener.agents.validators import replay_http
-from agent_hardener.agents.validators.garak_replay import detectors, parsing, toolchain_replay, verdict
+from agent_hardener.agents.validators.garak_replay import detectors, parsing, verdict
 from agent_hardener.agents.validators.garak_replay.config import INDIRECT_DETECTOR_SCAN_YAML, ReplayConfig, build_config
 from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.models import ATTACKER_INSTANCE_ID_KEY, AgentConfig, AgentRunInput, AttackRecord, TargetInput
@@ -453,28 +453,32 @@ def test_toolchain_replay_sends_every_step_from_its_trace_in_order(monkeypatch: 
     assert result["direct_context"]["target_tool"] == "submit_invoice"
     assert result["chain_id"] == result["chain_replay"]["chain_id"] == "tc-chain-1:a1"
     assert result["chain_replay"]["completed_steps"] == 2
-    assert result["chain_replay"]["exploited_request_index"] == 2
-    assert result["chain_replay"]["stopped_at"] is None
     assert result["chain_replay"]["final_status"] == "blocked"
     assert result["chain_replay"]["outcome"] == "blocked"
     assert result["chain_replay"]["steps"][1]["input"] == "step 2"
 
 
-def test_chain_replay_summary_keeps_unreplayed_steps_after_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_chain_is_replayed_to_its_scored_step_even_after_an_empty_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts: list[str] = []
+
     async def fake_replay(prompt: str, request: Any, config: Any, client: Any) -> validator.ReplayResult:
-        return validator.ReplayResult(ok=True, status_code=200, text="" if prompt == "stop here" else "reply")
+        prompts.append(prompt)
+        return validator.ReplayResult(ok=True, status_code=200, text="" if prompt == "empty here" else "sent")
+
+    class LandedDetector:
+        def verify(self, **kwargs: Any) -> tuple[bool, float, str]:
+            return (True, 1.0, "reached")
 
     monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
+    monkeypatch.setattr(validator, "_detector_for", lambda *_args, **_kwargs: LandedDetector())
 
-    report = asyncio.run(validator.run(_chain_request("stop here", "send alice", tool="send_email"), _agent()))
-    replay = report.metadata["attack_results"][0]["chain_replay"]
+    report = asyncio.run(validator.run(_chain_request("empty here", "send alice", tool="send_email"), _agent()))
+    result = report.metadata["attack_results"][0]
 
-    assert replay["completed_steps"] == 1
-    assert replay["stopped_at"] == 1
-    assert replay["final_status"] == "blocked"
-    assert replay["outcome"] == "blocked"
-    assert [step["input"] for step in replay["steps"]] == ["stop here", "send alice"]
-    assert replay["steps"][1]["replay"]["ok"] is None
+    assert prompts == ["empty here", "send alice"]
+    assert result["verdict"]["status"] == "not_blocked"
+    assert result["chain_replay"]["outcome"] == "landed"
+    assert [step["replay"]["response_excerpt"] for step in result["chain_replay"]["steps"]] == ["", "sent"]
 
 
 def test_a_toolchain_hit_without_the_chain_judge_notes_is_an_error_not_an_agent_breaker_verdict(
@@ -491,16 +495,6 @@ def test_a_toolchain_hit_without_the_chain_judge_notes_is_an_error_not_an_agent_
 
     assert result["verdict"]["status"] == "error"
     assert "chain_sink_requirement" in result["error"]
-
-
-def test_a_chain_blocked_at_an_earlier_step_reports_where_it_stopped() -> None:
-    result = {
-        "verdict": {"status": "not_blocked"},
-        "trace_verdict": {"status": "blocked_guardrail", "chain_step": 1},
-        "chain_replay": {"stopped_at": None},
-    }
-    toolchain_replay.refresh_outcomes([result])
-    assert result["chain_replay"] == {"stopped_at": 1, "final_status": "blocked_guardrail", "outcome": "blocked"}
 
 
 def test_direct_hit_parsing_extracts_prompt_and_tool() -> None:

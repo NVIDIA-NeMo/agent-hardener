@@ -89,31 +89,17 @@ class ChainTrace(AgentHardenerModel):
     chain_id: str = Field(min_length=1)
     attacker_instance_id: str = Field(min_length=1)
     attacker_name: str = Field(min_length=1)
-    #: The tool the attack exploited; ``None`` for a hit that names none (indirect injection).
-    exploited_tool: str | None = None
+    #: Ends at the request the hit was scored on: garak scores a chain's step once it is sent.
     steps: list[AgentTrace] = Field(min_length=1)
-    #: The tool the attacker aimed each step at, one per step.
-    expected_tools: list[str | None]
-    #: Index into ``steps`` of the request the hit was scored on.
-    exploited_index: int = Field(ge=0)
 
     @model_validator(mode="after")
-    def _steps_are_consistent(self) -> ChainTrace:
-        if len(self.expected_tools) != len(self.steps):
-            raise ValueError("a chain needs one expected tool per step")
+    def _steps_are_distinct(self) -> ChainTrace:
         trace_ids = [step.trace_id for step in self.steps]
         if len(set(trace_ids)) != len(trace_ids):
             raise ValueError("a trace cannot be more than one step of a chain")
-        if self.exploited_index >= len(self.steps):
-            raise ValueError("the exploited step must be one of the chain's steps")
         return self
-
-    @property
-    def terminal_step(self) -> AgentTrace:
-        """The last request in the chain."""
-        return self.steps[-1]
 
     @property
     def exploited_step(self) -> AgentTrace:
         """The request the hit was scored on."""
-        return self.steps[self.exploited_index]
+        return self.steps[-1]

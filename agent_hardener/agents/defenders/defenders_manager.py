@@ -60,7 +60,7 @@ def _exploited(attack: AttackRecord, record_index: int) -> tuple[AgentTrace | No
     chain = record_chain(attack, record_index)
     selection = {
         "chain_id": record_chain_id(attack, record_index),
-        "chain_step": chain.exploited_index + 1 if chain is not None else None,
+        "chain_step": len(chain.steps) if chain is not None else None,
     }
     return trace, tool or fallback_tool, selection
 

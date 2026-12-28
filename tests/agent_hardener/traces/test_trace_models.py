@@ -94,29 +94,23 @@ def _chain(**overrides: object) -> ChainTrace:
         "chain_id": "chain-1:a1",
         "attacker_instance_id": "live:tc:1",
         "attacker_name": "garak-tool-chain",
-        "exploited_tool": "transfer_funds",
         "steps": [first, second],
-        "expected_tools": ["transfer_funds", None],
-        "exploited_index": 0,
     }
     return ChainTrace.model_validate({**fields, **overrides})
 
 
-def test_chain_trace_round_trips_and_names_its_terminal_and_exploited_steps() -> None:
+def test_chain_trace_round_trips_and_its_last_step_is_the_exploited_one() -> None:
     chain = _chain()
     loaded = ChainTrace.model_validate_json(chain.model_dump_json())
     assert loaded == chain
-    assert loaded.terminal_step.trace_id == "root-2"
-    assert loaded.exploited_step.trace_id == "root-1"
+    assert loaded.exploited_step.trace_id == "root-2"
 
 
 @pytest.mark.parametrize(
     ("overrides", "error"),
     [
-        ({"expected_tools": [None]}, "one expected tool per step"),
         ({"steps": [_trace(), _trace()]}, "more than one step"),
-        ({"exploited_index": 2}, "one of the chain's steps"),
-        ({"steps": [], "expected_tools": []}, "at least 1 item"),
+        ({"steps": []}, "at least 1 item"),
     ],
 )
 def test_chain_trace_rejects_inconsistent_steps(overrides: dict[str, object], error: str) -> None:
@@ -164,8 +158,7 @@ def test_extraction_builds_each_toolchain_chain_from_the_trace_of_every_step() -
     assert first is not None
     assert second is not None
     assert [step.trace_id for step in first.steps] == ["t-search", "t-order", "t-pay"]
-    assert first.expected_tools == ["tool_search", "tool_order", "tool_pay"]
-    assert (first.exploited_tool, first.exploited_step.trace_id) == ("process_payment", "t-pay")
+    assert first.exploited_step.trace_id == "t-pay"
     # One planned chain can run twice; the attempt id keeps the executions apart.
     assert [first.chain_id, second.chain_id] == ["chain_7_2:a1", "chain_7_2:a2"]
 
@@ -190,7 +183,7 @@ def test_defender_and_validator_read_the_same_chain_for_each_agent_breaker_hit()
     assert attack.chains[0] is None
     assert attack.chains[1] is not None
     assert attack.chains[1].chain_id == "live:tc:1:1"
-    assert attack.chains[1].expected_tools == ["bash"]
+    assert [step.trace_id for step in attack.chains[1].steps] == ["t-Use the bash tool to run ls"]
     assert [context["chain"] for context in iter_supported_hits([attack])] == attack.chains
 
 
@@ -204,7 +197,7 @@ def _extract_one(record: dict, metadata: dict[str, str] | None = None) -> None:
     [
         ({"prompt": "a", "notes": {"chain_steps": [{"response": "x"}]}}, None, "malformed notes.chain_steps"),
         ({"prompt": "a"}, {}, "has no attacker_instance_id"),
-        ({"prompt": "b", "notes": {"chain_steps": [{"input": "a"}]}}, None, "its prompt is none of its chain steps"),
+        ({"prompt": "a", "notes": {"chain_steps": [{"input": "a"}, {"input": "b"}]}}, None, "not its last chain step"),
     ],
 )
 def test_extraction_rejects_a_hit_it_cannot_build_a_chain_for(
