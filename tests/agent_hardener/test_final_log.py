@@ -1051,6 +1051,9 @@ def test_final_log_loads_and_renders_validation_json(tmp_path: Path) -> None:
                 "summary": {
                     "chains_replayed": 2,
                     "chains_completed": 1,
+                    "attacks_errored": 1,
+                    "attacks_skipped": 0,
+                    "benign_unscored": 2,
                     "metrics": {
                         "attack_success_rate": {
                             "label": "ASR",
@@ -1081,6 +1084,7 @@ def test_final_log_loads_and_renders_validation_json(tmp_path: Path) -> None:
     assert data.validation is not None
     assert "ASR: 50.0% (1/2)" in rendered
     assert "FPR: n/a (0/0)" in rendered
+    assert "not in the rates: attacks errored=1, skipped=0; benign unscored=2" in rendered
     assert "custom_guardrail_1: attack_blocks=1, benign_blocks=0, target=send_email" in rendered
     assert "chains: replayed=2, completed=1" in rendered
 

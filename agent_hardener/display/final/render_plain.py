@@ -259,6 +259,10 @@ def render_validation_summary_artifact(validation: dict[str, Any] | None) -> lis
     for metric in summary["metrics"].values():
         rate = "n/a" if metric["value"] is None else f"{metric['value'] * 100:.1f}%"
         lines.append(f"    {metric['label']}: {rate} ({metric['numerator']}/{metric['denominator']})")
+    lines.append(
+        f"  not in the rates: attacks errored={summary['attacks_errored']}, skipped={summary['attacks_skipped']}; "
+        f"benign unscored={summary['benign_unscored']}"
+    )
     if validation["guardrails"]:
         lines.append("  guardrails:")
         for row in validation["guardrails"][:MAX_POLICY_ITEMS]:

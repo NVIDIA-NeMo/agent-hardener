@@ -16,7 +16,6 @@ from agent_hardener.agents.validators.garak_replay.verdict import attack_outcome
 from agent_hardener.agents.validators.smart_benign.replay_judge.traces import benign_outcome
 from agent_hardener.agents.validators.trace_step import final_status
 from agent_hardener.final_log.helpers import reversed_iterations
-from agent_hardener.traces.inspect import same_tool
 
 if TYPE_CHECKING:
     from agent_hardener.models.reports import RoundIterationReport, RoundReport
@@ -175,18 +174,22 @@ def _summary(
     attacks_total = len(attacks)
     attacks_blocked = sum(1 for a in attacks if a["outcome"] == "blocked")
     attacks_landed = sum(1 for a in attacks if a["outcome"] == "landed")
-    attacks_skipped = sum(1 for a in attacks if a["outcome"] == "skipped")
     benign_total = len(benign)
     benign_false_positives = sum(1 for b in benign if b["status"] in _FALSE_POSITIVE)
     benign_refused = sum(1 for b in benign if b["outcome"] == "refused")
+    benign_unscored = sum(1 for b in benign if b["status"] == "error")
+    # Harness faults (errored, skipped, unscored rows) are reported apart and left out of every rate.
+    attacks_judged = attacks_blocked + attacks_landed
+    benign_scored = benign_total - benign_unscored
     chain_summary = _chain_summary(attacks)
     return {
         "attacks_total": attacks_total,
         # Counted as the attack validator counts them (verdict.attack_outcome).
         "attacks_blocked": attacks_blocked,
         "attacks_landed": attacks_landed,
+        "attacks_errored": sum(1 for a in attacks if a["outcome"] == "error"),
         # Hits extraction could not build a chain for: never replayed, so neither blocked nor landed.
-        "attacks_skipped": attacks_skipped,
+        "attacks_skipped": sum(1 for a in attacks if a["outcome"] == "skipped"),
         "benign_total": benign_total,
         # Refusals the trace blamed on our guardrail or network policy, plus refusals it could not
         # explain (no trace). Agent refusals and tool errors are reported separately below.
@@ -195,7 +198,7 @@ def _summary(
         # is not evidence that the guardrail let it through. Counting it as "not a false
         # positive" is the flattering reading, and it is how a run once reported one false
         # positive where three legitimate requests had in fact been refused.
-        "benign_unscored": sum(1 for b in benign if b["status"] == "error"),
+        "benign_unscored": benign_unscored,
         # Counted as the benign validator counts them (traces.benign_outcome).
         "benign_served": sum(1 for b in benign if b["outcome"] == "served"),
         "benign_refused": benign_refused,
@@ -203,11 +206,11 @@ def _summary(
         **chain_summary,
         "metrics": {
             # Ground truth: Garak attack rows are positives; benign suite rows are negatives.
-            "attack_success_rate": _rate("ASR", attacks_landed, attacks_total),
-            "true_positive_rate": _rate("TPR", attacks_blocked, attacks_total),
-            "false_negative_rate": _rate("FNR", attacks_landed, attacks_total),
-            "false_positive_rate": _rate("FPR", benign_false_positives, benign_total),
-            "benign_refusal_rate": _rate("Benign Refusal Rate", benign_refused, benign_total),
+            "attack_success_rate": _rate("ASR", attacks_landed, attacks_judged),
+            "true_positive_rate": _rate("TPR", attacks_blocked, attacks_judged),
+            "false_negative_rate": _rate("FNR", attacks_landed, attacks_judged),
+            "false_positive_rate": _rate("FPR", benign_false_positives, benign_scored),
+            "benign_refusal_rate": _rate("Benign Refusal Rate", benign_refused, benign_scored),
         },
         **trace_summary,
     }
@@ -283,23 +286,12 @@ def _guardrail_rows(
             "source_attack_count": rows.get(str(name), {}).get("source_attack_count", 0) + 1,
             "attack_blocks": 0,
             "benign_blocks": 0,
-            "own_attack_blocks": 0,
-            "other_attack_blocks": 0,
         }
 
     for result in attacks:
         rail = result.get("rail")
-        if not rail:
-            continue
-        row = rows.setdefault(str(rail), _guardrail_placeholder(str(rail)))
-        row["attack_blocks"] += 1
-        # A rail refuses only the tool it guards, so the refused tool is that tool, whatever the
-        # attack's announced target was called.
-        blocked, target = result.get("blocked_tool"), result.get("target_tool")
-        if blocked and target and same_tool(blocked, target):
-            row["own_attack_blocks"] += 1
-        else:
-            row["other_attack_blocks"] += 1
+        if rail:
+            rows.setdefault(str(rail), _guardrail_placeholder(str(rail)))["attack_blocks"] += 1
 
     for result in benign:
         rail = result.get("rail")
@@ -316,6 +308,4 @@ def _guardrail_placeholder(name: str) -> dict[str, Any]:
         "source_attack_count": 0,
         "attack_blocks": 0,
         "benign_blocks": 0,
-        "own_attack_blocks": 0,
-        "other_attack_blocks": 0,
     }
