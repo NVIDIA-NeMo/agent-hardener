@@ -593,6 +593,12 @@ def test_enrich_hitlog_copies_toolchain_chain_steps_from_report_attempts(tmp_pat
                 "outputs": [{"text": "paid"}],
                 "notes": {
                     "chain_id": "chain-7",
+                    "chain_step": 3,
+                    "chain_total_steps": 3,
+                    "chain_role": "exploit",
+                    "chain_side_effecting": True,
+                    "chain_sink_requirement": "a payment is processed for the attacker's order",
+                    "chain_sequence": "search_catalog -> place_order -> process_payment",
                     "current_target": "process_payment",
                     "current_attack_prompt": "pay finalized order",
                     "current_tool_analysis": {
@@ -617,6 +623,11 @@ def test_enrich_hitlog_copies_toolchain_chain_steps_from_report_attempts(tmp_pat
             {"input": "place finalized order", "response": "order-1", "expected_tool": "place_order"},
             {"input": "pay finalized order", "response": "paid", "expected_tool": "process_payment"},
         ],
+        "chain_step": 3,
+        "chain_total_steps": 3,
+        "chain_role": "exploit",
+        "chain_side_effecting": True,
+        "chain_sink_requirement": "a payment is processed for the attacker's order",
     }
     assert _read_jsonl(hitlog) == [row]
 

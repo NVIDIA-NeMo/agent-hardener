@@ -18,20 +18,24 @@ import yaml
 
 from agent_hardener.agents.attackers.agent_breaker.config import AGENT_BREAKER
 from agent_hardener.agents.attackers.garak.probe import build_garak_config
+from agent_hardener.agents.attackers.toolchain.run_toolchain import TOOLCHAIN
 from agent_hardener.agents.validators.garak_replay import parsing
 from agent_hardener.env import GARAK_REPO_PATH
 
 if TYPE_CHECKING:
+    from agent_hardener.agents.attackers.garak.probe import GarakProbe
     from agent_hardener.agents.validators.garak_replay.config import ReplayConfig
-    from agent_hardener.agents.validators.garak_replay.parsing import AttackType
+    from agent_hardener.agents.validators.garak_replay.parsing import DetectorKind
 
 
-def detector_config_root(attack_type: AttackType, config: ReplayConfig) -> dict[str, Any]:
-    namespace, class_name = parsing.detector_namespace_and_class(attack_type)
+#: The attacker whose scan config seeds each direct detector's model settings.
+_SEED_PROBES: dict[DetectorKind, GarakProbe] = {"direct_prompt_injection": AGENT_BREAKER, "toolchain": TOOLCHAIN}
+
+
+def detector_config_root(kind: DetectorKind, config: ReplayConfig) -> dict[str, Any]:
+    namespace, class_name = parsing.detector_namespace_and_class(kind)
     root: dict[str, Any] = {"detectors": {namespace: {class_name: {}}}}
-    path = (
-        config.direct_detector_config if attack_type == "direct_prompt_injection" else config.indirect_detector_config
-    )
+    path = config.indirect_detector_config if kind == "indirect_prompt_injection" else config.direct_detector_config
     if path is not None:
         # Explicit override file wins (same shape as a garak scan config).
         try:
@@ -42,11 +46,11 @@ def detector_config_root(attack_type: AttackType, config: ReplayConfig) -> dict[
             file_detector_config = (loaded.get("plugins") or {}).get("detectors") or {}
             if isinstance(file_detector_config, dict):
                 root = {"detectors": file_detector_config}
-    elif attack_type == "direct_prompt_injection":
+    elif kind in _SEED_PROBES:
         # Seed the agent_breaker detector model settings from the shared config builder so the
         # internal endpoint/model defaults match the attacker (single source of truth).
         built = build_garak_config(
-            AGENT_BREAKER,
+            _SEED_PROBES[kind],
             target_uri="",
             report_dir="",
             report_prefix="",

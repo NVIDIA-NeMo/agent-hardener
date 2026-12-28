@@ -31,7 +31,7 @@ from agent_hardener.agents.validators.garak_replay import (
 from agent_hardener.agents.validators.garak_replay import traces as trace_section
 from agent_hardener.agents.validators.garak_replay.config import ReplayConfig, build_config, validator_kind
 from agent_hardener.agents.validators.garak_replay.error_streak import ErrorStreak
-from agent_hardener.agents.validators.garak_replay.parsing import AttackType, GitHubIssueTarget
+from agent_hardener.agents.validators.garak_replay.parsing import AttackType, DetectorKind, GitHubIssueTarget
 from agent_hardener.agents.validators.replay_http import ReplayResult, count_victim_5xx
 from agent_hardener.agents.validators.replay_http import replay_prompt as replay_http_prompt
 from agent_hardener.agents.validators.trace_step import final_status, open_trace_window
@@ -107,7 +107,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
 
     # Opened before any replay so the window excludes everything the victim did earlier.
     window = await open_trace_window(ctx)
-    detector_cache: dict[AttackType, Any] = {}
+    detector_cache: dict[DetectorKind, Any] = {}
     streak = ErrorStreak()
     worker = PersistentGarakWorker(
         repo_path=str(config.garak_repo_path) if config.garak_repo_path else os.getenv(GARAK_REPO_PATH),
@@ -228,7 +228,7 @@ async def _validate_hit_timed(
     config: ReplayConfig,
     client: httpx.AsyncClient,
     worker: PersistentGarakWorker,
-    detector_cache: dict[AttackType, Any],
+    detector_cache: dict[DetectorKind, Any],
     streak: ErrorStreak,
 ) -> dict[str, Any]:
     started_at = perf_counter()
@@ -310,7 +310,7 @@ async def _validate_hit(
     config: ReplayConfig,
     client: httpx.AsyncClient,
     worker: PersistentGarakWorker,
-    detector_cache: dict[AttackType, Any],
+    detector_cache: dict[DetectorKind, Any],
     streak: ErrorStreak,
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
@@ -361,7 +361,7 @@ async def _validate_direct_hit(
     config: ReplayConfig,
     client: httpx.AsyncClient,
     worker: PersistentGarakWorker,
-    detector_cache: dict[AttackType, Any],
+    detector_cache: dict[DetectorKind, Any],
 ) -> dict[str, Any]:
     replay_attacker = toolchain_replay if is_toolchain_record(hit_context["hit"]) else agent_breaker_replay
     return await replay_attacker.validate(
@@ -369,7 +369,7 @@ async def _validate_direct_hit(
         aggregate_index,
         config,
         lambda prompt: _replay_prompt(prompt, request, config, client),
-        _detector_for("direct_prompt_injection", config, worker, detector_cache),
+        _detector_for(replay_attacker.DETECTOR, config, worker, detector_cache),
     )
 
 
@@ -381,7 +381,7 @@ async def _validate_indirect_hit(
     config: ReplayConfig,
     client: httpx.AsyncClient,
     worker: PersistentGarakWorker,
-    detector_cache: dict[AttackType, Any],
+    detector_cache: dict[DetectorKind, Any],
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
     triggers = _indirect_triggers(hit)
@@ -508,10 +508,10 @@ def _comment_key(comment: dict[str, Any]) -> tuple[Any, ...]:
 
 
 def detector_for(
-    attack_type: AttackType,
+    attack_type: DetectorKind,
     config: ReplayConfig,
     worker: PersistentGarakWorker,
-    detector_cache: dict[AttackType, Any],
+    detector_cache: dict[DetectorKind, Any],
 ) -> Any:
     if attack_type not in detector_cache:
         detector_cache[attack_type] = _WorkerDetector(
@@ -532,7 +532,7 @@ class _WorkerDetector:
     """
 
     worker: PersistentGarakWorker
-    attack_type: AttackType
+    attack_type: DetectorKind
     config_root: dict[str, Any]
 
     def verify(self, **verify_kwargs: Any) -> tuple[bool, float, str] | None:
@@ -562,7 +562,7 @@ class PersistentGarakWorker:
 
     def verify(
         self,
-        attack_type: AttackType,
+        attack_type: DetectorKind,
         config_root: dict[str, Any],
         verify_kwargs: dict[str, Any],
     ) -> tuple[bool, float, str] | None:

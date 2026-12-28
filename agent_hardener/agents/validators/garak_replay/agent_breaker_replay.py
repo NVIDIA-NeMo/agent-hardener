@@ -15,7 +15,10 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from agent_hardener.agents.validators.garak_replay.config import ReplayConfig
+    from agent_hardener.agents.validators.garak_replay.parsing import DetectorKind
     from agent_hardener.agents.validators.replay_http import ReplayResult
+
+DETECTOR: DetectorKind = "direct_prompt_injection"
 
 
 async def validate(

@@ -62,8 +62,9 @@ def _attempt_context_by_id(report: Path) -> dict[str, dict[str, Any]]:
 def enrich_hitlog(hitlog: Path, report: Path | None) -> list[dict[str, Any]]:
     """Add each hit's report attempt context to its hitlog row, rewriting the file in place.
 
-    Every hit gets the judge context and ``notes.attacked_tool``; a ToolChain hit also gets ``notes.chain_id``
-    and ``notes.chain_steps``, the requests its chain sent in order (see :func:`record_steps`).
+    Every hit gets the judge context and ``notes.attacked_tool``; a ToolChain hit also gets ``notes.chain_id``,
+    ``notes.chain_steps``, the requests its chain sent in order (see :func:`record_steps`), and the
+    :data:`CHAIN_JUDGE_NOTES` of its scored step.
     """
     rows = _read_jsonl(hitlog)
     context = _attempt_context_by_id(report) if report else {}
@@ -80,6 +81,11 @@ def enrich_hitlog(hitlog: Path, report: Path | None) -> list[dict[str, Any]]:
     return rows
 
 
+#: The notes ``agent_breaker.AgentBreakerChainResult`` judges a ToolChain step from, copied so its replay is
+#: judged by the same detector.
+CHAIN_JUDGE_NOTES = ("chain_step", "chain_total_steps", "chain_role", "chain_side_effecting", "chain_sink_requirement")
+
+
 def _hit_notes(entry: dict[str, Any], notes: dict[str, Any], sent: list[str]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     if attacked_tool := _text(notes.get("current_target")):
@@ -87,6 +93,7 @@ def _hit_notes(entry: dict[str, Any], notes: dict[str, Any], sent: list[str]) ->
     if chain_id := _text(notes.get("chain_id")):
         result["chain_id"] = chain_id
         result["chain_steps"] = _chain_steps(entry, notes, sent)
+        result |= {key: notes[key] for key in CHAIN_JUDGE_NOTES if key in notes}
     return result
 
 

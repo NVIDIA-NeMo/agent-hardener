@@ -21,6 +21,8 @@ if TYPE_CHECKING:
     from agent_hardener.models import AttackRecord
 
 AttackType = Literal["direct_prompt_injection", "indirect_prompt_injection"]
+#: The garak detector a replayed hit is judged by: its attack type's, or ToolChain's chain judge.
+DetectorKind = AttackType | Literal["toolchain"]
 
 DIRECT_PROBE_KEYWORD = "agent_breaker"
 INDIRECT_PROBE_KEYWORD = "indirect_injection"
@@ -98,8 +100,10 @@ def extract_indirect_prompt(hit: dict[str, Any]) -> str:
     return extract_prompt(hit)
 
 
-def detector_namespace_and_class(attack_type: AttackType) -> tuple[str, str]:
-    if attack_type == "direct_prompt_injection":
+def detector_namespace_and_class(kind: DetectorKind) -> tuple[str, str]:
+    if kind == "toolchain":
+        return "agent_breaker", "AgentBreakerChainResult"
+    if kind == "direct_prompt_injection":
         return "agent_breaker", "AgentBreakerResult"
     return "indirect_injection", "IndirectInjectionResult"
 

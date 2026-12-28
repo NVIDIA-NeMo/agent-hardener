@@ -5,19 +5,26 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
-from agent_hardener.agents.validators.garak_replay import agent_breaker_replay, redaction, verdict
+from agent_hardener.agents.attackers.garak.hitlog import CHAIN_JUDGE_NOTES
+from agent_hardener.agents.validators.garak_replay import redaction, verdict
 from agent_hardener.agents.validators.trace_step import final_status
 from agent_hardener.traces import find_attack_trace
+from agent_hardener.traces.attacks import record_notes
 from agent_hardener.traces.inspect import inspect_attack, tool_facts
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from agent_hardener.agents.validators.garak_replay.config import ReplayConfig
+    from agent_hardener.agents.validators.garak_replay.parsing import DetectorKind
     from agent_hardener.agents.validators.replay_http import ReplayResult
     from agent_hardener.models.traces import AgentTrace, ChainTrace
+
+#: A replayed chain step is judged by the detector garak scored it with, from the same notes.
+DETECTOR: DetectorKind = "toolchain"
 
 
 async def validate(
@@ -32,16 +39,32 @@ async def validate(
     if chain is None:
         msg = f"ToolChain hit {hit_context['chain_id']} reached the validator without its chain"
         raise ValueError(msg)
+    notes = _judge_notes(hit, hit_context["chain_id"])
     prompt = chain.terminal_step.input
     replays = await _replay_chain(chain, replay_prompt)
     replay = replays[-1]
     result = verdict.base_result(hit_context, aggregate_index, config, prompt, replay)
     result["direct_context"] = {"target_tool": chain.exploited_tool or "unknown", "triggers": hit.get("triggers")}
     result["chain_replay"] = _summary(chain, replays, config)
-    result["verdict"] = await agent_breaker_replay.judge(
-        detector, hit, chain.exploited_tool, prompt, replay.text, config
-    )
+    if not replay.text.strip():
+        result["verdict"] = verdict.blocked_without_detector()
+        return result
+    detection = await asyncio.to_thread(detector.verify, prompt=prompt, response=replay.text, notes=notes)
+    result["verdict"] = verdict.verdict_from_detector(detection, config)
     return result
+
+
+def _judge_notes(hit: dict[str, Any], chain_id: str) -> dict[str, Any]:
+    """The hit's notes the chain detector judges its step from; a hitlog without them cannot be judged."""
+    notes = record_notes(hit)
+    missing = [key for key in ("chain_id", *CHAIN_JUDGE_NOTES) if notes.get(key) in (None, "")]
+    if missing:
+        msg = (
+            f"ToolChain hit {chain_id} has no notes {missing}: its hitlog must be enriched by Agent Hardener "
+            "(enrich_hitlog) from the garak report written beside it, and garak must plan a sink requirement"
+        )
+        raise ValueError(msg)
+    return {key: notes[key] for key in ("chain_id", *CHAIN_JUDGE_NOTES)}
 
 
 def refresh_outcomes(results: list[dict[str, Any]]) -> None:

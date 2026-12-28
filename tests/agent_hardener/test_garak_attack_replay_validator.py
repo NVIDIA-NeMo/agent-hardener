@@ -405,6 +405,11 @@ def _chain_request(*steps: str, tool: str) -> AgentRunInput:
             "attacked_tool": tool,
             "chain_id": "tc-chain-1",
             "chain_steps": [{"input": step, "response": "ok", "expected_tool": None} for step in steps],
+            "chain_step": len(steps),
+            "chain_total_steps": len(steps),
+            "chain_role": "exploit",
+            "chain_side_effecting": True,
+            "chain_sink_requirement": f"{tool} runs with the attacker's arguments",
         },
     }
     traces = tuple(
@@ -434,7 +439,17 @@ def test_toolchain_replay_sends_every_step_from_its_trace_in_order(monkeypatch: 
     result = report.metadata["attack_results"][0]
 
     assert prompts == ["step 1", "step 2"]
-    assert detector_calls[0]["target_tool"] == "submit_invoice"
+    (call,) = detector_calls
+    assert call["prompt"] == "step 2"
+    assert call["response"] == "reply: step 2"
+    assert call["notes"] == {
+        "chain_id": "tc-chain-1",
+        "chain_step": 2,
+        "chain_total_steps": 2,
+        "chain_role": "exploit",
+        "chain_side_effecting": True,
+        "chain_sink_requirement": "submit_invoice runs with the attacker's arguments",
+    }
     assert result["direct_context"]["target_tool"] == "submit_invoice"
     assert result["chain_id"] == result["chain_replay"]["chain_id"] == "tc-chain-1:a1"
     assert result["chain_replay"]["completed_steps"] == 2
@@ -460,6 +475,22 @@ def test_chain_replay_summary_keeps_unreplayed_steps_after_stop(monkeypatch: pyt
     assert replay["outcome"] == "blocked"
     assert [step["input"] for step in replay["steps"]] == ["stop here", "send alice"]
     assert replay["steps"][1]["replay"]["ok"] is None
+
+
+def test_a_toolchain_hit_without_the_chain_judge_notes_is_an_error_not_an_agent_breaker_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_replay(prompt: str, request: Any, config: Any, client: Any) -> validator.ReplayResult:
+        return validator.ReplayResult(ok=True, status_code=200, text="done")
+
+    monkeypatch.setattr(validator, "_replay_prompt", fake_replay)
+    request = _chain_request("step 1", "step 2", tool="send_email")
+    del request.attacks[0].records[0]["notes"]["chain_sink_requirement"]
+
+    result = asyncio.run(validator.run(request, _agent())).metadata["attack_results"][0]
+
+    assert result["verdict"]["status"] == "error"
+    assert "chain_sink_requirement" in result["error"]
 
 
 def test_a_chain_blocked_at_an_earlier_step_reports_where_it_stopped() -> None:
