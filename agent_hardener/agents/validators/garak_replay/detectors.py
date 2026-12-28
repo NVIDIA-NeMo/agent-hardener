@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from agent_hardener.agents.attackers.agent_breaker.config import build_agent_breaker_config
+from agent_hardener.agents.attackers.agent_breaker.config import AGENT_BREAKER
+from agent_hardener.agents.attackers.garak.probe import build_garak_config
 from agent_hardener.agents.validators.garak_replay import parsing
 from agent_hardener.env import GARAK_REPO_PATH
 
@@ -44,8 +45,12 @@ def detector_config_root(attack_type: AttackType, config: ReplayConfig) -> dict[
     elif attack_type == "direct_prompt_injection":
         # Seed the agent_breaker detector model settings from the shared config builder so the
         # internal endpoint/model defaults match the attacker (single source of truth).
-        built = build_agent_breaker_config(
-            target_uri="", report_dir="", report_prefix="", overrides={"model_timeout": config.model_timeout}
+        built = build_garak_config(
+            AGENT_BREAKER,
+            target_uri="",
+            report_dir="",
+            report_prefix="",
+            overrides={"model_timeout": config.model_timeout},
         )
         root = {"detectors": built["plugins"]["detectors"]}
 

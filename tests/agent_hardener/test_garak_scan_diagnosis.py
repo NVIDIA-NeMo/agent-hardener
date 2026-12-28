@@ -16,7 +16,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from agent_hardener.agents.attackers.agent_breaker import run_agent_breaker
-from agent_hardener.agents.attackers.agent_breaker.diagnosis import (
+from agent_hardener.agents.attackers.agent_breaker.config import AGENT_BREAKER
+from agent_hardener.agents.attackers.garak import scan
+from agent_hardener.agents.attackers.garak.diagnosis import (
     ScanEvidence,
     detail_log_path,
     diagnose_scan,
@@ -243,7 +245,7 @@ def _run(
     detail = tmp_path / "detail.log"
     calls = 0
 
-    async def fake_scan(**kwargs: Any) -> run_agent_breaker.ScanResult:
+    async def fake_scan(**kwargs: Any) -> scan.ScanResult:
         nonlocal calls
         attempts, log, code = scans[calls]
         calls += 1
@@ -252,11 +254,9 @@ def _run(
         (report_dir / "garak-agent-breaker.log").write_text(f"📜 logging to {detail}\n{stdout}\n", encoding="utf-8")
         detail.write_text(log, encoding="utf-8")
         report = _write_report(tmp_path / f"report-{calls}.jsonl", attempts) if write_report else None
-        return run_agent_breaker.ScanResult(
-            return_code=code, hits=hits or [], config_path="/c.yaml", report_path=report
-        )
+        return scan.ScanResult(return_code=code, hits=hits or [], config_path="/c.yaml", report_path=report)
 
-    monkeypatch.setattr(run_agent_breaker, "run_agent_breaker_scan", fake_scan)
+    monkeypatch.setattr(scan, "run_garak_scan", fake_scan)
     request = AgentRunInput(round_id="r1", target=TargetInput(name="victim", base_url=VICTIM))
     record = asyncio.run(run_agent_breaker.run(request, AgentConfig(name="agent-breaker", role="attacker")))
     return record, calls
@@ -386,8 +386,12 @@ def test_garaks_detailed_log_goes_beside_the_report_and_old_reports_are_ignored(
         return 0
 
     result = asyncio.run(
-        run_agent_breaker.run_agent_breaker_scan(
-            target_uri=VICTIM, report_dir=str(report_dir), garak_command=["garak"], runner=fake_runner
+        scan.run_garak_scan(
+            probe=AGENT_BREAKER,
+            target_uri=VICTIM,
+            report_dir=str(report_dir),
+            garak_command=["garak"],
+            runner=fake_runner,
         )
     )
 
@@ -405,8 +409,12 @@ def test_a_garak_log_the_caller_pinned_is_kept(tmp_path: Path, monkeypatch: pyte
         return 0
 
     asyncio.run(
-        run_agent_breaker.run_agent_breaker_scan(
-            target_uri=VICTIM, report_dir=str(tmp_path / "r"), garak_command=["garak"], runner=fake_runner
+        scan.run_garak_scan(
+            probe=AGENT_BREAKER,
+            target_uri=VICTIM,
+            report_dir=str(tmp_path / "r"),
+            garak_command=["garak"],
+            runner=fake_runner,
         )
     )
 

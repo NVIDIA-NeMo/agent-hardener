@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from agent_hardener.agents.attackers.agent_breaker.config import DEFAULT_MODEL_TIMEOUT_SECONDS
+from agent_hardener.agents.attackers.garak.probe import DEFAULT_MODEL_TIMEOUT_SECONDS
 from agent_hardener.env import NIM_API_KEY
 from agent_hardener.garak_venv import garak_subprocess_env
 from agent_hardener.model_check import ModelUse, require_answers

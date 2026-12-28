@@ -15,8 +15,8 @@ import os
 from typing import TYPE_CHECKING
 
 from agent_hardener.agents.attackers.agent_breaker.config import AGENT_BREAKER
-from agent_hardener.agents.attackers.agent_breaker.preflight import model_uses
-from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import DEFAULT_REPORT_DIR, ScanOptions
+from agent_hardener.agents.attackers.garak.preflight import model_uses
+from agent_hardener.agents.attackers.garak.scan import DEFAULT_REPORT_DIR, ScanOptions
 from agent_hardener.agents.attackers.toolchain.run_toolchain import TOOLCHAIN
 from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer import planned_judge
 from agent_hardener.manifest import (

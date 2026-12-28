@@ -14,7 +14,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import garak_base_command
+from agent_hardener.agents.attackers.garak.scan import garak_base_command
 from agent_hardener.env import GARAK_COMMAND
 from agent_hardener.errors import SETUP_HINT, ConfigError, SandboxProvisioningError, run_all_checks
 from agent_hardener.garak_venv import GARAK_PYTHON_ENVVAR

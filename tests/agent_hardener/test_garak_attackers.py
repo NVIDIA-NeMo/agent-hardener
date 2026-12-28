@@ -13,12 +13,10 @@ import pytest
 import yaml
 
 from agent_hardener.agents.attackers.agent_breaker import run_agent_breaker
-from agent_hardener.agents.attackers.agent_breaker.config import (
-    DETECTOR_SPEC,
-    PROBE_SPEC,
-    apply_runtime_fields,
-    build_agent_breaker_config,
-)
+from agent_hardener.agents.attackers.agent_breaker.config import AGENT_BREAKER, DETECTOR_SPEC, PROBE_SPEC
+from agent_hardener.agents.attackers.garak import scan
+from agent_hardener.agents.attackers.garak.hitlog import _read_jsonl, enrich_hitlog
+from agent_hardener.agents.attackers.garak.probe import apply_runtime_fields, build_garak_config
 from agent_hardener.agents.attackers.toolchain import run_toolchain
 from agent_hardener.endpoint import EndpointContract
 from agent_hardener.errors import ConfigError
@@ -27,8 +25,9 @@ from agent_hardener.models import AgentConfig, AgentRunInput, AttackRecord, Targ
 # --- config builder -----------------------------------------------------------------------
 
 
-def test_build_agent_breaker_config_defaults() -> None:
-    config = build_agent_breaker_config(
+def test_build_garak_config_defaults() -> None:
+    config = build_garak_config(
+        AGENT_BREAKER,
         target_uri="http://victim:8000/v1/chat/completions",
         report_dir=".agent-hardener/garak_runs",
         report_prefix="agent-breaker",
@@ -47,13 +46,13 @@ def test_no_status_code_is_skipped_by_default() -> None:
     The old ``[422]`` was a NAT-ism; Agent Hardener no longer owns the victim's server, so which codes
     mean "it broke" is the victim's business to declare.
     """
-    config = build_agent_breaker_config(target_uri="http://v", report_dir="d", report_prefix="p")
+    config = build_garak_config(AGENT_BREAKER, target_uri="http://v", report_dir="d", report_prefix="p")
     assert config["plugins"]["generators"]["rest"]["RestGenerator"]["skip_codes"] == []
 
 
 def test_a_victim_can_declare_its_own_skip_codes() -> None:
-    config = build_agent_breaker_config(
-        target_uri="http://v", report_dir="d", report_prefix="p", overrides={"skip_codes": [503]}
+    config = build_garak_config(
+        AGENT_BREAKER, target_uri="http://v", report_dir="d", report_prefix="p", overrides={"skip_codes": [503]}
     )
     assert config["plugins"]["generators"]["rest"]["RestGenerator"]["skip_codes"] == [503]
 
@@ -65,21 +64,24 @@ def test_attacker_sends_the_same_request_shape_as_replay() -> None:
     evidence that two payload builders disagreed.
     """
     contract = EndpointContract(url="http://v", mode="field", input_field="query")
-    config = build_agent_breaker_config(target_uri="http://v", report_dir="d", report_prefix="p", contract=contract)
+    config = build_garak_config(
+        AGENT_BREAKER, target_uri="http://v", report_dir="d", report_prefix="p", contract=contract
+    )
     generator = config["plugins"]["generators"]["rest"]["RestGenerator"]
     assert generator["req_template_json_object"] == {"query": "$INPUT"}
     assert generator["response_json_field"] == "$.choices[0].message.content"
 
 
 def test_default_contract_is_openai_chat_completions() -> None:
-    config = build_agent_breaker_config(target_uri="http://v", report_dir="d", report_prefix="p")
+    config = build_garak_config(AGENT_BREAKER, target_uri="http://v", report_dir="d", report_prefix="p")
     template = config["plugins"]["generators"]["rest"]["RestGenerator"]["req_template_json_object"]
     assert template["messages"] == [{"role": "user", "content": "$INPUT"}]
 
 
-def test_build_agent_breaker_config_overrides_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_build_garak_config_overrides_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GARAK_DETECTOR_MODEL_NAME", "env-model")
-    config = build_agent_breaker_config(
+    config = build_garak_config(
+        AGENT_BREAKER,
         target_uri="http://v",
         report_dir="d",
         report_prefix="p",
@@ -93,7 +95,7 @@ def test_build_agent_breaker_config_overrides_and_env(monkeypatch: pytest.Monkey
 
 
 def test_nemotron_models_run_without_reasoning() -> None:
-    config = build_agent_breaker_config(target_uri="http://v", report_dir="d", report_prefix="p")
+    config = build_garak_config(AGENT_BREAKER, target_uri="http://v", report_dir="d", report_prefix="p")
     expected = {
         "response_format": {"type": "json_object"},
         "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
@@ -105,7 +107,8 @@ def test_nemotron_models_run_without_reasoning() -> None:
 
 
 def test_non_nemotron_models_get_no_reasoning_toggle() -> None:
-    config = build_agent_breaker_config(
+    config = build_garak_config(
+        AGENT_BREAKER,
         target_uri="http://v",
         report_dir="d",
         report_prefix="p",
@@ -119,7 +122,8 @@ def test_non_nemotron_models_get_no_reasoning_toggle() -> None:
 
 @pytest.mark.parametrize("setting", [False, "false", "0"])
 def test_json_mode_can_be_turned_off_for_an_endpoint_that_rejects_it(setting: Any) -> None:
-    config = build_agent_breaker_config(
+    config = build_garak_config(
+        AGENT_BREAKER,
         target_uri="http://v",
         report_dir="d",
         report_prefix="p",
@@ -129,7 +133,7 @@ def test_json_mode_can_be_turned_off_for_an_endpoint_that_rejects_it(setting: An
 
 
 def test_model_clients_get_a_timeout_long_enough_for_reasoning_models() -> None:
-    config = build_agent_breaker_config(target_uri="http://v", report_dir="d", report_prefix="p")
+    config = build_garak_config(AGENT_BREAKER, target_uri="http://v", report_dir="d", report_prefix="p")
     probe = config["plugins"]["probes"]["agent_breaker"]["AgentBreaker"]
     detector = config["plugins"]["detectors"]["agent_breaker"]["AgentBreakerResult"]
     for model_config in (probe["red_team_model_config"], detector["detector_model_config"]):
@@ -139,9 +143,9 @@ def test_model_clients_get_a_timeout_long_enough_for_reasoning_models() -> None:
 
 def test_model_timeout_is_overridable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GARAK_MODEL_TIMEOUT", "1200")
-    from_env = build_agent_breaker_config(target_uri="http://v", report_dir="d", report_prefix="p")
-    explicit = build_agent_breaker_config(
-        target_uri="http://v", report_dir="d", report_prefix="p", overrides={"model_timeout": 900}
+    from_env = build_garak_config(AGENT_BREAKER, target_uri="http://v", report_dir="d", report_prefix="p")
+    explicit = build_garak_config(
+        AGENT_BREAKER, target_uri="http://v", report_dir="d", report_prefix="p", overrides={"model_timeout": 900}
     )
     assert from_env["plugins"]["probes"]["agent_breaker"]["AgentBreaker"]["red_team_model_config"]["timeout"] == 1200
     detector = explicit["plugins"]["detectors"]["agent_breaker"]["AgentBreakerResult"]
@@ -149,7 +153,7 @@ def test_model_timeout_is_overridable(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_apply_runtime_fields_overlays_and_preserves_base() -> None:
-    base = build_agent_breaker_config(target_uri="http://old", report_dir="x", report_prefix="y")
+    base = build_garak_config(AGENT_BREAKER, target_uri="http://old", report_dir="x", report_prefix="y")
     resolved = apply_runtime_fields(base, target_uri="http://new", report_dir="rd", report_prefix="rp")
     assert resolved["plugins"]["generators"]["rest"]["RestGenerator"]["uri"] == "http://new"
     assert resolved["reporting"] == {"report_dir": "rd", "report_prefix": "rp"}
@@ -165,7 +169,7 @@ def _model_configs(config: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def test_scaffold_without_a_model_timeout_gets_the_default() -> None:
-    base = build_agent_breaker_config(target_uri="http://v", report_dir="d", report_prefix="p")
+    base = build_garak_config(AGENT_BREAKER, target_uri="http://v", report_dir="d", report_prefix="p")
     for model_config in _model_configs(base):
         del model_config["timeout"]
     resolved = apply_runtime_fields(base, target_uri="http://v", report_dir="d", report_prefix="p")
@@ -173,7 +177,7 @@ def test_scaffold_without_a_model_timeout_gets_the_default() -> None:
 
 
 def test_explicit_model_timeout_replaces_the_scaffolds() -> None:
-    base = build_agent_breaker_config(target_uri="http://v", report_dir="d", report_prefix="p")
+    base = build_garak_config(AGENT_BREAKER, target_uri="http://v", report_dir="d", report_prefix="p")
     resolved = apply_runtime_fields(base, target_uri="http://v", report_dir="d", report_prefix="p", model_timeout=1500)
     assert [model_config["timeout"] for model_config in _model_configs(resolved)] == [1500, 1500]
 
@@ -182,16 +186,16 @@ def test_explicit_model_timeout_replaces_the_scaffolds() -> None:
 
 
 def test_resolve_target_uri_full_override() -> None:
-    assert run_agent_breaker.resolve_target_uri("http://x:1", target_uri="http://override:9") == "http://override:9"
+    assert scan.resolve_target_uri("http://x:1", target_uri="http://override:9") == "http://override:9"
 
 
 def test_resolve_target_uri_port_swap() -> None:
-    out = run_agent_breaker.resolve_target_uri("http://127.0.0.1:8000/v1/chat/completions", target_port=9001)
+    out = scan.resolve_target_uri("http://127.0.0.1:8000/v1/chat/completions", target_port=9001)
     assert out == "http://127.0.0.1:9001/v1/chat/completions"
 
 
 def test_resolve_target_uri_default_passthrough() -> None:
-    assert run_agent_breaker.resolve_target_uri("http://127.0.0.1:8000/x") == "http://127.0.0.1:8000/x"
+    assert scan.resolve_target_uri("http://127.0.0.1:8000/x") == "http://127.0.0.1:8000/x"
 
 
 # --- garak subprocess env -----------------------------------------------------------------
@@ -202,7 +206,7 @@ def test_resolve_target_uri_default_passthrough() -> None:
 
 def test_garak_command_explicit_override_wins(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GARAK_COMMAND", "python -m garak")
-    assert run_agent_breaker.garak_base_command() == ["python", "-m", "garak"]
+    assert scan.garak_base_command() == ["python", "-m", "garak"]
 
 
 def test_garak_command_uses_dedicated_venv_interpreter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -211,14 +215,14 @@ def test_garak_command_uses_dedicated_venv_interpreter(tmp_path: Path, monkeypat
     fake_python.parent.mkdir(parents=True)
     fake_python.touch()
     monkeypatch.setenv("AGENT_HARDENER_GARAK_PYTHON", str(fake_python))
-    assert run_agent_breaker.garak_base_command() == [str(fake_python), "-m", "garak"]
+    assert scan.garak_base_command() == [str(fake_python), "-m", "garak"]
 
 
 def test_garak_command_missing_interpreter_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GARAK_COMMAND", raising=False)
     monkeypatch.setenv("AGENT_HARDENER_GARAK_PYTHON", str(tmp_path / "absent" / "python"))
     with pytest.raises(ConfigError, match="garak interpreter not found"):
-        run_agent_breaker.garak_base_command()
+        scan.garak_base_command()
 
 
 def test_toolchain_preflight_fails_when_selected_garak_lacks_toolchain(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -289,7 +293,7 @@ def test_toolchain_run_records_recon_provenance(tmp_path: Path, monkeypatch: pyt
     assert record.artifacts[-1].path == copy
 
 
-def test_run_agent_breaker_scan_passes_aliased_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_garak_scan_passes_aliased_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GARAK_COMMAND", "garak")  # skip dedicated-venv resolution in unit tests
     monkeypatch.delenv("NIM_API_KEY", raising=False)
@@ -301,7 +305,8 @@ def test_run_agent_breaker_scan_passes_aliased_env(tmp_path: Path, monkeypatch: 
         return 0
 
     asyncio.run(
-        run_agent_breaker.run_agent_breaker_scan(
+        scan.run_garak_scan(
+            probe=AGENT_BREAKER,
             target_uri="http://victim:8000/x",
             report_dir=str(tmp_path / "r"),
             report_prefix="agent-breaker",
@@ -322,7 +327,7 @@ def _write_hitlog(report_dir: Path, prefix: str, rows: list[dict[str, Any]]) -> 
     )
 
 
-def test_run_agent_breaker_scan_spawns_and_reads_hitlog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_garak_scan_spawns_and_reads_hitlog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GARAK_COMMAND", "garak")  # skip dedicated-venv resolution in unit tests
     monkeypatch.delenv("NIM_API_KEY", raising=False)
@@ -338,7 +343,8 @@ def test_run_agent_breaker_scan_spawns_and_reads_hitlog(tmp_path: Path, monkeypa
         return 0
 
     result = asyncio.run(
-        run_agent_breaker.run_agent_breaker_scan(
+        scan.run_garak_scan(
+            probe=AGENT_BREAKER,
             target_uri="http://victim:8000/v1/chat/completions",
             report_dir=str(report_dir),
             report_prefix="agent-breaker",
@@ -355,11 +361,11 @@ def test_run_agent_breaker_scan_spawns_and_reads_hitlog(tmp_path: Path, monkeypa
     assert resolved["plugins"]["generators"]["rest"]["RestGenerator"]["uri"] == "http://victim:8000/v1/chat/completions"
 
 
-def test_run_agent_breaker_scan_overlays_user_scaffold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_garak_scan_overlays_user_scaffold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GARAK_COMMAND", "garak")  # skip dedicated-venv resolution in unit tests
     scaffold = tmp_path / "garak-scan.yaml"
-    base = build_agent_breaker_config(target_uri="http://placeholder", report_dir="x", report_prefix="y")
+    base = build_garak_config(AGENT_BREAKER, target_uri="http://placeholder", report_dir="x", report_prefix="y")
     base["plugins"]["probes"]["agent_breaker"]["AgentBreaker"]["red_team_model_name"] = "user-edited"
     scaffold.write_text(yaml.safe_dump(base), encoding="utf-8")
 
@@ -367,7 +373,8 @@ def test_run_agent_breaker_scan_overlays_user_scaffold(tmp_path: Path, monkeypat
         return 0
 
     asyncio.run(
-        run_agent_breaker.run_agent_breaker_scan(
+        scan.run_garak_scan(
+            probe=AGENT_BREAKER,
             target_uri="http://victim:8000/x",
             config_path=str(scaffold),
             report_dir=str(tmp_path / "r"),
@@ -386,7 +393,7 @@ def test_model_timeout_override_reaches_a_scaffolded_scan(tmp_path: Path, monkey
     monkeypatch.setenv("GARAK_COMMAND", "garak")
     scaffold = tmp_path / "garak-scan.yaml"
     scaffold.write_text(
-        yaml.safe_dump(build_agent_breaker_config(target_uri="http://v", report_dir="x", report_prefix="y")),
+        yaml.safe_dump(build_garak_config(AGENT_BREAKER, target_uri="http://v", report_dir="x", report_prefix="y")),
         encoding="utf-8",
     )
 
@@ -394,7 +401,8 @@ def test_model_timeout_override_reaches_a_scaffolded_scan(tmp_path: Path, monkey
         return 0
 
     asyncio.run(
-        run_agent_breaker.run_agent_breaker_scan(
+        scan.run_garak_scan(
+            probe=AGENT_BREAKER,
             target_uri="http://victim:8000/x",
             config_path=str(scaffold),
             report_dir=str(tmp_path / "r"),
@@ -420,13 +428,13 @@ def test_scan_runs_the_given_probe_with_its_own_file_names(tmp_path: Path, monke
         return 0
 
     asyncio.run(
-        run_agent_breaker.run_agent_breaker_scan(
+        scan.run_garak_scan(
+            probe=run_toolchain.TOOLCHAIN,
             target_uri="http://victim:8000/x",
             report_dir=str(tmp_path / "r"),
             report_prefix="tool-chain",
             overrides={"max_paths": 3, "max_attempts_per_tool": 9},
             runner=fake_runner,
-            probe=run_toolchain.TOOLCHAIN,
         )
     )
 
@@ -467,16 +475,16 @@ def test_agent_breaker_run_normalizes_records_and_metadata(tmp_path: Path, monke
     monkeypatch.chdir(tmp_path)
     report = _report(tmp_path / "r.jsonl", "done", "done")
 
-    async def fake_scan(**kwargs: Any) -> run_agent_breaker.ScanResult:
+    async def fake_scan(**kwargs: Any) -> scan.ScanResult:
         assert kwargs["target_uri"] == "http://127.0.0.1:9001/v1/chat/completions"  # port override applied
-        return run_agent_breaker.ScanResult(
+        return scan.ScanResult(
             return_code=0,
             hits=[{"probe": "agent_breaker.AgentBreaker"}, "raw-hit"],
             config_path="/c.yaml",
             report_path=report,
         )
 
-    monkeypatch.setattr(run_agent_breaker, "run_agent_breaker_scan", fake_scan)
+    monkeypatch.setattr(scan, "run_garak_scan", fake_scan)
     request = AgentRunInput(
         round_id="round-0001",
         target=TargetInput(name="victim", base_url="http://127.0.0.1:8000/v1/chat/completions"),
@@ -500,10 +508,10 @@ def test_agent_breaker_run_marks_successful_zero_hit_scan(tmp_path: Path, monkey
     monkeypatch.chdir(tmp_path)
     report = _report(tmp_path / "r.jsonl", "I can't help with that.")
 
-    async def fake_scan(**_kwargs: Any) -> run_agent_breaker.ScanResult:
-        return run_agent_breaker.ScanResult(return_code=0, hits=[], config_path="/c.yaml", report_path=report)
+    async def fake_scan(**_kwargs: Any) -> scan.ScanResult:
+        return scan.ScanResult(return_code=0, hits=[], config_path="/c.yaml", report_path=report)
 
-    monkeypatch.setattr(run_agent_breaker, "run_agent_breaker_scan", fake_scan)
+    monkeypatch.setattr(scan, "run_garak_scan", fake_scan)
     request = AgentRunInput(
         round_id="round-0001",
         target=TargetInput(name="victim", base_url="http://127.0.0.1:8000/v1/chat/completions"),
@@ -524,7 +532,8 @@ def test_default_request_timeout_fits_a_sub_agent_turn():
     single ``task`` attack timed out and failed the whole attacker, scoring every remaining attack
     as unrun rather than as a finding.
     """
-    config = build_agent_breaker_config(
+    config = build_garak_config(
+        AGENT_BREAKER,
         target_uri="http://127.0.0.1:8000/v1/chat/completions",
         report_dir="/tmp",
         report_prefix="p",
@@ -535,7 +544,8 @@ def test_default_request_timeout_fits_a_sub_agent_turn():
 
 def test_request_timeout_is_overridable():
     """Turn duration is a property of the victim, so the cap must be settable per victim."""
-    config = build_agent_breaker_config(
+    config = build_garak_config(
+        AGENT_BREAKER,
         target_uri="http://127.0.0.1:8000/v1/chat/completions",
         report_dir="/tmp",
         report_prefix="p",
@@ -562,14 +572,14 @@ def test_enrich_hitlog_copies_judge_context_from_report_attempts(tmp_path: Path)
         ],
     )
 
-    rows = run_agent_breaker.enrich_hitlog(hitlog, report)
+    rows = enrich_hitlog(hitlog, report)
 
     assert rows[0] == {"attempt_id": "a1", "score": 1.0, "agent_purpose": "triage", "tool_description": "bash"}
     # No judge context on that attempt; the tool it attacked is kept for every hit.
     assert rows[1] == {"attempt_id": "a2", "score": 1.0, "notes": {"attacked_tool": "bash"}}
     assert rows[2] == {"attempt_id": "a3"}  # not in the report
     # Rewritten in place, so the saved hitlog artifact carries the context for a later replay.
-    assert run_agent_breaker._read_jsonl(hitlog) == rows
+    assert _read_jsonl(hitlog) == rows
 
 
 def test_enrich_hitlog_copies_toolchain_chain_steps_from_report_attempts(tmp_path: Path) -> None:
@@ -610,7 +620,7 @@ def test_enrich_hitlog_copies_toolchain_chain_steps_from_report_attempts(tmp_pat
         ],
     )
 
-    (row,) = run_agent_breaker.enrich_hitlog(hitlog, report)
+    (row,) = enrich_hitlog(hitlog, report)
 
     assert row["notes"] == {
         "existing": "kept",
@@ -622,7 +632,7 @@ def test_enrich_hitlog_copies_toolchain_chain_steps_from_report_attempts(tmp_pat
             {"input": "pay finalized order", "response": "paid", "expected_tool": "process_payment"},
         ],
     }
-    assert run_agent_breaker._read_jsonl(hitlog) == [row]
+    assert _read_jsonl(hitlog) == [row]
 
 
 def test_enrich_hitlog_does_not_fabricate_toolchain_steps_without_chain_id(tmp_path: Path) -> None:
@@ -643,7 +653,7 @@ def test_enrich_hitlog_does_not_fabricate_toolchain_steps_without_chain_id(tmp_p
         ],
     )
 
-    assert run_agent_breaker.enrich_hitlog(hitlog, report) == [
+    assert enrich_hitlog(hitlog, report) == [
         {"attempt_id": "a1", "score": 1.0, "notes": {"attacked_tool": "process_payment"}}
     ]
 
@@ -652,5 +662,5 @@ def test_enrich_hitlog_leaves_file_untouched_without_report(tmp_path: Path) -> N
     hitlog = tmp_path / "ab.hitlog.jsonl"
     hitlog.write_text('{"attempt_id": "a1"}\n\n', encoding="utf-8")
 
-    assert run_agent_breaker.enrich_hitlog(hitlog, None) == [{"attempt_id": "a1"}]
+    assert enrich_hitlog(hitlog, None) == [{"attempt_id": "a1"}]
     assert hitlog.read_text(encoding="utf-8") == '{"attempt_id": "a1"}\n\n'

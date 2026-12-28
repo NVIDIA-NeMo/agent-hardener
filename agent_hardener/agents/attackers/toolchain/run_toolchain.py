@@ -13,8 +13,8 @@ from pathlib import Path
 
 import yaml
 
-from agent_hardener.agents.attackers.agent_breaker.config import GarakProbe
-from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import (
+from agent_hardener.agents.attackers.garak.probe import GarakProbe
+from agent_hardener.agents.attackers.garak.scan import (
     garak_base_command,
     report_dir_for,
     run_garak_probe,
