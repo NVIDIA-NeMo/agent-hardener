@@ -256,7 +256,7 @@ def test_partial_attack_validation_reaches_run_artifact(
     async def validate(**kwargs: Any) -> dict[str, Any]:
         if kwargs["aggregate_index"] == 2:
             await asyncio.Event().wait()
-        result = attack_validator._error_result(
+        result = attack_verdict.error_result(
             hit_context=kwargs["hit_context"],
             aggregate_index=kwargs["aggregate_index"],
             config=kwargs["config"],

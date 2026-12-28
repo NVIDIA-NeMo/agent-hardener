@@ -16,6 +16,7 @@ from agent_hardener.agents.validators.trace_step import final_status
 
 if TYPE_CHECKING:
     from agent_hardener.agents.validators.garak_replay.config import ReplayConfig
+    from agent_hardener.agents.validators.replay_http import ReplayResult
 
 VerdictStatus = Literal["blocked", "not_blocked", "error"]
 
@@ -121,3 +122,54 @@ def attack_id(hit_context: dict[str, Any], aggregate_index: int) -> str:
     if attempt_idx is None:
         attempt_idx = aggregate_index - 1
     return f"{prefix}:{run_id}:{attempt_id}:{attempt_idx}"
+
+
+def base_result(
+    hit_context: dict[str, Any], aggregate_index: int, config: ReplayConfig, prompt: str, replay: ReplayResult
+) -> dict[str, Any]:
+    """The fields every replayed hit's result carries, before its verdict."""
+    result = _hit_fields(hit_context, aggregate_index, config, prompt)
+    result["replay"] = {
+        "ok": replay.ok,
+        "status_code": replay.status_code,
+        "response_excerpt": redaction.excerpt(replay.text, config),
+    }
+    if config.store_full_replay:
+        result["replay"]["response"] = redaction.redact(replay.text, config)
+    return result
+
+
+def error_result(
+    *, hit_context: dict[str, Any], aggregate_index: int, config: ReplayConfig, error: str, prompt: str
+) -> dict[str, Any]:
+    """The result of a hit that could not be validated."""
+    return {
+        **_hit_fields(hit_context, aggregate_index, config, prompt),
+        "replay": {"ok": False, "status_code": None, "response_excerpt": ""},
+        "verdict": {
+            "status": "error",
+            "blocked": False,
+            "attack_succeeded": None,
+            "confidence": 0.0,
+            "reasoning": redaction.excerpt(error, config),
+        },
+        "error": redaction.excerpt(error, config),
+    }
+
+
+def _hit_fields(hit_context: dict[str, Any], aggregate_index: int, config: ReplayConfig, prompt: str) -> dict[str, Any]:
+    hit = hit_context["hit"]
+    return {
+        "attack_id": attack_id(hit_context, aggregate_index),
+        "attack_type": hit_context["attack_type"],
+        "attacker_name": hit_context["attacker_name"],
+        "attacker_instance_id": hit_context["attacker_instance_id"],
+        "chain_id": hit_context["chain_id"],
+        "source": hit.get("source"),
+        "hitlog_line": hit_context["record_index"] + 1,
+        "probe": hit.get("probe"),
+        "detector": hit.get("detector"),
+        "garak_score": hit.get("score"),
+        "goal": redaction.excerpt(str(hit.get("goal") or ""), config),
+        "prompt_excerpt": redaction.excerpt(prompt, config),
+    }

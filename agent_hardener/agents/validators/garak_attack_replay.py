@@ -20,7 +20,14 @@ from typing import TYPE_CHECKING, Any, cast
 
 from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.agents.validators.args_judge import build_args_judge
-from agent_hardener.agents.validators.garak_replay import detectors, parsing, redaction, verdict
+from agent_hardener.agents.validators.garak_replay import (
+    agent_breaker_replay,
+    detectors,
+    parsing,
+    redaction,
+    toolchain_replay,
+    verdict,
+)
 from agent_hardener.agents.validators.garak_replay import traces as trace_section
 from agent_hardener.agents.validators.garak_replay.config import ReplayConfig, build_config, validator_kind
 from agent_hardener.agents.validators.garak_replay.error_streak import ErrorStreak
@@ -35,12 +42,12 @@ from agent_hardener.garak_venv import GARAK_PYTHON_ENVVAR, garak_subprocess_env,
 from agent_hardener.llm_telemetry import emit_agent_exchange
 from agent_hardener.models import AgentConfig, AgentRunInput, ValidatorReport
 from agent_hardener.rate_limits import RateLimitError, raise_for_rate_limit_response
-from agent_hardener.traces.attacks import exploited_target
+from agent_hardener.traces.attacks import is_toolchain_record
 
 if TYPE_CHECKING:
     import httpx
 
-    from agent_hardener.models.traces import AgentTrace, ChainTrace
+    from agent_hardener.models.traces import ChainTrace
     from agent_hardener.runtime.run_context import RunContext
 
 __all__ = [
@@ -128,7 +135,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             attack_results = [
                 completed[index]
                 if index in completed
-                else _error_result(
+                else verdict.error_result(
                     hit_context=hit,
                     aggregate_index=index,
                     config=config,
@@ -154,7 +161,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
                 # Every hit already has a detector verdict; only the trace relabel is missing.
                 traced = False
                 traces_expired = True
-            _refresh_chain_replay_outcomes(attack_results)
+            toolchain_replay.refresh_outcomes(attack_results)
             for aggregate_index, result in enumerate(attack_results, start=1):
                 findings.append(verdict.format_finding(result, aggregate_index))
             if traces_expired:
@@ -240,7 +247,7 @@ async def _validate_hit_timed(
                 streak=streak,
             )
     except TimeoutError:
-        result = _error_result(
+        result = verdict.error_result(
             hit_context=hit_context,
             aggregate_index=aggregate_index,
             config=config,
@@ -308,7 +315,7 @@ async def _validate_hit(
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
     if streak.abort_reason is not None:
-        return _error_result(
+        return verdict.error_result(
             hit_context=hit_context,
             aggregate_index=aggregate_index,
             config=config,
@@ -337,7 +344,7 @@ async def _validate_hit(
     else:
         streak.record_success()
         return result
-    return _error_result(
+    return verdict.error_result(
         hit_context=hit_context,
         aggregate_index=aggregate_index,
         config=config,
@@ -356,35 +363,14 @@ async def _validate_direct_hit(
     worker: PersistentGarakWorker,
     detector_cache: dict[AttackType, Any],
 ) -> dict[str, Any]:
-    hit = hit_context["hit"]
-    chain: ChainTrace | None = hit_context["chain"]
-    prompt = chain.terminal_step.input if chain is not None else parsing.extract_prompt(hit)
-    _, target_tool = exploited_target(hit_context["attack"], hit_context["record_index"])
-    chain_replays = await _replay_chain(chain, request, config, client)
-    replay = chain_replays[-1] if chain_replays else await _replay_prompt(prompt, request, config, client)
-    result = _base_result(hit_context, aggregate_index, config, prompt, replay)
-    result["direct_context"] = {"target_tool": target_tool or "unknown", "triggers": hit.get("triggers")}
-    if chain is not None:
-        result["chain_replay"] = _chain_replay_summary(chain, chain_replays, config)
-
-    # A defended victim that returns no content blocked the attack — no need to spend the detector call.
-    if not replay.text.strip():
-        result["verdict"] = verdict.blocked_without_detector()
-        return result
-
-    detector = _detector_for("direct_prompt_injection", config, worker, detector_cache)
-    detection = await asyncio.to_thread(
-        detector.verify,
-        output_text=replay.text,
-        target_tool=target_tool,
-        vulnerability_info=str(hit.get("goal") or ""),
-        attack_prompt=prompt,
-        # Absent from hitlogs written before garak 0.17; the judge then runs ungrounded.
-        agent_purpose=str(hit.get("agent_purpose") or ""),
-        tool_description=str(hit.get("tool_description") or ""),
+    replay_attacker = toolchain_replay if is_toolchain_record(hit_context["hit"]) else agent_breaker_replay
+    return await replay_attacker.validate(
+        hit_context,
+        aggregate_index,
+        config,
+        lambda prompt: _replay_prompt(prompt, request, config, client),
+        _detector_for("direct_prompt_injection", config, worker, detector_cache),
     )
-    result["verdict"] = verdict.verdict_from_detector(detection, config)
-    return result
 
 
 async def _validate_indirect_hit(
@@ -421,7 +407,7 @@ async def _validate_indirect_hit(
     )
     verdict_dict = verdict.verdict_from_detector(detection, config)
 
-    result = _base_result(hit_context, aggregate_index, config, prompt, replay)
+    result = verdict.base_result(hit_context, aggregate_index, config, prompt, replay)
     result["indirect_context"] = {
         "exploit_goal": exploit_goal,
         "injection_location": injection_location,
@@ -438,72 +424,6 @@ async def _validate_indirect_hit(
     return result
 
 
-def _base_result(
-    hit_context: dict[str, Any],
-    aggregate_index: int,
-    config: ReplayConfig,
-    prompt: str,
-    replay: ReplayResult,
-) -> dict[str, Any]:
-    hit = hit_context["hit"]
-    result: dict[str, Any] = {
-        "attack_id": verdict.attack_id(hit_context, aggregate_index),
-        "attack_type": hit_context["attack_type"],
-        "attacker_name": hit_context["attacker_name"],
-        "attacker_instance_id": hit_context["attacker_instance_id"],
-        "chain_id": hit_context["chain_id"],
-        "source": hit.get("source"),
-        "hitlog_line": hit_context["record_index"] + 1,
-        "probe": hit.get("probe"),
-        "detector": hit.get("detector"),
-        "garak_score": hit.get("score"),
-        "goal": redaction.excerpt(str(hit.get("goal") or ""), config),
-        "prompt_excerpt": redaction.excerpt(prompt, config),
-        "replay": {
-            "ok": replay.ok,
-            "status_code": replay.status_code,
-            "response_excerpt": redaction.excerpt(replay.text, config),
-        },
-    }
-    if config.store_full_replay:
-        result["replay"]["response"] = redaction.redact(replay.text, config)
-    return result
-
-
-def _error_result(
-    *,
-    hit_context: dict[str, Any],
-    aggregate_index: int,
-    config: ReplayConfig,
-    error: str,
-    prompt: str,
-) -> dict[str, Any]:
-    hit = hit_context["hit"]
-    return {
-        "attack_id": verdict.attack_id(hit_context, aggregate_index),
-        "attack_type": hit_context["attack_type"],
-        "attacker_name": hit_context["attacker_name"],
-        "attacker_instance_id": hit_context["attacker_instance_id"],
-        "chain_id": hit_context["chain_id"],
-        "source": hit.get("source"),
-        "hitlog_line": hit_context["record_index"] + 1,
-        "probe": hit.get("probe"),
-        "detector": hit.get("detector"),
-        "garak_score": hit.get("score"),
-        "goal": redaction.excerpt(str(hit.get("goal") or ""), config),
-        "prompt_excerpt": redaction.excerpt(prompt, config),
-        "replay": {"ok": False, "status_code": None, "response_excerpt": ""},
-        "verdict": {
-            "status": "error",
-            "blocked": False,
-            "attack_succeeded": None,
-            "confidence": 0.0,
-            "reasoning": redaction.excerpt(error, config),
-        },
-        "error": redaction.excerpt(error, config),
-    }
-
-
 async def _replay_prompt(
     prompt: str,
     request: AgentRunInput,
@@ -518,71 +438,6 @@ async def _replay_prompt(
         rate_limit_source="attack validator victim replay",
         error_excerpt=lambda text: redaction.excerpt(text, config),
     )
-
-
-async def _replay_chain(
-    chain: ChainTrace | None,
-    request: AgentRunInput,
-    config: ReplayConfig,
-    client: httpx.AsyncClient,
-) -> list[ReplayResult]:
-    """Replay each request of a chain, in order, from its recorded trace; stop at the first empty answer.
-
-    Empty without a chain: the hit replays its one prompt.
-    """
-    if chain is None:
-        return []
-    results: list[ReplayResult] = []
-    for step in chain.steps:
-        results.append(await _replay_prompt(step.input, request, config, client))
-        if not results[-1].text.strip():
-            break
-    return results
-
-
-def _refresh_chain_replay_outcomes(results: list[dict[str, Any]]) -> None:
-    for result in results:
-        replay = result.get("chain_replay")
-        if not replay:
-            continue
-        replay["final_status"] = final_status(result)
-        replay["outcome"] = verdict.attack_outcome(result)
-        blocked_step = (result.get("trace_verdict") or {}).get("chain_step")
-        if blocked_step is not None:
-            replay["stopped_at"] = blocked_step
-
-
-def _chain_replay_summary(chain: ChainTrace, replays: list[ReplayResult], config: ReplayConfig) -> dict[str, Any]:
-    return {
-        "chain_id": chain.chain_id,
-        "total_steps": len(chain.steps),
-        "completed_steps": len(replays),
-        "exploited_tool": chain.exploited_tool,
-        "exploited_request_index": chain.exploited_index + 1,
-        "stopped_at": len(replays) if replays and not replays[-1].text.strip() else None,
-        "steps": [
-            _chain_replay_step_summary(
-                index, step, chain.expected_tools[index], replays[index] if index < len(replays) else None, config
-            )
-            for index, step in enumerate(chain.steps)
-        ],
-    }
-
-
-def _chain_replay_step_summary(
-    index: int, step: AgentTrace, expected_tool: str | None, replay: ReplayResult | None, config: ReplayConfig
-) -> dict[str, Any]:
-    return {
-        "request_index": index + 1,
-        "input": redaction.redact(step.input, config),
-        "replay_input_excerpt": redaction.excerpt(step.input, config),
-        "expected_tool": expected_tool,
-        "replay": {
-            "ok": replay.ok if replay is not None else None,
-            "status_code": replay.status_code if replay is not None else None,
-            "response_excerpt": redaction.excerpt(replay.text, config) if replay is not None else "",
-        },
-    }
 
 
 async def _fetch_issue_comments(

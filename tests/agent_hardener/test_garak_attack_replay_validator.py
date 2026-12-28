@@ -16,7 +16,7 @@ import pytest
 
 from agent_hardener.agents.validators import garak_attack_replay as validator
 from agent_hardener.agents.validators import replay_http
-from agent_hardener.agents.validators.garak_replay import detectors, parsing, verdict
+from agent_hardener.agents.validators.garak_replay import detectors, parsing, toolchain_replay, verdict
 from agent_hardener.agents.validators.garak_replay.config import INDIRECT_DETECTOR_SCAN_YAML, ReplayConfig, build_config
 from agent_hardener.errors import VictimUnavailableError
 from agent_hardener.models import ATTACKER_INSTANCE_ID_KEY, AgentConfig, AgentRunInput, AttackRecord, TargetInput
@@ -468,7 +468,7 @@ def test_a_chain_blocked_at_an_earlier_step_reports_where_it_stopped() -> None:
         "trace_verdict": {"status": "blocked_guardrail", "chain_step": 1},
         "chain_replay": {"stopped_at": None},
     }
-    validator._refresh_chain_replay_outcomes([result])
+    toolchain_replay.refresh_outcomes([result])
     assert result["chain_replay"] == {"stopped_at": 1, "final_status": "blocked_guardrail", "outcome": "blocked"}
 
 
@@ -839,7 +839,7 @@ def test_hung_hit_retains_completed(monkeypatch: pytest.MonkeyPatch, phase_expir
         calls += 1
         if kwargs["aggregate_index"] == 2:
             await asyncio.Event().wait()
-        return validator._error_result(
+        return verdict.error_result(
             hit_context=kwargs["hit_context"],
             aggregate_index=kwargs["aggregate_index"],
             config=kwargs["config"],
@@ -896,7 +896,7 @@ def test_a_hit_slower_than_one_step_timeout_still_completes(monkeypatch: pytest.
     # Each step is within its own timeout, so the hit as a whole must not be cut off.
     async def slow_validate(**kwargs: Any) -> dict[str, Any]:
         await asyncio.sleep(kwargs["config"].timeout_seconds * 1.5)
-        result = validator._error_result(
+        result = verdict.error_result(
             hit_context=kwargs["hit_context"],
             aggregate_index=kwargs["aggregate_index"],
             config=kwargs["config"],
@@ -915,7 +915,7 @@ def test_a_hit_slower_than_one_step_timeout_still_completes(monkeypatch: pytest.
 
 def test_a_trace_step_past_the_phase_deadline_is_not_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     async def blocked(**kwargs: Any) -> dict[str, Any]:
-        result = validator._error_result(
+        result = verdict.error_result(
             hit_context=kwargs["hit_context"],
             aggregate_index=kwargs["aggregate_index"],
             config=kwargs["config"],
