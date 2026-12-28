@@ -13,6 +13,7 @@ attacks it has no trace for to the agent, once per run. Either way, each hit's
 from __future__ import annotations
 
 import asyncio
+import logging
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -44,6 +45,9 @@ if TYPE_CHECKING:
     from agent_hardener.runtime.run_recorder import RunRecorder
     from agent_hardener.traces import AgentTrace, TraceProvider
     from agent_hardener.traces.attacks import RecordedAttackTrace
+
+
+logger = logging.getLogger(__name__)
 
 
 class ExtractionStage:
@@ -101,6 +105,7 @@ class ExtractionStage:
             count=len(extracted),
             traces=len(traces),
             chains=sum(1 for attack in extracted for chain in attack.chains if chain is not None),
+            skipped=sum(len(attack.chain_errors) for attack in extracted),
             duration_seconds=round(perf_counter() - started_at, 6),
         )
         return extracted
@@ -174,7 +179,7 @@ class ExtractionStage:
 
         Runs whenever the global ``traces`` flag is on and live attackers ran, never depending on component
         flags: the recording is what makes a replay with traces possible. A trace failure does not fail the
-        round here; extraction does when a ToolChain hit is left without the trace of a step.
+        round: a ToolChain hit left without the trace of a step is skipped by extraction.
         """
         try:
             fetched = await asyncio.to_thread(provider.get_traces)
@@ -183,7 +188,7 @@ class ExtractionStage:
         except Exception:
             recorder.logger.warning(
                 "could not collect attack traces; single-request hits are defended without one, ToolChain hits "
-                "fail extraction",
+                "are skipped",
                 exc_info=True,
             )
             return {}
@@ -212,21 +217,26 @@ def extract_chains(attacks: Iterable[AttackRecord], traces: Mapping[str, AgentTr
     Each step's trace is looked up by its input (:func:`~agent_hardener.traces.attacks.attack_key`). The last
     step is the hit's prompt, the request garak scored.
 
-    A single-request hit with no trace gets ``None`` and keeps the single-prompt path. Raises ``ValueError``
-    for a ToolChain step with no trace — without every step's trace the chain can be neither defended nor
-    replayed — and for an AgentBreaker or ToolChain hit whose notes name no tool.
+    A single-request hit with no trace gets ``None`` and keeps the single-prompt path. A hit whose chain
+    cannot be built — a ToolChain step with no trace, an AgentBreaker or ToolChain hit whose notes name no
+    tool — gets ``None`` too, and the reason in ``chain_errors``: without every step's trace the chain can be
+    neither defended nor replayed, but the round's other hits still can.
     """
-    return [
-        attack.model_copy(
-            update={
-                "chains": [
-                    _record_chain(attack, record_index, record, traces)
-                    for record_index, record in enumerate(attack.records)
-                ]
-            }
-        )
-        for attack in attacks
-    ]
+    return [_extract(attack, traces) for attack in attacks]
+
+
+def _extract(attack: AttackRecord, traces: Mapping[str, AgentTrace]) -> AttackRecord:
+    attacker_instance_id(attack)  # raises for an attack the attack stage did not stamp: not one hit's fault
+    chains: list[ChainTrace | None] = []
+    errors: dict[int, str] = {}
+    for record_index, record in enumerate(attack.records):
+        try:
+            chains.append(_record_chain(attack, record_index, record, traces))
+        except ValueError as exc:
+            logger.warning("skipping attack hit %s: %s", record_chain_id(attack, record_index), exc)
+            chains.append(None)
+            errors[record_index] = str(exc)
+    return attack.model_copy(update={"chains": chains, "chain_errors": errors})
 
 
 def _record_chain(

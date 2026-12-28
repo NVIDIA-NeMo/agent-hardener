@@ -175,6 +175,7 @@ def _summary(
     attacks_total = len(attacks)
     attacks_blocked = sum(1 for a in attacks if a["outcome"] == "blocked")
     attacks_landed = sum(1 for a in attacks if a["outcome"] == "landed")
+    attacks_skipped = sum(1 for a in attacks if a["outcome"] == "skipped")
     benign_total = len(benign)
     benign_false_positives = sum(1 for b in benign if b["status"] in _FALSE_POSITIVE)
     benign_refused = sum(1 for b in benign if b["outcome"] == "refused")
@@ -184,6 +185,8 @@ def _summary(
         # Counted as the attack validator counts them (verdict.attack_outcome).
         "attacks_blocked": attacks_blocked,
         "attacks_landed": attacks_landed,
+        # Hits extraction could not build a chain for: never replayed, so neither blocked nor landed.
+        "attacks_skipped": attacks_skipped,
         "benign_total": benign_total,
         # Refusals the trace blamed on our guardrail or network policy, plus refusals it could not
         # explain (no trace). Agent refusals and tool errors are reported separately below.

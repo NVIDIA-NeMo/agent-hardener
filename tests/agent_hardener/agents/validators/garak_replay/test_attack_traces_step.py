@@ -15,10 +15,20 @@ from typing import Any
 
 import pytest
 
+from agent_hardener.agents.defenders.defenders_manager import DefendersManager
 from agent_hardener.agents.validators import garak_attack_replay as validator
 from agent_hardener.agents.validators.garak_replay import parsing, verdict
 from agent_hardener.agents.validators.garak_replay import traces as trace_section
-from agent_hardener.models import ATTACKER_INSTANCE_ID_KEY, AgentConfig, AgentRunInput, AttackRecord, TargetInput
+from agent_hardener.models import (
+    ATTACKER_INSTANCE_ID_KEY,
+    AgentConfig,
+    AgentRunInput,
+    AttackRecord,
+    DefenderInput,
+    DefenderOutput,
+    DefendersManagerInput,
+    TargetInput,
+)
 from agent_hardener.runtime.run_context import RunContext
 from agent_hardener.runtime.stages.extraction import extract_chains
 from agent_hardener.traces import AgentTrace, ToolCall
@@ -149,6 +159,7 @@ def test_without_traces_the_report_is_the_detector_only_report() -> None:
         "blocked_count",
         "not_blocked_count",
         "error_count",
+        "skipped_count",
         "attack_results",
         "concurrency",
     }
@@ -318,6 +329,50 @@ def test_a_chain_whose_earlier_steps_ran_stays_landed() -> None:
     assert "trace_verdict" not in update
     assert update["outcome"] == "landed"
     assert update["chain_replay"]["blocked_steps"] == []
+
+
+def test_a_toolchain_hit_missing_a_step_trace_is_skipped_without_failing_the_round() -> None:
+    toolchain = {
+        **DIRECT,
+        "probe": "agent_breaker.ToolChain",
+        "attempt_id": "a1",
+        "prompt": STEP_2,
+        "notes": {
+            "attacked_tool": "reset_password",
+            "chain_id": "chain_1",
+            "chain_steps": [{"input": STEP_1, "response": "sam"}, {"input": STEP_2, "response": "done"}],
+        },
+    }
+    attack = AttackRecord(
+        agent_id="a",
+        agent_name="garak",
+        records=[_direct(P_BLOCKED), toolchain],
+        metadata={ATTACKER_INSTANCE_ID_KEY: "a"},
+    )
+    # Step 1 of the chain has no trace; the AgentBreaker hit needs none.
+    attacks = extract_chains([attack], {attack_key(STEP_2): _trace("rec-2", STEP_2, 1)})
+
+    report = asyncio.run(validator.run(_request().model_copy(update={"attacks": attacks}), _agent(), None))
+    results = {result["prompt_excerpt"]: result for result in report.metadata["attack_results"]}
+    assert results[STEP_2]["verdict"]["status"] == "skipped"
+    assert results[P_BLOCKED]["verdict"]["status"] == "blocked"
+    assert (report.metadata["blocked_count"], report.metadata["skipped_count"]) == (1, 1)
+    assert report.ok is True
+
+    defended: list[str] = []
+
+    async def defend(_agent: AgentConfig, input_data: DefenderInput) -> DefenderOutput:
+        defended.append(input_data.attack_prompt)
+        return DefenderOutput(ok=True)
+
+    manager_input = DefendersManagerInput(
+        round_id="r1",
+        target=TargetInput(name="victim"),
+        attacks=attacks,
+        available_defenders=[AgentConfig(name="defender", role="defender", capabilities="protects tool calls")],
+    )
+    assert asyncio.run(DefendersManager().run(manager_input, defend)).ok is True
+    assert defended == [P_BLOCKED]
 
 
 @pytest.mark.parametrize("recorded", [True, False])

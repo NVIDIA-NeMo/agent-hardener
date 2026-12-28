@@ -73,6 +73,7 @@ def test_build_validation_flattens_attack_and_benign() -> None:
         "attacks_total": 2,
         "attacks_blocked": 1,
         "attacks_landed": 1,
+        "attacks_skipped": 0,
         "benign_total": 3,
         "benign_false_positives": 1,
         # Counted separately, never as "not a false positive": a row the judge could not score is

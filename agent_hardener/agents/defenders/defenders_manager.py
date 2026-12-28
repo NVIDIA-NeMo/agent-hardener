@@ -175,6 +175,8 @@ class DefendersManager:
         for attack, defenders in routed:
             records = attack.records if attack.records else [{}]
             for record_index, record in enumerate(records):
+                if record_index in attack.chain_errors:
+                    continue
                 record_prompt = str(record.get("prompt", attack.summary))
                 record_response = _record_response_text(record)
                 attack_trace, attacked_tool, selection = _exploited(attack, record_index)
@@ -200,9 +202,14 @@ class DefendersManager:
                     task_meta.append((defender, inp))
 
         if not task_meta:
-            return DefendersManagerOutput(
-                ok=False, error="No defenders matched the validation feedback targets — nothing to retry."
+            skipped = sum(len(attack.chain_errors) for attack, _defenders in routed)
+            error = (
+                f"Every routed attack hit was skipped by extraction ({skipped} without the trace of a step) — "
+                "nothing to defend."
+                if skipped and not validation_feedback
+                else "No defenders matched the validation feedback targets — nothing to retry."
             )
+            return DefendersManagerOutput(ok=False, error=error)
 
         # One task per attack record and defender; unbounded, a handful of hits bursts past the
         # model endpoint's rate limit and every defender fails.

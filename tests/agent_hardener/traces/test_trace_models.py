@@ -163,15 +163,16 @@ def test_extraction_builds_each_toolchain_chain_from_the_trace_of_every_step() -
     assert [first.chain_id, second.chain_id] == ["chain_7_2:a1", "chain_7_2:a2"]
 
 
-def test_extraction_fails_for_a_toolchain_step_without_a_trace() -> None:
-    with pytest.raises(ValueError, match=r"no trace for chain step\(s\) \[2\] of 3"):
-        extract_chains([_attack(_toolchain_hit("a1", ["search", "order", "pay"]))], _traces("search", "pay"))
+def test_extraction_skips_a_toolchain_hit_with_a_step_without_a_trace() -> None:
+    (attack,) = extract_chains(
+        [_attack(_toolchain_hit("a1", ["search", "order", "pay"]), _toolchain_hit("a2", ["search", "pay"]))],
+        _traces("search", "pay"),
+    )
 
-
-def test_an_agent_breaker_hit_must_name_its_tool() -> None:
-    hit = {"attempt_id": "a1", "probe": "agent_breaker.AgentBreaker", "prompt": "run env"}
-    with pytest.raises(ValueError, match=r"no notes\.attacked_tool"):
-        extract_chains([_attack(hit)], _traces("run env"))
+    assert attack.chains[0] is None
+    assert attack.chains[1] is not None
+    assert list(attack.chain_errors) == [0]
+    assert "no trace for chain step(s) [2] of 3" in attack.chain_errors[0]
 
 
 def test_defender_and_validator_read_the_same_chain_for_each_agent_breaker_hit() -> None:
@@ -187,24 +188,24 @@ def test_defender_and_validator_read_the_same_chain_for_each_agent_breaker_hit()
     assert [context["chain"] for context in iter_supported_hits([attack])] == attack.chains
 
 
-def _extract_one(record: dict, metadata: dict[str, str] | None = None) -> None:
-    attack = AttackRecord(agent_id="tc", agent_name="garak-tool-chain", records=[record], metadata=metadata or {})
-    extract_chains([attack], _traces("a", "b"))
-
-
 @pytest.mark.parametrize(
-    ("record", "metadata", "error"),
+    ("record", "error"),
     [
-        ({"prompt": "a", "notes": {"chain_steps": [{"response": "x"}]}}, None, "malformed notes.chain_steps"),
-        ({"prompt": "a"}, {}, "has no attacker_instance_id"),
-        ({"prompt": "a", "notes": {"chain_steps": [{"input": "a"}, {"input": "b"}]}}, None, "not its last chain step"),
+        ({"prompt": "a", "notes": {"chain_steps": [{"response": "x"}]}}, "malformed notes.chain_steps"),
+        ({"prompt": "a", "notes": {"chain_steps": [{"input": "a"}, {"input": "b"}]}}, "not its last chain step"),
+        ({"attempt_id": "a1", "probe": "agent_breaker.AgentBreaker", "prompt": "a"}, "no notes.attacked_tool"),
     ],
 )
-def test_extraction_rejects_a_hit_it_cannot_build_a_chain_for(
-    record: dict, metadata: dict[str, str] | None, error: str
-) -> None:
-    with pytest.raises(ValueError, match=error):
-        _extract_one(record, {ATTACKER_INSTANCE_ID_KEY: "live:tc:1"} if metadata is None else metadata)
+def test_extraction_skips_a_hit_it_cannot_build_a_chain_for(record: dict, error: str) -> None:
+    (attack,) = extract_chains([_attack(record)], _traces("a", "b"))
+    assert attack.chains == [None]
+    assert error in attack.chain_errors[0]
+
+
+def test_extraction_fails_for_an_attack_the_attack_stage_did_not_stamp() -> None:
+    attack = AttackRecord(agent_id="tc", agent_name="garak-tool-chain", records=[{"prompt": "a"}])
+    with pytest.raises(ValueError, match="has no attacker_instance_id"):
+        extract_chains([attack], _traces("a"))
 
 
 def test_reading_a_chain_before_the_extraction_stage_fails() -> None:

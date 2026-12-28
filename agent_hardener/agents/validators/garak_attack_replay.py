@@ -67,8 +67,8 @@ _DETECT_WORKER = Path(__file__).resolve().parent / "_garak_detect_worker.py"
 
 logger = logging.getLogger(__name__)
 
-#: The detector's own statuses; anything else in a report is a trace relabel.
-_DETECTOR_STATUSES = frozenset({"blocked", "not_blocked", "error"})
+#: The detector's own statuses (and ``skipped``, a hit never replayed); anything else in a report is a trace relabel.
+_DETECTOR_STATUSES = frozenset({"blocked", "not_blocked", "error", "skipped"})
 
 #: ``perf_counter()`` time at which the current hit's wall deadline expires. ``asyncio.to_thread``
 #: copies the context into the worker thread, so a detector call still queued for the worker lock
@@ -175,6 +175,8 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     blocked_count = outcomes.count("blocked")
     not_blocked_count = outcomes.count("landed")
     error_count = outcomes.count("error")
+    # A skipped hit could not be replayed at all (extraction had no trace of a step): reported, never failed.
+    skipped_count = outcomes.count("skipped")
     ok = not phase_expired and not_blocked_count == 0 and error_count == 0
     # Only present when the trace step ran: one count per trace relabel, and how many hits had a trace.
     trace_counts = (
@@ -196,7 +198,8 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         agent_name=agent.name,
         kind=kind,
         ok=ok,
-        summary=f"blocked {blocked_count}/{len(attack_results)} original Garak attack hits",
+        summary=f"blocked {blocked_count}/{len(attack_results) - skipped_count} original Garak attack hits"
+        + (f" ({skipped_count} skipped)" if skipped_count else ""),
         findings=findings,
         false_negatives=false_negatives,
         error=streak.abort_reason,
@@ -208,6 +211,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             "blocked_count": blocked_count,
             "not_blocked_count": not_blocked_count,
             "error_count": error_count,
+            "skipped_count": skipped_count,
             **trace_counts,
             "attack_results": attack_results,
             "concurrency": config.concurrency,
@@ -314,6 +318,14 @@ async def _validate_hit(
     streak: ErrorStreak,
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
+    if hit_context["chain_error"] is not None:
+        return verdict.skipped_result(
+            hit_context=hit_context,
+            aggregate_index=aggregate_index,
+            config=config,
+            reason=hit_context["chain_error"],
+            prompt=parsing.extract_prompt(hit),
+        )
     if streak.abort_reason is not None:
         return verdict.error_result(
             hit_context=hit_context,

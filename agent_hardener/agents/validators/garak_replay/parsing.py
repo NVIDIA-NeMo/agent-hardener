@@ -55,6 +55,7 @@ def iter_supported_hits(attacks: Iterable[AttackRecord]) -> Iterable[dict[str, A
                 "attacker_instance_id": attacker_instance_id(attack),
                 "chain_id": record_chain_id(attack, record_index),
                 "chain": record_chain(attack, record_index),
+                "chain_error": attack.chain_errors.get(record_index),
                 "record_index": record_index,
                 "attack_type": attack_type,
                 "hit": hit,

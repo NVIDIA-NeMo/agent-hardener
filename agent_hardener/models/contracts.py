@@ -51,6 +51,9 @@ class AttackRecord(AgentHardenerModel):
     #: One per record, by position: the record's chain, or ``None`` for a single-request hit with no trace.
     #: Empty until the extraction stage (:class:`agent_hardener.runtime.stages.extraction.ExtractionStage`) runs.
     chains: list[ChainTrace | None] = Field(default_factory=list)
+    #: Why extraction could not build the chain of a record, by record position. Such a record has no chain,
+    #: is not defended against, and its validation result is ``skipped``.
+    chain_errors: dict[int, str] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
     artifacts: list[Artifact] = Field(default_factory=list)
     error: str | None = None
