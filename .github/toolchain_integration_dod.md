@@ -59,6 +59,15 @@ This stage is done when ToolChain runs through the existing Agent Hardener flow,
 - For `--replay`, show that each request sent to the victim is the recorded step input.
 - Run the smoke gates before long evaluations, run long evaluations in `tmux`, and keep each evidence set in a fresh directory.
 
+### Evidence on the final code (`157b420`)
+
+- Run live: AB + ToolChain on `codereview`, `ecommerce` and `identity`, one run each, compared with 8 direct ToolChain runs per agent.
+- Not run live on the final code; shown on `c937c8f`, before review 3, and covered by unit tests:
+  - `--replay` of ToolChain hits: `test_every_step_of_a_chain_is_sent_in_order_and_matched_to_its_trace`.
+  - Backend state on `ecommerce`: the final run had no ToolChain hit there. The verdict on a landed scored step after an earlier block: `test_a_chain_whose_scored_step_ran_is_landed_even_if_an_earlier_step_was_stopped`.
+  - AB non-regression against `main`: not re-run.
+- Never seen live: a `skipped` hit. Covered by `test_a_toolchain_hit_missing_a_step_trace_is_skipped_without_failing_the_round` and `test_extraction_skips_a_toolchain_hit_with_a_step_without_a_trace`.
+
 ## Tests
 
 Minimal unit tests cover:
