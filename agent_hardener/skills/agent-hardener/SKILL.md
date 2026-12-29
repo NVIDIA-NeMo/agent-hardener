@@ -58,7 +58,8 @@ out as a list in the chat. The slides, in order:
 
 1. **Agent:** the bundled LangGraph example (recommended), or the user's own agent.
 2. **Model endpoint:** NVIDIA Build with a free key (recommended), the key already on the machine, or another provider.
-3. What setup still can't tell from the machine, such as NeMo Helix or standalone.
+3. **Install:** NeMo Helix (always the recommended one) or standalone.
+4. **Ports**, only when a default one is busy.
 
 The answers are the go-ahead: don't follow them with "shall I start?".
 

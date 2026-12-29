@@ -121,9 +121,9 @@ uvx --from "git+https://github.com/NVIDIA-NeMo/agent-hardener@main" agent-harden
 on this machine."* It asks, in a short questionnaire:
 
 - **Agent:** the bundled LangGraph example (recommended), or your own.
-- **Model endpoint:** NVIDIA Build with a free key (recommended), the key you already have, NVIDIA Inference,
-  OpenRouter or another provider. A free key is rate-limited, so a full war-game is slower and can time out.
-- **Path:** NeMo Helix or standalone.
+- **Model endpoint:** NVIDIA Build with a free key (recommended), the key you already have, OpenRouter or
+  another provider. A free key is rate-limited, so a full war-game is slower and can time out.
+- **Path:** NeMo Helix (recommended) or standalone.
 - **Helix version** (Helix only): `main`, a pull request number, a branch, a tag or a commit.
 - **Ports:** only when a default port is busy.
 

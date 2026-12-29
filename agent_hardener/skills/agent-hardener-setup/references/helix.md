@@ -216,7 +216,6 @@ the key from the environment. Load it from the env file in the same command, so 
 | Provider | Variables `nemo setup --auto` reads |
 |---|---|
 | NVIDIA Build | `NEMO_DEFAULT_INFERENCE_KEY`, `NEMO_DEFAULT_INFERENCE_BASE_URL=https://integrate.api.nvidia.com` (no `/v1`: that is Helix's form, as its own setup guide writes it; Agent Hardener's model groups take the `/v1` URL from providers.md) |
-| NVIDIA Inference | `NEMO_DEFAULT_INFERENCE_KEY`, plus `--inference-base-url https://inference-api.nvidia.com/v1` *instead of* `NEMO_DEFAULT_INFERENCE_BASE_URL` |
 | OpenRouter | `OPENROUTER_API_KEY` |
 | OpenAI | `OPENAI_API_KEY` |
 | Anthropic | `ANTHROPIC_API_KEY` |
@@ -232,15 +231,11 @@ bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
 script/uv run --frozen nemo inference providers list    # status READY
 ```
 
-For NVIDIA Inference, the same wrapped command as above, with `NEMO_DEFAULT_INFERENCE_BASE_URL=…` removed and
-`--inference-base-url https://inference-api.nvidia.com/v1` added (the flag takes the `/v1` URL; only the Build
-variable takes Helix's form without it) (the key still comes from sourcing `~/.agent-hardener/.env` inside the
-`bash -c`: a bare `$INFERENCE_API_KEY` in your own shell is empty).
-
 For OpenRouter, OpenAI, Anthropic or Gemini, the same wrapped command with that provider's variable from the table
 set from the file's key, and its base URL: for example Anthropic,
 `ANTHROPIC_API_KEY="$INFERENCE_API_KEY" script/uv run --frozen nemo setup --auto --no-start-services --inference-base-url https://api.anthropic.com/v1`
-inside the same `bash -c 'set -a; . ~/.agent-hardener/.env; set +a; …'`. OpenAI, Anthropic and
+inside the same `bash -c 'set -a; . ~/.agent-hardener/.env; set +a; …'` (a bare `$INFERENCE_API_KEY` in your own shell is empty). The
+flag takes the `/v1` URL; only the Build variable takes Helix's form without it. OpenAI, Anthropic and
 Gemini are unverified here: if `providers list` doesn't show READY, say so and stop at a card.
 
 `nemo setup --auto` skips any model that fails right now (HTTP 503) and prints the default it picked. When you

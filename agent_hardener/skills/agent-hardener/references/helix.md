@@ -111,7 +111,7 @@ nemo agent-hardener init \
 | Value | Why |
 | --- | --- |
 | `--secrets INFERENCE_API_KEY` | the agent's model key; its value comes from `~/.agent-hardener/.env`, written by `nemo agent-hardener setup` |
-| `--env INFERENCE_BASE_URL=…`, `--env INFERENCE_MODEL=…` | without them the example calls `inference-api.nvidia.com`, which an `nvapi-` key can't use |
+| `--env INFERENCE_BASE_URL=…`, `--env INFERENCE_MODEL=…` | without them the example calls a different endpoint, which an `nvapi-` key can't use |
 | `--egress integrate.api.nvidia.com` | the sandbox denies all egress by default; without it the agent can't reach its model |
 | `--start-command "/usr/local/bin/python /app/server.py"` | absolute: OpenShell replaces `PATH`, and the Dockerfile's `CMD` uses a bare `python` |
 | `--binary "/usr/local/bin/python*"` | which process the egress rule applies to; the image has no venv, so the default doesn't match |

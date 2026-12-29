@@ -147,14 +147,17 @@ order:
    - "NVIDIA Build, free key (Recommended)": "Free from build.nvidia.com. It is rate-limited, so the war-game is slower
      and can time out."
    - "Keep the current key": only when the probe found one; name its endpoint, never its value.
-   - "NVIDIA Inference": "`inference-api.nvidia.com`, with an `sk-` key."
    - "OpenRouter": "Paid credit avoids the free models' limits."
 
    OpenAI, Anthropic and Gemini come in through "Other". No key yet? Give the steps in providers.md, "Getting a key".
 3. **Path** (header `Install`): "How should Agent Hardener run?"
-   - "NeMo Helix (Recommended)": "With Studio, jobs and a secrets store." Recommended even when its services aren't
-     running or there is no checkout: setup bootstraps it.
+   - "NeMo Helix (Recommended)": "With Studio, jobs and a secrets store. Setup installs it when it's missing."
    - "Standalone": "The `agent-hardener` CLI alone: lighter, and it can be slowed down to fit a free key."
+
+   **NeMo Helix is always first and always the recommended one.** Never move "(Recommended)" to standalone: not because
+   Helix isn't installed or running, not because the `agent-hardener` CLI already is, and not because the key is
+   rate-limited (the note below handles that, after the answers). An installed standalone CLI doesn't answer this
+   slide either: show it.
 4. **Ports** (header `Ports`): only when `check_ports.sh --suggest` finds 8000 or 8080 (Helix) busy with something the
    plan won't stop. Offer the free port it suggests. Otherwise use the defaults, 8000 for the agent under test and 8080
    for Helix, and name them in the plan. The gateway's 17670 can't move (ports.md).
@@ -251,7 +254,7 @@ installed package then states the OpenShell version it needs, so you don't guess
 
 **e. Keys and models.** [references/providers.md](references/providers.md) gives the key prefix, base URL, model
 IDs and exact variables for each provider and path. Tell the user which kind of key to fetch (for example
-`nvapi-…` for NVIDIA Build, `sk-…` for NVIDIA Inference) before they write it. A user without one for NVIDIA
+`nvapi-…` for NVIDIA Build, `sk-or-…` for OpenRouter) before they write it. A user without one for NVIDIA
 Build or OpenRouter gets the free-tier steps and their limits (providers.md, "Getting a key"). The user puts the key in the env
 file themselves. Give them this to run **in their own terminal**, not through you:
 
