@@ -36,7 +36,8 @@ runs:
         working-directory: ${{ inputs.path }}
         version: ${{ inputs.uv_version }}
         enable-cache: true
-        cache-dependency-glob: ${{ inputs.path }}/uv.lock
+        # Relative to working-directory.
+        cache-dependency-glob: uv.lock
     - name: Bootstrap Python environment
       shell: bash
       working-directory: ${{ inputs.path }}
