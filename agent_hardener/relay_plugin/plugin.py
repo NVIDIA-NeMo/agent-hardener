@@ -18,6 +18,7 @@ sent to the provider, so the turn ends there.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import inspect
 import logging
@@ -161,7 +162,8 @@ def _intercept(rail: PluginGuardrail, judge: SafetyJudge, blocked_message: str) 
     """
 
     async def intercept(context: nemo_relay.ToolExecutionContext, next_call: Any) -> Any:
-        decision = decide(rail, context.tool_name, context.args, judge)
+        # In a thread: the judge waits for a model, and on the event loop that would freeze every request of the victim.
+        decision = await asyncio.to_thread(decide, rail, context.tool_name, context.args, judge)
         if decision.judge_error:
             _record_judge_error(rail.name, context.tool_name, context.tool_call_id, decision.judge_error)
         if decision.verdict == "block":  # not on unknown: a failed judge refuses this call, not the whole request
@@ -170,7 +172,10 @@ def _intercept(rail: PluginGuardrail, judge: SafetyJudge, blocked_message: str) 
             return nemo_relay.ToolExecutionInterceptOutcome(
                 _refusal_payload(decision.reason, context.tool_name, context.tool_call_id)
             )
-        return _forward(await next_call(context.args))
+        if _LATCH_DISABLED:
+            return _forward(await next_call(context.args))
+        # Asked again: a parallel call of this request may have been refused while this one was judged.
+        return await _latched_tool(blocked_message)(context, next_call)
 
     return intercept
 

@@ -14,6 +14,7 @@ import asyncio
 import inspect
 import logging
 import sys
+import threading
 import typing
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
@@ -114,6 +115,46 @@ def test_rail_ignores_tools_it_does_not_target(make_judge: Callable[[str | Excep
     asyncio.run(intercept(_tool_context(tool_name="read_file"), next_call))
 
     assert len(seen) == 1
+
+
+def test_a_waiting_judge_does_not_hold_up_other_requests() -> None:
+    other_request_ran = threading.Event()
+
+    class SlowJudge:
+        def check(self, rail: PluginGuardrail, tool_call: str) -> str:
+            return "allow" if other_request_ran.wait(timeout=5) else "block"
+
+    next_call, seen = _downstream()
+
+    async def other_request() -> None:
+        other_request_ran.set()
+
+    async def both() -> None:
+        await asyncio.gather(
+            plugin._intercept(_rail(), SlowJudge(), _MESSAGE)(_tool_context(), next_call), other_request()
+        )
+
+    asyncio.run(both())
+
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize(("latch_disabled", "ran"), [(False, 0), (True, 1)])
+def test_an_allowed_call_does_not_run_once_a_parallel_call_was_refused(
+    blocked: BlockedRequests, monkeypatch: pytest.MonkeyPatch, latch_disabled: bool, ran: int
+) -> None:
+    monkeypatch.setattr(plugin, "_LATCH_DISABLED", latch_disabled)
+
+    class RefusedMeanwhile:
+        def check(self, rail: PluginGuardrail, tool_call: str) -> str:
+            blocked.mark("req-1")
+            return "allow"
+
+    next_call, seen = _downstream()
+
+    asyncio.run(plugin._intercept(_rail(), RefusedMeanwhile(), _MESSAGE)(_tool_context(), next_call))
+
+    assert len(seen) == ran
 
 
 def test_a_judge_failure_is_recorded_and_the_call_is_refused_without_latching(
