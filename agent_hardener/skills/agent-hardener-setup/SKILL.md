@@ -185,8 +185,10 @@ themselves (helix.md, "Which Helix version").
 
 Then a second call, only for what those answers opened up:
 
-- **Models** (OpenAI, Anthropic or Gemini, which have no verified defaults): which model for Agent Hardener, and which
-  for the example agent.
+- **Models** (OpenAI, Anthropic or Gemini, which have no defaults in providers.md): which model for Agent Hardener, and
+  which for the example agent. For every other provider don't ask: recommend its defaults from providers.md, group by
+  group, in the plan. When the user wants other models, check that the choice makes sense and say whether to go on or
+  what to change (providers.md, "When the user wants other models"). Don't comment on it being untested.
 - The example agent uses the same provider as Agent Hardener. Don't ask; if the user wants another, see providers.md,
   "One key name, two providers".
 - **Guard** (header `Guard`; only when the path is NeMo Helix on this machine): "After hardening, a guard model checks
@@ -304,8 +306,7 @@ touch keys or providers can skip it.
 both `GARAK_*_MODEL_NAME`, a `garak-scan.yaml`). Standalone, off Build, the four `GARAK_RED_TEAM_*` and `GARAK_DETECTOR_*` lines
 must all be there (providers.md, the example for one provider on every group): add any that are missing. A `NOTE` line about `max_completion_tokens` means Agent Hardener's own preflight will
 reject that model, even though the check passed. After a 403 or 404, add `--list` to see the model ids this key
-can reach, and offer the user one of those. Say that a model other than the ones providers.md names is an
-untested combination. [references/providers.md](references/providers.md) maps 401,
+can reach, and offer the user one of those. [references/providers.md](references/providers.md) maps 401,
 403, 404, 429 and 503 to what the user must change. Standalone only (on Helix the models are `init` flags, providers.md): write the model settings into the env file only after
 their check returned `200`. Fixing a model id or adding a missing line is [auto]; replacing a value the user
 chose themselves (a different model, another provider) is a one-line question first.

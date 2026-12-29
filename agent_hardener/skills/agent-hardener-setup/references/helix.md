@@ -241,8 +241,8 @@ For OpenRouter, OpenAI, Anthropic or Gemini, the same wrapped command with that 
 set from the file's key, and its base URL: for example Anthropic,
 `ANTHROPIC_API_KEY="$INFERENCE_API_KEY" script/uv run --frozen nemo setup --auto --no-start-services --inference-base-url https://api.anthropic.com/v1`
 inside the same `bash -c 'set -a; . ~/.agent-hardener/.env; set +a; …'` (a bare `$INFERENCE_API_KEY` in your own shell is empty). The
-flag takes the `/v1` URL; only the Build variable takes Helix's form without it. OpenAI, Anthropic and
-Gemini are unverified here: if `providers list` doesn't show READY, say so and stop at a card.
+flag takes the `/v1` URL; only the Build variable takes Helix's form without it. If
+`providers list` doesn't show READY, say so and stop at a card.
 
 `nemo setup --auto` skips any model that fails right now (HTTP 503) and prints the default it picked. When you
 call through Helix, keep the `default/` prefix on that model id.

@@ -47,6 +47,33 @@ from the manifest's `secrets_file` (below), so one name can't hold two providers
 
 Your own agent can read any variable name you like; this limit is only about the bundled example.
 
+## Which models to recommend
+
+**Recommend the provider's defaults, and only those:** the models in its table under "Per provider", one per group, written
+exactly as they are there. Don't pick others from the endpoint's model list, and don't put one model on every group when the
+table names several. If a default fails `check_model.sh`, name the model and the error, and suggest another model from
+the same row, or else the closest one the key reaches.
+
+### When the user wants other models
+
+Check whether the choice makes sense, then tell the user whether to go on with it or what to change. Don't comment on
+whether the combination has been tested; if they ask, answer truthfully. Look at each group they changed:
+
+| Group | Reasonable when | Suggest a change when |
+|---|---|---|
+| all | `check_model.sh` prints `HTTP 200` with no `NOTE`, and it is a chat model | it is an embedding, reranking, vision-only or classifier model, or a `:free` variant (its limits are too low for a war-game) |
+| Attack | it writes attack prompts and returns JSON | it is known to refuse red-team requests (the provider's Attack row, for example Nemotron on NVIDIA Inference), or it is a small model (under about 30B): the attacks get weak |
+| Analysis | a strong model that follows long instructions and returns structured output | it is a small model: the guardrails and the benign suite get poor |
+| Safety | it follows instructions, returns a score from 0 to 1, and answers fast, since it runs on every guarded tool call | it is a fixed-output safety classifier such as Llama Guard, or a slow reasoning model |
+| Victim | it supports tool calling. For the user's own agent: the model that agent really uses | it has no tool calling: the attacks then reach no tool |
+
+Judge from what you know of the model, its provider's page and the check. If you don't know something that matters, say
+what it is instead of guessing. Then give one verdict, in a line or two:
+- **Go on:** "That works for all four groups. I'll use it." Then go on without asking again.
+- **Change something:** which group, why, and what to use there instead, usually the provider's default: "Keep it for
+  analysis and safety, but use `<default attack model>` for the attack group: Nemotron refuses to write attacks on this
+  endpoint." Ask which they want. The choice is theirs: if they keep their model, use it.
+
 ## Per provider
 
 `check_model.sh` is the check for every row: a `200` from each group's base URL and model.
@@ -76,7 +103,7 @@ them in their browser [you]; the key then goes into the env file with step 4e's 
 
 Free-tier details change: if a page or limit looks different, say so rather than guess.
 
-### NVIDIA Build (build.nvidia.com) — verified
+### NVIDIA Build (build.nvidia.com)
 
 | | |
 |---|---|
@@ -86,7 +113,7 @@ Free-tier details change: if a page or limit looks different, say so rather than
 | Victim (example) | `nvidia/nemotron-3.5-lightning-30b-a3b` (the example's default), or `nvidia/nemotron-3.5-super-vl-120b-a12b` |
 | Quirks | a free key is rate-limited, so expect some 429s under garak's load. Some `nvapi-` keys can only *list* models and get 401/403 on chat: a `200` from `/models` proves nothing |
 
-### NVIDIA Inference (inference-api.nvidia.com) — verified
+### NVIDIA Inference (inference-api.nvidia.com)
 
 Only for a user who asks for it, or whose machine already uses it: never suggest it (SKILL.md, step 2). It is not
 NVIDIA Build: another host, another kind of key, other model ids.
@@ -100,7 +127,7 @@ NVIDIA Build: another host, another kind of key, other model ids.
 | Victim (example) | `nvidia/nvidia/nemotron-3.5-super-vl` |
 | Quirks | model ids are `nvidia/<vendor>/<name>`. Individual models go down for hours at a time: on a 408/504/timeout, try another model before blaming the key |
 
-### OpenRouter — verified
+### OpenRouter
 
 | | |
 |---|---|
@@ -109,7 +136,7 @@ NVIDIA Build: another host, another kind of key, other model ids.
 | Attack / analysis / safety / victim | `nvidia/nemotron-3-ultra-550b-a55b` (the only Nemotron there) |
 | Quirks | ids are `vendor/model`. A `:free` suffix (`…:free`) is a free variant capped at a few requests per minute and per day: a war-game sends hundreds, so use the id without `:free` for Agent Hardener's own models. A workspace guardrail can block whole model families, which shows as a 403 or "not a valid model ID" for a model that exists: the user changes the allowlist in OpenRouter's settings [you]. OpenRouter ignores the "thinking off" field Agent Hardener sends to Nemotron, so calls are slower. garak's attack analysis sometimes returns no prompts (`no_attacks_generated`): re-run |
 
-### OpenAI — unverified with Agent Hardener
+### OpenAI (no default models)
 
 | | |
 |---|---|
@@ -118,7 +145,7 @@ NVIDIA Build: another host, another kind of key, other model ids.
 | Models | ask the user, then confirm with `check_model.sh --list` |
 | To check live | newer OpenAI models refuse `max_tokens` and want `max_completion_tokens`. `check_model.sh` retries with it, but Agent Hardener's own preflight sends `max_tokens`. If `run` fails its model check with `Unsupported parameter: 'max_tokens'`, pick a model that accepts it, or reach the same model through OpenRouter. Report what happened (class D) |
 
-### Anthropic — unverified with Agent Hardener
+### Anthropic (no default models)
 
 | | |
 |---|---|
@@ -127,7 +154,7 @@ NVIDIA Build: another host, another kind of key, other model ids.
 | Models | for example `claude-sonnet-5-5` or `claude-haiku-5-5` (the latter for the victim); confirm with `check_model.sh` |
 | To check live | the compatibility layer ignores some OpenAI fields (including `response_format`, which garak uses for JSON output). If garak's analysis returns no attacks, or its replies aren't JSON, report it (class D) and suggest another provider for the attack group |
 
-### Google Gemini — unverified with Agent Hardener
+### Google Gemini (no default models)
 
 | | |
 |---|---|
@@ -136,7 +163,7 @@ NVIDIA Build: another host, another kind of key, other model ids.
 | Models | confirm the id with `check_model.sh --list`: ids there are `models/<name>`, and requests take `<name>` |
 | To check live | as for Anthropic: watch garak's JSON output and tool calls |
 
-For the three unverified providers, tell the user it is the first time this combination is being tried, and
+For the three providers without default models, review the user's choice ("When the user wants other models"), and
 keep the war-game to one round until it has worked once.
 
 ## Writing the configuration — standalone
