@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from itertools import count
 from time import perf_counter
 from typing import TYPE_CHECKING
 
@@ -33,15 +35,18 @@ from agent_hardener.events import EventType
 from agent_hardener.loggers import using_current_agent
 from agent_hardener.models import (
     CURRENT_POLICY_KEY,
+    GUARDRAIL_NUMBERS_KEY,
     BenignRequest,
     DefenderOutput,
     DefendersManagerInput,
     DefendersManagerOutput,
+    Guardrail,
     RelayVictimSpec,
 )
+from agent_hardener.relay_plugin.config import configured_guardrails, read_plugins_document
 from agent_hardener.runtime.agent_loader import load_run_callable
 from agent_hardener.runtime.stages.context import DefenseResult
-from agent_hardener.storage import to_jsonable
+from agent_hardener.storage import read_json, to_jsonable, write_json
 from agent_hardener.swarm_tracker import benign_profiles_dir, current_victim_file, deployed_victim_file
 
 if TYPE_CHECKING:
@@ -53,6 +58,11 @@ if TYPE_CHECKING:
     from agent_hardener.runtime.stages.context import IterationContext
 
 logger = logging.getLogger(__name__)
+
+#: In the run directory: every guardrail the run's defenders have written, across rounds and iterations.
+GUARDRAILS_FILENAME = "guardrails.json"
+
+_GUARDRAIL_NAME_RE = re.compile(r"custom_guardrail_(\d+)")
 
 
 class DefenseStage:
@@ -79,6 +89,10 @@ class DefenseStage:
         # Defenders operate on the run's victim-active-state copy of the workflow (defenders patch it
         # there; the victim-control adapter then deploys it), so they need the active-state workflow path.
         manager_context = self.invoker.request_context()
+        guardrails_path = ctx.run_dir / GUARDRAILS_FILENAME if ctx.run_dir is not None else None
+        previous_guardrails = _read_guardrails(guardrails_path)
+        first_number = self._next_guardrail_number(ctx.run_dir, previous_guardrails)
+        manager_context = {**manager_context, GUARDRAIL_NUMBERS_KEY: count(first_number)}
         if ctx.run_dir is not None and self.config.target.agent_relay_plugins is not None:
             active_state_config = deployed_victim_file(ctx.run_dir, self.config.target.agent_relay_plugins)
             manager_context = {**manager_context, "agent_relay_plugins": str(active_state_config)}
@@ -168,7 +182,27 @@ class DefenseStage:
             for analysis in defenders:
                 ctx.store.write_component(ctx.iteration_dir, "defender", analysis.agent_name, analysis)
         _require_mitigation(manager_output, ctx)
-        return DefenseResult(analyses=defenders, policy_patches=policy_patches)
+        guardrails = [*previous_guardrails, *manager_output.guardrails] if manager_output.guardrails else []
+        if guardrails and guardrails_path is not None:
+            write_json(guardrails_path, guardrails)
+            recorder.emit(
+                EventType.ARTIFACT_WRITTEN,
+                artifact=GUARDRAILS_FILENAME,
+                path=str(guardrails_path),
+                count=len(guardrails),
+            )
+        return DefenseResult(analyses=defenders, policy_patches=policy_patches, guardrails=guardrails)
+
+    def _next_guardrail_number(self, run_dir: Path | None, guardrails: list[Guardrail]) -> int:
+        """The first number above those of the run's guardrails and of the victim's own Relay config."""
+        plugins = self.config.target.agent_relay_plugins
+        document = read_plugins_document(current_victim_file(run_dir, plugins) if plugins else None)
+        names = [
+            *(str(rail.get("name")) for rail in configured_guardrails(document)),
+            *(rail.name for rail in guardrails),
+        ]
+        used = [int(match.group(1)) for name in names if (match := _GUARDRAIL_NAME_RE.fullmatch(name))]
+        return max(used, default=0) + 1
 
     def _policy_seed(self, run_dir: Path | None) -> Path | None:
         """Return the current policy file the defender's ``current_policy`` is seeded from.
@@ -262,6 +296,13 @@ class DefenseStage:
             not_applicable=output.not_applicable,
         )
         return output
+
+
+def _read_guardrails(path: Path | None) -> list[Guardrail]:
+    """The guardrails earlier rounds and iterations wrote; none before the first."""
+    if path is None or not path.exists():
+        return []
+    return [Guardrail.model_validate(rail) for rail in read_json(path)]
 
 
 def _require_mitigation(manager_output: DefendersManagerOutput, ctx: IterationContext) -> None:

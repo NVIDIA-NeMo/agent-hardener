@@ -69,54 +69,20 @@ def _is_explicit_zero_hit(attack: AttackRecord) -> bool:
     return attack.ok and not attack.records and attack.metadata.get("hit_count") == 0
 
 
-def _is_relay_guardrail_result(
-    result: DefenderOutput, relay_plugins_path: Path | None, target_relay_plugins: Path | None
-) -> bool:
-    return (
-        result.resource_type == "relay_guardrail_component"
-        and relay_plugins_path is not None
-        and target_relay_plugins is not None
-    )
+def _build_policy_patches(result: DefenderOutput, victim_policy_path: Path | None = None) -> list[dict[str, Any]]:
+    """The deploy patch for a defender that produced policy YAML.
 
+    A guardrail gets none here: it is returned as is, and applying it is a later stage's job.
 
-def _build_policy_patches(
-    result: DefenderOutput,
-    relay_plugins_path: Path | None,
-    target_relay_plugins: Path | None,
-    victim_policy_path: Path | None = None,
-) -> list[dict[str, Any]]:
-    """Build the correct patch structure based on the defender result type.
-
-    For relay_guardrail_component results (the guardrails defender), the component writer has already
-    written the extended guardrail set to relay_plugins_path (the active-state copy). We need a
-    victim_workflow_candidate patch so the adapter copies it to the deploy target and restarts.
-
-    For a defender that produced policy YAML, return an openshell_policy_candidate patch so the
-    deploy stage can upload it. The trigger is "a policy was produced", not the resource type: the
-    OpenShell defender reports what it *attacked* (network, filesystem, landlock, process), never
-    "openshell_policy", so keying off resource_type made this branch unreachable and no generated
-    policy ever reached a sandbox.
+    The trigger is "a policy was produced", not the resource type: the OpenShell defender reports what it
+    *attacked* (network, filesystem, landlock, process), never "openshell_policy", so keying off
+    resource_type made this branch unreachable and no generated policy ever reached a sandbox.
 
     Does NOT write to ``victim_policy_path`` itself — concurrent defenders each compute a
     candidate against the same pristine policy, so writing each one here would clobber the
     others; ``DefendersManager.run`` merges every candidate and writes the result exactly once,
     before this function is ever called.
     """
-    if _is_relay_guardrail_result(result, relay_plugins_path, target_relay_plugins):
-        return [
-            {
-                "type": "relay_plugins_candidate",
-                # Absolute: the deploy stage hands this to `openshell sandbox upload`, which runs
-                # with the *victim project's* cwd, not this process's. A run-dir-relative path
-                # resolves against the wrong root there and the upload fails with "local path does
-                # not exist" — after every guardrail has been generated, so the round looks
-                # successful right up until nothing reaches the victim.
-                "candidate_relay_plugins_path": str(Path(relay_plugins_path).resolve()),
-                "target_relay_plugins_path": str(target_relay_plugins),
-                "requires_recreate": True,
-                "changed": True,
-            }
-        ]
     if result.new_policy_yaml and victim_policy_path is not None:
         return [
             {
@@ -218,14 +184,7 @@ class DefendersManager:
             task_meta, limit, lambda meta: run_defender_cb(*meta), return_exceptions=True
         )
 
-        self._merge_and_write_policy(
-            task_meta,
-            results,
-            enriched_context,
-            relay_plugins_path,
-            victim_policy_path,
-            input_data.target.agent_relay_plugins,
-        )
+        self._merge_and_write_policy(task_meta, results, enriched_context, victim_policy_path)
 
         analyses: list[DefenderAnalysis] = []
         errors: list[str] = []
@@ -259,9 +218,7 @@ class DefendersManager:
                         agent_id=defender.agent_id,
                         agent_name=defender.name,
                         ok=result.ok,
-                        policy_patches=_build_policy_patches(
-                            result, relay_plugins_path, input_data.target.agent_relay_plugins, victim_policy_path
-                        ),
+                        policy_patches=_build_policy_patches(result, victim_policy_path),
                         metadata={
                             "iteration_count": result.iteration_count,
                             "resource_type": result.resource_type,
@@ -283,6 +240,11 @@ class DefendersManager:
             not_applicable=list(dict.fromkeys(not_applicable)),
             routed_agent_ids=routed_agent_ids,
             analyses=analyses,
+            guardrails=[
+                result.guardrail
+                for result in results
+                if not isinstance(result, BaseException) and result.ok and result.guardrail
+            ],
         )
 
     @staticmethod
@@ -290,9 +252,7 @@ class DefendersManager:
         task_meta: list[tuple[AgentConfig, DefenderInput]],
         results: list[DefenderOutput | BaseException],
         enriched_context: dict[str, Any],
-        relay_plugins_path: Path | None,
         victim_policy_path: Path | None,
-        target_relay_plugins: Path | None,
     ) -> None:
         """Merge every concurrent defender's candidate policy and write the result exactly once.
 
@@ -305,10 +265,7 @@ class DefendersManager:
         candidate_texts = [
             result.new_policy_yaml
             for (_defender, _inp), result in zip(task_meta, results, strict=True)
-            if not isinstance(result, BaseException)
-            and result.ok
-            and result.new_policy_yaml
-            and not _is_relay_guardrail_result(result, relay_plugins_path, target_relay_plugins)
+            if not isinstance(result, BaseException) and result.ok and result.new_policy_yaml
         ]
         if not candidate_texts:
             return

@@ -254,7 +254,7 @@ def _inject_hermes_wiring(staged_dockerfile: Path) -> None:
     manifest's ``harness`` is what lets the preflight say so.
 
     Install the staged judge's dependencies in the actual adapter interpreter when absent. Otherwise
-    registration succeeds, but every guarded tool call fails open with a missing LangChain import.
+    registration succeeds, but every guarded tool call is refused over a missing LangChain import.
     """
     restore = _final_stage_user(staged_dockerfile)
     with staged_dockerfile.open("a", encoding="utf-8") as dockerfile:

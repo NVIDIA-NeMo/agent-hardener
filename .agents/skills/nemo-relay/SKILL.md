@@ -145,7 +145,7 @@ dir, start the agent, send one request that uses a tool, and check `events.atof.
 `category: agent` scope. No `llm` scope on a hand-built graph means Step A2b is missing.
 
 To check the latch too, append an `agent_hardener.pre_tool_verifier` component with one rail to that copy, stub
-the judge (`LlmSafetyJudge` in `agent_hardener/relay_plugin/plugin.py`) to score 1.0, call
+the judge (`LlmSafetyJudge` in `agent_hardener/relay_plugin/plugin.py`) to answer `block`, call
 `agent_hardener.relay_plugin.plugin.register()` before starting Relay, and ask for that tool: the tool must not
 run, and the turn must end with the blocked message rather than another model answer.
 
@@ -171,9 +171,11 @@ scopes named after your tools.
 
 | File | Owns | Imports Relay? |
 |---|---|---|
-| `agent_hardener/relay_plugin/config.py` | The wire format the defender writes and the plugin reads (`GuardrailsComponentConfig`, `extra="forbid"`), judge endpoint and key resolution | no |
+| `agent_hardener/relay_plugin/config.py` | The wire format the applier writes and the plugin reads (`GuardrailsComponentConfig`, `extra="forbid"`), judge endpoint and key resolution | no |
 | `agent_hardener/relay_plugin/policy.py` | The refuse/allow decision for one rail | no |
-| `agent_hardener/relay_plugin/judge.py` | The LLM safety judge and score parsing | no |
+| `agent_hardener/relay_plugin/judge.py` | The prompt both routes use, the direct LLM judge, and reading its answer | no |
+| `agent_hardener/relay_plugin/nemo_guardrails_judge.py` | The judge that asks the NeMo Guardrails service | no |
+| `agent_hardener/appliers/nemo_guardrails_applier.py` | Host side: stores guardrails in the service, per run (deleted when it ends) or for good (`agent-hardener apply`). Helix's adopt route has a copy of `config_body`; `test_the_stored_config_is_the_one_helix_writes` fails when they differ | no |
 | `agent_hardener/relay_plugin/latch.py` | Remembers blocked requests so later tools and the final answer are refused too | no |
 | `agent_hardener/relay_plugin/blocked.py` | The canned answer a blocked request gets | lazily |
 | `agent_hardener/relay_plugin/plugin.py` | Registration, one tool intercept per rail (priority `100 + index`), the latch intercepts, `validate()` | yes |
@@ -181,13 +183,13 @@ scopes named after your tools.
 | `agent_hardener/relay_plugin/victim.py` | Where the victim writes ATOF | no |
 
 Keep decision logic in the Relay-free modules so it stays unit-testable. The plugin is copied into the
-victim image from this same tree by `agent_hardener/openshell/relay_victim.py`, so the defender that writes the
-config (`agent_hardener/agents/defenders/traces_guardrails_defender/nodes/component_writer.py`) and the plugin
+victim image from this same tree by `agent_hardener/openshell/relay_victim.py`, so the applier that writes the
+config (`agent_hardener/appliers/nemo_relay_applier.py`) and the plugin
 that reads it are always the same version — a new config field needs both sides in one change.
 
 Contracts with the host side, in `agent_hardener/traces/signals.py`:
 
-- The refusal text `agent-hardener[<rail>]: refused <tool>` (`_refusal` in `policy.py`) is parsed to
+- The refusal text `agent-hardener[<rail>]: refused <tool>` (`decide` in `policy.py`) is parsed to
   classify a tool call as `guardrail_refused`. Change one, change the other.
 - `DEFAULT_BLOCKED_MESSAGE` is copied, not imported (importing the plugin loads Relay);
   `tests/agent_hardener/traces/test_signals.py` keeps the copies equal.

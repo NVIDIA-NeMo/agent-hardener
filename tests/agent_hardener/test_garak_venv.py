@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 from agent_hardener import garak_venv
 from agent_hardener.cli import app
 from agent_hardener.errors import ConfigError, SetupError
+from agent_hardener.openshell.gateway import GatewayResult
 
 runner = CliRunner()
 
@@ -184,6 +185,8 @@ def test_setup_command_success(monkeypatch: pytest.MonkeyPatch) -> None:
         return Path("/x/bin/python")
 
     monkeypatch.setattr(garak_venv, "provision_garak_venv", fake_provision)
+    # The real one rewrites ~/.config/openshell/gateway.toml and restarts the machine's gateway service.
+    monkeypatch.setattr("agent_hardener.cli.setup.register_local_gateway", lambda: GatewayResult(ok=True, message="ok"))
     result = runner.invoke(app, ["setup"])
     assert result.exit_code == 0
     assert "garak ready" in result.stdout

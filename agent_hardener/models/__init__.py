@@ -16,6 +16,7 @@ from agent_hardener.models.contracts import (
     ARTIFACT_DIR_KEY,
     ATTACKER_INSTANCE_ID_KEY,
     CURRENT_POLICY_KEY,
+    GUARDRAIL_NUMBERS_KEY,
     AgentRunInput,
     AgentRunOutput,
     Artifact,
@@ -26,6 +27,7 @@ from agent_hardener.models.contracts import (
     DefenderOutput,
     DefendersManagerInput,
     DefendersManagerOutput,
+    Guardrail,
     ValidationFeedback,
     ValidatorReport,
     VictimControlResult,
@@ -44,6 +46,8 @@ from agent_hardener.models.infra import (
 )
 from agent_hardener.models.reports import RoundIterationReport, RoundReport
 from agent_hardener.models.session import (
+    EnforcementConfig,
+    NemoGuardrailsSettings,
     RunConcurrencySettings,
     RunSettings,
     SessionConfig,
@@ -55,6 +59,7 @@ __all__ = [
     "ARTIFACT_DIR_KEY",
     "ATTACKER_INSTANCE_ID_KEY",
     "CURRENT_POLICY_KEY",
+    "GUARDRAIL_NUMBERS_KEY",
     "AgentBreakerSettings",
     "AgentConfig",
     "AgentHardenerModel",
@@ -72,7 +77,10 @@ __all__ = [
     "DefenderSettings",
     "DefendersManagerInput",
     "DefendersManagerOutput",
+    "EnforcementConfig",
     "GarakSettings",
+    "Guardrail",
+    "NemoGuardrailsSettings",
     "PreloadedAttackConfig",
     "RelayVictimSpec",
     "RoundIterationReport",

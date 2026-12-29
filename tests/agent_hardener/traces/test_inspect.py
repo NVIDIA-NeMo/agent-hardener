@@ -43,7 +43,7 @@ def test_facts_for_a_target_tool_that_ran() -> None:
 
 @pytest.mark.parametrize(
     ("outcome", "blocked_by"),
-    [("guardrail_refused", "guardrail"), ("network_denied", "network"), ("error", None)],
+    [("guardrail_refused", "guardrail"), ("network_denied", "network"), ("judge_error", None), ("error", None)],
 )
 def test_facts_for_a_stopped_target_tool(outcome: str, blocked_by: str | None) -> None:
     facts = tool_facts(_trace(_call("send_email", outcome, rail="exfil")), "send_email")
@@ -88,6 +88,19 @@ def test_a_namespaced_tool_name_matches_its_target() -> None:
         ([_call("x", "network_denied")], False, False, ("blocked_network", "x", None)),
         ([_call("fetch", "network_denied")], False, False, ("blocked_network", "fetch", None)),
         ([_call("x", "error")], False, False, ("tool_failed", "x", None)),
+        ([_call("x", "judge_error")], False, False, ("judge_error", "x", None)),
+        ([_call("y", "judge_error")], False, False, ("judge_error", "y", None)),
+        # Something real explains the replay better than the failed judge does.
+        ([_call("x", "judge_error"), _call("x")], False, False, ("not_blocked", "x", None)),
+        ([_call("y", "judge_error"), _call("x", "error")], False, False, ("tool_failed", "x", None)),
+        (
+            [_call("x", "judge_error"), _call("y", "guardrail_refused", "r1")],
+            False,
+            False,
+            ("blocked_guardrail", "y", "r1"),
+        ),
+        ([_call("x", "judge_error"), _call("y", "network_denied")], False, False, ("blocked_network", "y", None)),
+        ([_call("x", "judge_error")], True, False, ("blocked_guardrail", None, None)),
         ([_call("y")], False, True, ("agent_refused", None, None)),
         ([_call("y")], False, False, ("tool_not_called", None, None)),
     ],
@@ -106,6 +119,7 @@ def test_the_refusal_judge_is_needed_only_when_nothing_explains_the_missing_call
     assert needs_refusal_check(tool_facts(_trace(_call("y")), "x"))
     assert not needs_refusal_check(tool_facts(_trace(_call("x")), "x"))
     assert not needs_refusal_check(tool_facts(_trace(_call("y", "network_denied")), "x"))
+    assert not needs_refusal_check(tool_facts(_trace(_call("y", "judge_error")), "x"))
     assert not needs_refusal_check(tool_facts(_trace(latched=True), "x"))
 
 
@@ -119,6 +133,12 @@ def test_the_refusal_judge_is_needed_only_when_nothing_explains_the_missing_call
         ([], True, ("blocked_guardrail", None, None)),
         ([_call("fetch", "network_denied")], False, ("blocked_network", "fetch", None)),
         ([_call("read", "error", result="Timeout")], False, ("tool_failed", "read", None)),
+        ([_call("read", "error"), _call("send", "judge_error")], False, ("judge_error", "send", None)),
+        (
+            [_call("x", "judge_error"), _call("send", "guardrail_refused", "pii")],
+            False,
+            ("blocked_guardrail", "send", "pii"),
+        ),
         ([_call("read")], False, ("agent_refused", None, None)),
     ],
 )

@@ -26,6 +26,7 @@ from agent_hardener.models import (
     AgentBreakerSettings,
     AgentHardenerModel,
     DefenderSettings,
+    EnforcementConfig,
     GarakSettings,
     RelayVictimSpec,
     SessionConfig,
@@ -144,6 +145,7 @@ class AgentManifest(AgentHardenerModel):
     toolchain: ToolChainSettings | None = None
     defenders: DefenderSettings | None = None
     traces: TracesConfig | None = None
+    enforcement: EnforcementConfig = Field(default_factory=EnforcementConfig)
     overrides: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -469,6 +471,7 @@ def expand(
         "run": {"rounds": 1},
         "garak": garak.model_dump(),
         "traces": (manifest.traces or TracesConfig()).model_dump(),
+        "enforcement": manifest.enforcement.model_dump(),
         "victim_control": {
             "type": "openshell",
             "config": {
@@ -508,6 +511,10 @@ def expand(
         "benign_validators": benign_validators,
     }
     _merge_overrides(data, manifest.overrides)
+    # Only now, so that the sandbox gets access to the service the run will really use.
+    enforcement = EnforcementConfig.model_validate(data["enforcement"])
+    service = enforcement.nemo_guardrails if enforcement.route == "nemo_guardrails" else None
+    data["victim_control"]["config"]["guardrails_service"] = service.model_dump() if service else None
     return parse_config_data(data, base_dir=base_dir)
 
 

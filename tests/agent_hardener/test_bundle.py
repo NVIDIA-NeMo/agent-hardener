@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import os
 import stat
+import tomllib
 from typing import TYPE_CHECKING
 
 import pytest
 
 from agent_hardener.bundle import BUNDLE_PLUGINS_DEST, write_hardened_bundle
+from agent_hardener.relay_plugin.config import GuardrailsComponentConfig
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -264,3 +266,51 @@ def test_the_readme_never_names_a_key_it_could_not_read(tmp_path: Path, plugins_
 
     assert expected in readme
     assert "INFERENCE_API_KEY" not in readme
+
+
+_SERVICE_GUARD = """
+[[components.config.guardrails]]
+name = "custom_guardrail_1"
+target_tool = "bash"
+system_instructions = "Block reading secrets."
+config_id = "team/agent-hardener-run-1-custom-guardrail-1"
+
+[components.config.guard]
+type = "nemo_guardrails"
+base_url = "http://host.docker.internal:8080"
+workspace = "team"
+model = "team/guard"
+api_key_env = "SERVICE_TOKEN"
+"""
+
+
+def test_the_readme_says_to_apply_the_guardrails_of_a_service_run_before_building(tmp_path: Path) -> None:
+    """The file also has a ``model`` table on this route, but the plugin does not use it."""
+    readme = _readme_for(
+        tmp_path, _JUDGE_COMPONENT.format(base_url='base_url = "https://judge.example.com/v1"') + _SERVICE_GUARD
+    )
+
+    assert "agent-hardener apply plugins.toml --url" in readme
+    assert "The container then needs `SERVICE_TOKEN`" in readme
+    # The run's address and configs are of no use to the deployed agent.
+    assert "host.docker.internal" not in readme
+    assert "agent-hardener-run-1" not in readme
+    assert "judge.example.com" not in readme
+    assert "AGENT_HARDENER_SAFETY_API_KEY" not in readme
+    # The service checks with its own copy of the instructions.
+    assert "Change an instruction, rebuild" not in readme
+
+
+def test_the_readme_does_not_guess_from_a_broken_service_table(tmp_path: Path) -> None:
+    broken = _JUDGE_COMPONENT.format(base_url="") + '[components.config.guard]\ntype = "nemo_guardrails"\n'
+    readme = _readme_for(tmp_path, broken)
+    assert "named by `api_key_env`" in readme
+    assert "AGENT_HARDENER_SAFETY_API_KEY" not in readme
+
+
+def test_removing_the_service_table_makes_the_plugin_ask_the_model_itself(tmp_path: Path) -> None:
+    """The README offers this as the way to deploy without a service."""
+    text = _JUDGE_COMPONENT.format(base_url="") + _SERVICE_GUARD.split("[components.config.guard]", maxsplit=1)[0]
+    config = tomllib.loads(text)["components"][0]["config"]
+    assert GuardrailsComponentConfig.model_validate(config).guard is None
+    assert "Change an instruction, rebuild" in _readme_for(tmp_path, text)

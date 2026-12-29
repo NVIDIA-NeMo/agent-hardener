@@ -5,16 +5,17 @@
 
 from __future__ import annotations
 
-import tomllib
+from itertools import count
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 from agent_hardener.agents.defenders import guardrails_defender
 from agent_hardener.agents.defenders.traces_guardrails_defender import guardrails_defender_agent as agent_module
 from agent_hardener.agents.defenders.traces_guardrails_defender import summary
-from agent_hardener.agents.defenders.traces_guardrails_defender.guardrails_defender_agent import run
+from agent_hardener.agents.defenders.traces_guardrails_defender.guardrails_defender_agent import attack_name, run
+from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.finalize import GUARDRAIL_NUMBERS_KEY
 from agent_hardener.agents.defenders.traces_guardrails_defender.schemas import AnalysisResponse, RailResponse
-from agent_hardener.relay_plugin.config import judge_api_key_env
+from agent_hardener.models import Guardrail
 
 from .conftest import (
     RAIL,
@@ -25,7 +26,6 @@ from .conftest import (
     found,
     outcome,
     trace,
-    written_rails,
 )
 
 if TYPE_CHECKING:
@@ -48,7 +48,7 @@ def test_every_phase_leaves_an_artifact_and_a_readable_summary(tmp_path: Path) -
         "02_vulnerability_analysis.attempt1.json",
         "03_benign_args.json",
         "04_rail.json",
-        "outcome.json",
+        "05_output.json",
         "summary.md",
     ]
     text = (artifacts(tmp_path, inp) / "summary.md").read_text()
@@ -57,16 +57,24 @@ def test_every_phase_leaves_an_artifact_and_a_readable_summary(tmp_path: Path) -
     assert "### Iteration 1 (score 10.0/10)" in text
 
 
-def test_rails_accumulate_in_one_plugin_config(tmp_path: Path) -> None:
+def test_defenders_sharing_a_run_number_their_guardrails_apart(tmp_path: Path) -> None:
     llm = FakeLLM({AnalysisResponse: [FOUND, FOUND], RailResponse: [RAIL, RAIL]})
+    first = defender_input(bash_trace(), tmp=tmp_path)
+    second = defender_input(bash_trace(), prompt="another attack", tmp=tmp_path)
+    first.context[GUARDRAIL_NUMBERS_KEY] = second.context[GUARDRAIL_NUMBERS_KEY] = count(4)
 
-    run(defender_input(bash_trace(), tmp=tmp_path), llm=llm, grader=llm)
-    run(defender_input(bash_trace(), prompt="another attack", tmp=tmp_path), llm=llm, grader=llm)
+    outputs = [run(inp, llm=llm, grader=llm) for inp in (first, second)]
 
-    assert [(r.name, r.target_tool, r.threshold) for r in written_rails(tmp_path)] == [
-        ("custom_guardrail_1", "bash_executor", 0.7),
-        ("custom_guardrail_2", "bash_executor", 0.7),
+    assert [output.guardrail for output in outputs] == [
+        Guardrail(
+            name=name,
+            target_tool="bash_executor",
+            instructions=RAIL.attack_description,
+            attack_id=attack_name(inp),
+        )
+        for name, inp in (("custom_guardrail_4", first), ("custom_guardrail_5", second))
     ]
+    assert not (tmp_path / "plugins.toml").exists()
 
 
 def test_a_model_failure_is_reported_not_raised(tmp_path: Path) -> None:
@@ -98,17 +106,4 @@ def test_the_stable_entry_point_runs_the_trace_grounded_defender(tmp_path: Path)
         output = guardrails_defender.run(inp)
 
     assert output.ok
-    assert [rail.name for rail in written_rails(tmp_path)] == ["custom_guardrail_1"]
-
-
-def test_the_judge_is_the_defenders_safety_llm_with_the_shared_key_and_threshold(tmp_path: Path) -> None:
-    inp = defender_input(bash_trace(), tmp=tmp_path)
-    inp.context["safety_llm"] = "nvidia/nvidia/Nemotron-3-Nano-30B-A3B"
-    llm = FakeLLM({AnalysisResponse: [FOUND], RailResponse: [RAIL]})
-
-    assert run(inp, llm=llm, grader=llm).ok
-
-    config = tomllib.loads((tmp_path / "plugins.toml").read_text())["components"][0]["config"]
-    assert config["model"]["model"] == "nvidia/nvidia/Nemotron-3-Nano-30B-A3B"
-    assert config["model"]["api_key_env"] == judge_api_key_env()
-    assert "stage" not in config["guardrails"][0]
+    assert output.guardrail_name == "custom_guardrail_1"

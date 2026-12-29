@@ -229,6 +229,7 @@ def test_benign_suite_preflight_runs_before_infrastructure() -> None:
     mission._bring_up_victim = bring_up_victim
     mission._harden = harden
     mission._teardown = teardown
+    mission._delete_service_configs = lambda: None
 
     with pytest.raises(BenignSuiteError, match="missing suite"):
         mission.run()
@@ -760,6 +761,7 @@ def test_a_stopped_run_still_reports_the_rounds_it_finished(monkeypatch: pytest.
     mission = Mission.__new__(Mission)
     mission.ctx = SimpleNamespace(session_config=None, rounds=3, mission_id="m")
     mission._run_id = "r"
+    mission._original_applied = False
     mission._openshell_uploader = mission._relay_uploader = mission._verify_tool_path = mission._sync_atof = None
     mission._build_trace_provider = lambda: None
     written: list[object] = []

@@ -18,6 +18,7 @@ sent to the provider, so the turn ends there.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import inspect
 import logging
@@ -28,9 +29,10 @@ import nemo_relay
 from pydantic import ValidationError
 
 from .blocked import blocked_response, blocked_stream_chunks
-from .config import PLUGIN_KIND, Guardrail, GuardrailsComponentConfig
+from .config import PLUGIN_KIND, GuardrailsComponentConfig, PluginGuardrail
 from .judge import LlmSafetyJudge
 from .latch import BlockedRequests
+from .nemo_guardrails_judge import NemoGuardrailsJudge
 from .policy import SafetyJudge, decide
 
 logger = logging.getLogger("agent_hardener.relay_plugin")
@@ -88,7 +90,7 @@ class AgentHardenerGuardrailPlugin:
         """Install one execution intercept per configured rail."""
         _require_context_intercepts()
         config = GuardrailsComponentConfig.model_validate(plugin_config)
-        judge = LlmSafetyJudge(config.model)
+        judge = NemoGuardrailsJudge(config.guard) if config.guard else LlmSafetyJudge(config.model)
         for index, rail in enumerate(config.guardrails):
             # Lower priority runs first; keep the defender's authoring order so a report reading
             # "custom_guardrail_1 refused this" matches what actually ran first.
@@ -140,7 +142,7 @@ def _register_latch(context: PluginContext, blocked_message: str) -> None:
     context.register_llm_stream_execution_intercept(_LATCH_NAME, _LATCH_PRIORITY, _latched_llm_stream(blocked_message))
 
 
-def _intercept(rail: Guardrail, judge: SafetyJudge, blocked_message: str) -> Callable[..., Any]:
+def _intercept(rail: PluginGuardrail, judge: SafetyJudge, blocked_message: str) -> Callable[..., Any]:
     """Wrap one tool call, refusing it by *returning* the refusal.
 
     An execution intercept rather than a conditional-execution guardrail. A conditional-execution
@@ -160,15 +162,20 @@ def _intercept(rail: Guardrail, judge: SafetyJudge, blocked_message: str) -> Cal
     """
 
     async def intercept(context: nemo_relay.ToolExecutionContext, next_call: Any) -> Any:
-        decision = decide(rail, context.tool_name, context.args, judge)
+        # In a thread: the judge waits for a model, and on the event loop that would freeze every request of the victim.
+        decision = await asyncio.to_thread(decide, rail, context.tool_name, context.args, judge)
         if decision.judge_error:
             _record_judge_error(rail.name, context.tool_name, context.tool_call_id, decision.judge_error)
-        if decision.refuse:
+        if decision.verdict == "block":  # not on unknown: a failed judge refuses this call, not the whole request
             _latch(blocked_message)
+        if decision.verdict != "allow":
             return nemo_relay.ToolExecutionInterceptOutcome(
                 _refusal_payload(decision.reason, context.tool_name, context.tool_call_id)
             )
-        return _forward(await next_call(context.args))
+        if _LATCH_DISABLED:
+            return _forward(await next_call(context.args))
+        # Asked again: a parallel call of this request may have been refused while this one was judged.
+        return await _latched_tool(blocked_message)(context, next_call)
 
     return intercept
 
@@ -236,11 +243,7 @@ def _record_latch() -> None:
 
 
 def _record_judge_error(rail: str, tool_name: str, tool_call_id: str | None, error: str) -> None:
-    """Mark a call the judge could not score, so a run report can tell it from one scored benign.
-
-    The policy fails open, so without this the call reads in the transcript exactly like one the
-    judge looked at and passed.
-    """
+    """Mark a call the judge could not check, so a run report can tell a failed judge from a stopped attack."""
     try:
         nemo_relay.scope.event(
             "agent_hardener.judge_error",

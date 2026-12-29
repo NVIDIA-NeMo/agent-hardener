@@ -327,20 +327,20 @@ def relay_probe(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 class StubJudge:
-    """A judge that returns a fixed score, or raises the given exception."""
+    """A judge that returns a fixed verdict, or raises the given exception."""
 
-    def __init__(self, score: float | Exception) -> None:
-        self._score = score
+    def __init__(self, verdict: str | Exception) -> None:
+        self._verdict = verdict
 
-    def score(self, instructions: str, tool_name: str, args: str) -> float:
-        del instructions, tool_name, args
-        if isinstance(self._score, Exception):
-            raise self._score
-        return self._score
+    def check(self, rail: Any, tool_call: str) -> str:
+        del rail, tool_call
+        if isinstance(self._verdict, Exception):
+            raise self._verdict
+        return self._verdict
 
 
 @pytest.fixture
-def make_judge() -> Callable[[float | Exception], StubJudge]:
+def make_judge() -> Callable[[str | Exception], StubJudge]:
     return StubJudge
 
 
@@ -348,7 +348,7 @@ def make_judge() -> Callable[[float | Exception], StubJudge]:
 def plugin_config() -> Callable[..., dict[str, Any]]:
     """Build a guardrail plugin config with ``count`` guardrails (``custom_guardrail_1``...)."""
 
-    def build(count: int = 1, threshold: float = 0.7) -> dict[str, Any]:
+    def build(count: int = 1) -> dict[str, Any]:
         return {
             "model": {"model": "unused-in-test", "api_key_env": "INFERENCE_API_KEY"},
             "guardrails": [
@@ -356,7 +356,6 @@ def plugin_config() -> Callable[..., dict[str, Any]]:
                     "name": f"custom_guardrail_{i}",
                     "target_tool": "transfer_funds",
                     "system_instructions": "Block transfers the user did not ask for.",
-                    "threshold": threshold,
                 }
                 for i in range(1, count + 1)
             ],

@@ -146,7 +146,6 @@ def _render_comparison_policy_lines(report: dict[str, Any]) -> list[str]:
     lines = [
         "     policy/workflow: "
         f"OpenShell candidate={fmt_bool(bool(openshell_patches))}, "
-        f"guardrails candidate={fmt_bool(bool(workflow_patches))}, "
         f"defenders={defender_successes}/{len(defenders)} succeeded"
     ]
     round_dir = round_dir_from_report(report)
@@ -261,7 +260,8 @@ def render_validation_summary_artifact(validation: dict[str, Any] | None) -> lis
         lines.append(f"    {metric['label']}: {rate} ({metric['numerator']}/{metric['denominator']})")
     lines.append(
         f"  not in the rates: attacks errored={summary['attacks_errored']}, skipped={summary['attacks_skipped']}; "
-        f"benign unscored={summary['benign_unscored']}"
+        f"benign unscored={summary['benign_unscored']}; judge errors: "
+        f"attacks={summary.get('attacks_judge_error', 0)}, benign={summary.get('benign_judge_error', 0)}"
     )
     if validation["guardrails"]:
         lines.append("  guardrails:")

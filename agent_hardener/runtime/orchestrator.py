@@ -30,6 +30,7 @@ from agent_hardener.runtime.round_store import RoundStore
 from agent_hardener.runtime.run_recorder import RunRecorder
 from agent_hardener.runtime.stages import (
     AgentInvoker,
+    ApplyStage,
     AttackStage,
     DefenseStage,
     DeployStage,
@@ -71,6 +72,7 @@ class Orchestrator:
         verify_tool_path: Callable[[list[AttackRecord] | None], None] | None = None,
         sync_atof: Callable[[], None] | None = None,
         trace_provider: TraceProvider | None = None,
+        keep_active_plugins: bool = False,
         replay_attacks: Callable[..., Awaitable[list[RecordedAttackTrace]]] = replay_attacks_for_traces,
     ) -> None:
         self.config = config
@@ -83,6 +85,8 @@ class Orchestrator:
         self.verify_tool_path = verify_tool_path
         self.sync_atof = sync_atof
         self._tool_path_verified = False
+        # The runner already wrote the run's plugins.toml, and the victim runs from it: do not seed over it.
+        self.keep_active_plugins = keep_active_plugins
         self.round_id_factory = round_id_factory
         self.mission_id_factory = mission_id_factory
 
@@ -97,6 +101,7 @@ class Orchestrator:
         self.attack_stage = AttackStage(config, invoker)
         self.extraction = ExtractionStage(config, trace_provider, replay_attacks, self._verify_tool_path_once)
         self.defense = DefenseStage(config, invoker, defenders_manager)
+        self.apply = ApplyStage(config)
         self.deploy = DeployStage(config, openshell, nat)
         self.victim_stage = VictimStage(config, invoker)
         self.validation_stage = ValidationStage(config, invoker)
@@ -139,7 +144,8 @@ class Orchestrator:
         starting_round = storage.round_number or 1
         if starting_round == 1:
             write_init_files(run_dir, storage.victim_policy_path, storage.victim_relay_plugins_path)
-            update_victim_active_state(run_dir, storage.victim_policy_path, storage.victim_relay_plugins_path)
+            plugins = None if self.keep_active_plugins else storage.victim_relay_plugins_path
+            update_victim_active_state(run_dir, storage.victim_policy_path, plugins)
         return run_dir, starting_round
 
     async def run_round(
@@ -207,7 +213,7 @@ class Orchestrator:
         attacks: list[AttackRecord],
         run_dir: Path | None,
     ) -> tuple[list[RoundIterationReport], bool]:
-        """Run defend → deploy → victim → validate iterations until success or the retry limit.
+        """Run defend → apply → deploy → victim → validate iterations until success or the retry limit.
 
         One iteration unless ``run.retries_enabled`` (the feature flag) is on; see :class:`RunSettings`.
         """
@@ -240,8 +246,8 @@ class Orchestrator:
         return iterations, False
 
     async def _run_iteration(self, ctx: IterationContext) -> RoundIterationReport:
-        """Run one attempt of the defend → deploy → victim → validate pipeline."""
-        defense = await self.defense.run(ctx)
+        """Run one attempt of the defend → apply → deploy → victim → validate pipeline."""
+        defense = await self.apply.run(ctx, await self.defense.run(ctx))
         victim_control = await self.deploy.run(ctx, defense)
         victim = await self.victim_stage.run(ctx, defense)
         validators = await self.validation_stage.run(ctx, defense, victim)

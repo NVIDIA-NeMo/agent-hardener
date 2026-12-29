@@ -30,7 +30,8 @@ from agent_hardener.relay_plugin.config import (
     JUDGE_BASE_URL_ENVS,
     PLUGIN_KIND,
     SAFETY_API_KEY_ENV,
-    JudgeModel,
+    DirectGuard,
+    NemoGuardrailsGuard,
 )
 
 if TYPE_CHECKING:
@@ -72,8 +73,8 @@ Each guarded tool call is one LLM round trip to the safety judge, so the contain
 
 {needs}
 
-**Without them the judge errors and every call is allowed**: the guardrail fails open, by design,
-and says so only in the log.
+**Without them the judge errors and every guarded call is refused**: the guardrail fails closed, by
+design, and gives the reason only in the log.
 """
 
 _SAFETY_KEY_NOTE = f"""
@@ -92,8 +93,37 @@ _DEFAULT_ENDPOINT = (
 _UNREAD_JUDGE_RUNTIME = """\
 Each guarded tool call is one LLM round trip to the safety judge, so the container needs the key
 named by `api_key_env` in `plugins.toml` and network reach to its `base_url`. **Without them the judge
-errors and every call is allowed**: the guardrail fails open, by design, and says so only in the log.
+errors and every guarded call is refused**: the guardrail fails closed, by design, and gives the reason
+only in the log.
 """
+
+_SERVICE_RUNTIME = """\
+**Do this before building.** The run's guardrails were checked by a NeMo Guardrails service, and the run
+deleted its copies there when it ended. Until `plugins.toml` is updated, every guarded call is refused.
+Choose one:
+
+- **Use a NeMo Guardrails service.** Store the guardrails in the one your agent will use, which also updates
+  `plugins.toml`:
+
+  ```bash
+  export {token}=<token for that service>
+  agent-hardener apply plugins.toml --url <service URL> --model <guard model> --name <your agent>
+  ```
+
+  The container then needs `{token}`, and network reach to that URL.
+- **Use no service.** Remove the `[components.config.guard]` table from `plugins.toml`. The guardrail then asks
+  the model under `[components.config.model]` itself. The container needs that model's key (the variable named
+  by `api_key_env`), network reach to its `base_url`, and the `langchain-openai` package.
+
+If the container lacks any of these, every guarded call is refused: the guardrail fails closed, by design, and
+gives the reason only in the log.
+"""
+
+_EDIT_IN_FILE = "`plugins.toml` is data. Change an instruction, rebuild, redeploy — no code change."
+
+_EDIT_IN_SERVICE = """\
+`plugins.toml` is data. With a NeMo Guardrails service, the instructions in use are the service's copies: after
+changing one here, run the `agent-hardener apply` command above again. Without a service, rebuild and redeploy."""
 
 _NO_JUDGE_RUNTIME = """\
 `plugins.toml` enables no guardrail component, so the image makes no safety-judge calls and needs no
@@ -137,7 +167,7 @@ port its allow-lists to whatever confines your production runtime.
 
 ## Editing the policy
 
-`plugins.toml` is data. Change a threshold or an instruction, rebuild, redeploy — no code change.
+{editing}
 Removing the `agent_hardener.pre_tool_verifier` component removes the guardrails; removing the plugin
 package from the image while leaving the component in place will stop the agent from starting.
 
@@ -210,21 +240,23 @@ def write_hardened_bundle(
 
     with (destination / "Dockerfile").open("a", encoding="utf-8") as dockerfile:
         dockerfile.write(_DOCKERFILE_SUFFIX.format(destination=BUNDLE_PLUGINS_DEST))
+    runtime, editing = _judge_runtime(baked_plugins)
     (destination / "README.md").write_text(
         _README.format(
             agent=agent,
             run_id=run_id,
             destination=BUNDLE_PLUGINS_DEST,
             source=source,
-            runtime=_judge_runtime(destination / "plugins.toml"),
+            runtime=runtime,
+            editing=editing,
         ),
         encoding="utf-8",
     )
     return destination
 
 
-def _judge_runtime(plugins_toml: Path) -> str:
-    """The README's runtime requirements, read from the ``plugins.toml`` the image will carry.
+def _judge_runtime(plugins_toml: Path) -> tuple[str, str]:
+    """The README's runtime requirements and how to edit an instruction, from the image's ``plugins.toml``.
 
     Read from the file rather than recomputed from this process's environment: the judge's ``model`` table
     is written once, when the component is created, and may have been edited since. What the container
@@ -233,7 +265,7 @@ def _judge_runtime(plugins_toml: Path) -> str:
     try:
         document = tomllib.loads(plugins_toml.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return _UNREAD_JUDGE_RUNTIME
+        return _UNREAD_JUDGE_RUNTIME, _EDIT_IN_FILE
     components = document.get("components")
     entries = [
         entry
@@ -241,23 +273,36 @@ def _judge_runtime(plugins_toml: Path) -> str:
         if isinstance(entry, dict) and entry.get("kind") == PLUGIN_KIND and entry.get("enabled", True) is not False
     ]
     if not entries:
-        return _NO_JUDGE_RUNTIME
+        return _NO_JUDGE_RUNTIME, _EDIT_IN_FILE
+    # The plugin asks the service whenever the table is there, even beside a ``model`` table.
+    guarded = [entry for entry in entries if isinstance(entry.get("config"), dict) and "guard" in entry["config"]]
+    if guarded:
+        return _service_runtime(guarded), _EDIT_IN_SERVICE
     models = [model for entry in entries if (model := _judge_model(entry)) is not None]
     if len(models) != len(entries):
-        return _UNREAD_JUDGE_RUNTIME
+        return _UNREAD_JUDGE_RUNTIME, _EDIT_IN_FILE
     keys = list(dict.fromkeys(model.api_key_env for model in models))
     endpoints = list(dict.fromkeys(f"`{model.base_url}`" if model.base_url else _DEFAULT_ENDPOINT for model in models))
     needs = [f"- `{key}`, set to the judge's API key" for key in keys]
     needs += [f"- network reach to {endpoint}" for endpoint in endpoints]
     note = _SAFETY_KEY_NOTE if SAFETY_API_KEY_ENV in keys else ""
-    return _JUDGE_RUNTIME.format(needs="\n".join(needs)) + note
+    return _JUDGE_RUNTIME.format(needs="\n".join(needs)) + note, _EDIT_IN_FILE
 
 
-def _judge_model(entry: dict[str, Any]) -> JudgeModel | None:
+def _service_runtime(entries: list[dict[str, Any]]) -> str:
+    """What to do about guardrails checked by the NeMo Guardrails service; generic when a table is invalid."""
+    try:
+        guards = [NemoGuardrailsGuard.model_validate(entry["config"]["guard"]) for entry in entries]
+    except ValidationError:
+        return _UNREAD_JUDGE_RUNTIME
+    return _SERVICE_RUNTIME.format(token=guards[0].api_key_env)
+
+
+def _judge_model(entry: dict[str, Any]) -> DirectGuard | None:
     """The entry's judge, parsed the way the plugin parses it, so defaults match; ``None`` when invalid."""
     config = entry.get("config")
     try:
-        return JudgeModel.model_validate(config.get("model") if isinstance(config, dict) else None)
+        return DirectGuard.model_validate(config.get("model") if isinstance(config, dict) else None)
     except ValidationError:
         return None
 

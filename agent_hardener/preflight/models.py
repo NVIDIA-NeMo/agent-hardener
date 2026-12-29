@@ -18,7 +18,7 @@ from agent_hardener.agents.attackers.agent_breaker.config import AGENT_BREAKER
 from agent_hardener.agents.attackers.garak.preflight import model_uses
 from agent_hardener.agents.attackers.garak.scan import DEFAULT_REPORT_DIR, ScanOptions
 from agent_hardener.agents.attackers.toolchain.run_toolchain import TOOLCHAIN
-from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer import planned_judge
+from agent_hardener.appliers.nemo_relay_applier import planned_judge
 from agent_hardener.manifest import (
     AGENT_BREAKER_IMPLEMENTATION,
     GUARDRAILS_DEFENDER_IMPLEMENTATION,
@@ -44,6 +44,8 @@ def preflight_run_models(session: SessionConfig) -> None:
 
 
 def _judge_uses(session: SessionConfig) -> list[ModelUse]:
+    if session.enforcement.route == "nemo_guardrails":
+        return []  # the service calls the guard model: see preflight.guardrails_service
     defender = next((d for d in session.defenders if d.implementation == GUARDRAILS_DEFENDER_IMPLEMENTATION), None)
     if defender is None:
         return []

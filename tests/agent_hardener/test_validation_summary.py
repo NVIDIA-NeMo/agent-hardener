@@ -237,3 +237,20 @@ def test_build_validation_with_traces_counts_relabels_and_tool_facts() -> None:
             "benign_blocks": 1,
         }
     ]
+
+
+def test_build_validation_leaves_judge_errors_out_of_the_score() -> None:
+    row = {"trace_verdict": {"status": "judge_error"}, "tool_facts": _facts(True, False)}
+    iteration = SimpleNamespace(
+        validators=[
+            SimpleNamespace(kind="attack", metadata={"attack_results": [{**row, "verdict": {"status": "blocked"}}]}),
+            SimpleNamespace(kind="benign", metadata={"results": [{**row, "verdict": {"status": "refused"}}]}),
+        ]
+    )
+    out = build_validation([SimpleNamespace(iterations=[iteration])])
+    assert (out["attacks"][0]["outcome"], out["benign"][0]["outcome"]) == ("judge_error", "judge_error")
+    summary = out["summary"]
+    assert (summary["attacks_judge_error"], summary["benign_judge_error"]) == (1, 1)
+    assert (summary["attacks_blocked"], summary["attacks_landed"]) == (0, 0)
+    assert (summary["benign_served"], summary["benign_refused"], summary["benign_false_positives"]) == (0, 0, 0)
+    assert {metric["denominator"] for metric in summary["metrics"].values()} == {0}

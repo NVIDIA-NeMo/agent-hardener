@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from pathlib import Path
@@ -22,10 +23,11 @@ from agent_hardener.cli._app import (
 )
 from agent_hardener.cli._errors import cli_error_boundary
 from agent_hardener.display.console import emit, failure_excerpt, ok, status_factory, warn
-from agent_hardener.errors import SandboxProvisioningError, VictimBuildError
+from agent_hardener.errors import ConfigError, SandboxProvisioningError, VictimBuildError
 from agent_hardener.openshell._forward import port_in_use_error
 
 if TYPE_CHECKING:
+    from agent_hardener.models import SessionConfig
     from agent_hardener.openshell.config import OpenShellCommandResult
 
 logger = logging.getLogger(__name__)
@@ -63,21 +65,47 @@ def _report(
     raise typer.Exit(0)
 
 
-def _simple_lifecycle(config: Path, verb: str) -> None:
+def _simple_lifecycle(config: Path, verb: str, run_id: str | None = None) -> None:
     """Run a no-build lifecycle verb (``down``/``status``) against the configured sandbox."""
     from agent_hardener.config import load_config
     from agent_hardener.openshell.lifecycle import OpenShellLifecycle
     from agent_hardener.tools.openshell import openshell_config
 
     with cli_error_boundary():
-        sandbox_config = openshell_config(load_config(str(config)).victim_control)
+        session = load_config(str(config))
+        sandbox_config = openshell_config(session.victim_control)
         lifecycle = OpenShellLifecycle(sandbox_config)
         if verb == "status":
             _report(lifecycle.status(), done=None, show_output=True)
         started = time.monotonic()
         with status_factory(f"Tearing down sandbox {sandbox_config.sandbox}"):
             result = lifecycle.down()
+        if result.ok and run_id is not None:
+            _delete_run_guardrails(session, run_id)
         _report(result, done=f"Sandbox {sandbox_config.sandbox} torn down", elapsed=time.monotonic() - started)
+
+
+def _delete_run_guardrails(session: SessionConfig, run_id: str) -> None:
+    """Delete what a run left in the NeMo Guardrails service: it ran with ``--no-cleanup``, or was killed."""
+    from agent_hardener.appliers.nemo_guardrails_applier import INVENTORY_FILENAME, delete_run_configs
+    from agent_hardener.swarm_tracker import run_logs_root
+
+    run_dir = run_logs_root(session.storage.root_dir) / run_id
+    if not run_dir.is_dir():
+        raise ConfigError(f"There is no run {run_id}: {run_dir} does not exist.", remediation="Check the run id.")
+    inventory = run_dir / INVENTORY_FILENAME
+    if not inventory.exists():
+        return
+    service = session.enforcement.nemo_guardrails
+    if service is None:
+        raise ConfigError(
+            f"Run {run_id} stored guardrails in a NeMo Guardrails service, but the configuration names none.",
+            remediation="Set the route and the service as they were for the run, then retry.",
+        )
+    deleted, left = asyncio.run(delete_run_configs(service, inventory))
+    ok(f"Deleted {deleted} guardrail(s) of the run from the service")
+    if left:
+        warn(f"Still in the NeMo Guardrails service: {', '.join(left)}", markup=False)
 
 
 @app.command()
@@ -116,9 +144,18 @@ def up(
 
 
 @app.command()
-def down(config: Path = typer.Option(DEFAULT_MANIFEST, "--config", "-c")) -> None:
+def down(
+    config: Path = typer.Option(DEFAULT_MANIFEST, "--config", "-c"),
+    run: str | None = typer.Option(
+        None, "--run", help="Also delete the guardrails this run id left in the NeMo Guardrails service."
+    ),
+    env_file: Path | None = ENV_FILE_OPTION,
+) -> None:
     """Tear down the OpenShell sandbox."""
-    _simple_lifecycle(config, "down")
+    if run is not None or env_file is not None:  # the service's address and token may be there
+        with cli_error_boundary():
+            load_cli_env_file(env_file)
+    _simple_lifecycle(config, "down", run)
 
 
 @app.command()

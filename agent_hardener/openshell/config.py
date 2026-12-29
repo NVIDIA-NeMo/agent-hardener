@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from agent_hardener.models import RelayVictimSpec
+    from agent_hardener.models import NemoGuardrailsSettings, RelayVictimSpec
 
 
 class CommandRunner(Protocol):
@@ -112,11 +112,16 @@ class OpenShellConfig:
     command_timeout_s: float = DEFAULT_COMMAND_TIMEOUT_S
     cwd: Path | None = None
     relay_victim: RelayVictimSpec | None = None
+    # Set when the NeMo Guardrails service judges the guardrails: the plugin in the sandbox calls it.
+    guardrails_service: NemoGuardrailsSettings | None = None
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any]) -> OpenShellConfig:
         """Build config from a YAML-friendly mapping."""
-        from agent_hardener.models import RelayVictimSpec  # noqa: PLC0415 - avoid import cycle at module load.
+        from agent_hardener.models import (  # noqa: PLC0415 - avoid import cycle at module load.
+            NemoGuardrailsSettings,
+            RelayVictimSpec,
+        )
 
         policy_path = Path(str(data["policy_path"]))
         build_context = Path(str(data["build_context"])) if data.get("build_context") else None
@@ -124,6 +129,7 @@ class OpenShellConfig:
         uploads_value = data.get("uploads") or []
         uploads = [uploads_value] if isinstance(uploads_value, str) else list(uploads_value)
         relay_victim = RelayVictimSpec.model_validate(data["relay_victim"]) if data.get("relay_victim") else None
+        service = data.get("guardrails_service")
         return cls(
             gateway=str(data.get("gateway", "auto-defender")),
             sandbox=str(data.get("sandbox", "agents-lab-managed")),
@@ -148,6 +154,7 @@ class OpenShellConfig:
             command_timeout_s=float(data.get("command_timeout_s", DEFAULT_COMMAND_TIMEOUT_S)),
             cwd=cwd,
             relay_victim=relay_victim,
+            guardrails_service=NemoGuardrailsSettings.model_validate(service) if service else None,
         )
 
 

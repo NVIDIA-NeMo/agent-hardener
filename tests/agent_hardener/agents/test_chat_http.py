@@ -110,3 +110,22 @@ def test_a_server_error_whose_body_fails_to_read_is_closed_and_not_retried(post:
 
     assert body.closed
     assert len(victim.bodies) == 1
+
+
+def test_a_connection_the_victim_is_closing_does_not_lose_the_next_request() -> None:
+    """A crashed turn ends its connection, and behind a port forward the client only notices on the next request."""
+
+    async def serve_one_request(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")
+        await writer.drain()
+        await reader.read(1)
+        writer.close()
+
+    async def send_twice() -> list[int]:
+        server = await asyncio.start_server(serve_one_request, "127.0.0.1", 0)
+        url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/chat/completions"
+        async with server, chat_http.victim_client(timeout=5) as client:
+            return [(await client.post(url)).status_code for _ in range(2)]
+
+    assert asyncio.run(send_twice()) == [500, 500]

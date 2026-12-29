@@ -158,8 +158,8 @@ agent-eval repo.
   is not written at all that round — a single bad defender silently cancels the others.
 - **Candidates are computed against the same snapshot.** Never write `victim_policy_path` yourself;
   return the YAML and let the manager merge.
-- **Guardrail defenders share one file.** The traces guardrails defender serialises writes with a lock
-  in `nodes/component_writer.py`; any defender that appends to `relay_plugins_path` needs the same.
+- **Guardrail defenders write no file.** Return a `Guardrail` in `DefenderOutput.guardrail`; the apply stage
+  (`agent_hardener/runtime/stages/apply.py`) writes them all to where the victim enforces them.
 - **No trace, no guardrail.** The traces guardrails defender returns `ok=False` for any hit without an
   `attack_trace`. A replay must load traces (`--with-traces`), and the victim must run under Relay.
 - **The timeout discards work.** A defender past `timeout_seconds` (default 900s, manifest

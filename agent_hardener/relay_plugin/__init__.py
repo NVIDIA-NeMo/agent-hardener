@@ -4,8 +4,8 @@
 """The NeMo Relay plugin that enforces Agent Hardener's guardrails inside the victim.
 
 The guardrails defender writes configuration (:mod:`agent_hardener.relay_plugin.config`); this package
-reads it at runtime, in the victim's own process, and refuses a tool call whose request a safety
-judge scores over the guardrail's threshold.
+reads it at runtime, in the victim's own process, and refuses a tool call that a safety judge
+says is the attack a guardrail describes.
 
 **The victim writes no Agent Hardener code.** Its only obligation is to attach Relay's own
 ``NemoRelayMiddleware``; :mod:`agent_hardener.relay_plugin.autopatch` installs the rest from a

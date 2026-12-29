@@ -14,8 +14,9 @@ from ..schemas import CandidateCall
 from ..state import DefenderState  # noqa: TC001 - LangGraph reads node annotations at runtime
 
 #: Tool-call outcomes the analyzer may choose from: every call the attack drove the agent to make.
-#: A call a guardrail already refused is left out: it is guarded.
-ATTEMPTED_OUTCOMES = ("ok", "error", "network_denied")
+#: A call a guardrail already refused is left out: it is guarded. One whose judge failed is not: no
+#: guardrail recognised it.
+ATTEMPTED_OUTCOMES = ("ok", "error", "network_denied", "judge_error")
 
 #: Per-payload clip for the rendered trace. Wider than ``render_trace``'s default: the arguments are
 #: the evidence the analyzer has to point at.

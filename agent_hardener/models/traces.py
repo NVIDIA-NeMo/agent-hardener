@@ -18,7 +18,8 @@ from pydantic import Field, model_validator
 from agent_hardener.models.base import AgentHardenerModel
 
 #: Why a tool call did (or did not) complete. ``ok`` is the only success; the rest say who stopped it.
-ToolOutcome = Literal["ok", "error", "guardrail_refused", "network_denied"]
+#: ``judge_error``: a guardrail refused the call only because its judge gave no verdict.
+ToolOutcome = Literal["ok", "error", "guardrail_refused", "network_denied", "judge_error"]
 
 
 class LlmCall(AgentHardenerModel):
@@ -65,7 +66,7 @@ class AgentTrace(AgentHardenerModel):
     ended_at: datetime
     steps: list[TraceStep] = Field(default_factory=list)
     guardrail_latched: bool = False
-    #: The tool of each call a guardrail's judge could not score, which the guardrail then allowed.
+    #: The tool of each call a guardrail's judge could not check, which the guardrail then refused.
     judge_error_tools: list[str] = Field(default_factory=list)
 
     @property
