@@ -53,8 +53,8 @@ counts when it succeeded or ended in `validation_failed`.
 ## First time: the questionnaire, setup, then the war-game
 
 **No run that counts?** Show the preflight result in a few lines, then load the `agent-hardener-setup` skill and open
-its questionnaire (its step 2) with your question tool (AskUserQuestion in Claude Code). Never write these questions
-out as a list in the chat. The slides, in order:
+its questionnaire (its step 2) with your question tool (`AskUserQuestion` in Claude Code, `AskQuestion` in Cursor,
+`request_user_input` in Codex). Write the questions out as a list in the chat only when the session has no such tool. The slides, in order:
 
 1. **Agent:** the bundled LangGraph example (recommended), or the user's own agent.
 2. **Model endpoint:** NVIDIA Build with a free key (recommended), the key already on the machine, or another provider.

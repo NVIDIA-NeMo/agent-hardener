@@ -130,10 +130,18 @@ containers; WSL2; and a remote Docker context. The minimums:
 
 ## 2. Interview
 
-**Use your question tool** (AskUserQuestion in Claude Code), so the user clicks through slides instead of typing answers.
-Never write the questions out in the chat when you have such a tool; without one, use a short numbered list. One call
-holds up to four questions with two to four options each, and adds "Other" by itself. Put the recommended option
-first, with "(Recommended)" in its label. Leave out a slide the request or the probe already answered, but keep the
+**Use your question tool**, so the user clicks through slides instead of typing answers. Never write the questions out in
+the chat when you have such a tool.
+
+| Agent | Tool | One call holds |
+|---|---|---|
+| Claude Code | `AskUserQuestion` | up to 4 questions, 2 to 4 options each; "Other" is added for you |
+| Codex | `request_user_input`, when the session has it (normally only in Plan mode) | up to 3 questions, 2 or 3 options each; "Other" is added for you |
+| Cursor | `AskQuestion` | the slides below; add an "Other" option if the tool doesn't |
+
+Slides that don't fit in one call go into the next, in the same order. With no question tool in the session, ask the same
+questions in one short numbered list: same order, same options, the recommended one marked. Don't ask the user to switch
+modes for it. Put the recommended option first, with "(Recommended)" in its label. Leave out a slide the request or the probe already answered, but keep the
 order:
 
 1. **Agent** (header `Agent`): "Which agent should the first war-game run on?"
