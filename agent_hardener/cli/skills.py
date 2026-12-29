@@ -13,7 +13,7 @@ import typer
 from agent_hardener.cli._app import app
 from agent_hardener.display.console import info, ok
 
-skills_app = typer.Typer(help="Install the Agent Hardener skill for coding agents.", no_args_is_help=True)
+skills_app = typer.Typer(help="Install the Agent Hardener skills for coding agents.", no_args_is_help=True)
 app.add_typer(skills_app, name="skills")
 
 
@@ -36,12 +36,12 @@ def install(
     project_dir: Path = typer.Option(Path(), "--project-dir", help="Project to install into (default: current dir)."),
     force: bool = typer.Option(False, "--force", "-f", help="Replace an existing copy (e.g. after upgrading)."),
 ) -> None:
-    """Copy the Agent Hardener skill into the project, so a coding agent knows how to run and read it."""
-    from agent_hardener.skills import install_skill
+    """Copy the Agent Hardener skills into the project: setting a machine up, and running and reading a war-game."""
+    from agent_hardener.skills import install_skills
 
     for name in dict.fromkeys(t.value for t in target):
-        skill_dir, written = install_skill(project_dir, target=name, force=force)
-        if written:
-            ok(f"Installed the agent skill in {skill_dir.resolve()}")
-        else:
-            info(f"Kept the existing skill in {skill_dir.resolve()}; pass --force to replace it.")
+        for skill_dir, written in install_skills(project_dir, target=name, force=force):
+            if written:
+                ok(f"Installed the agent skill in {skill_dir.resolve()}")
+            else:
+                info(f"Kept the existing skill in {skill_dir.resolve()}; pass --force to replace it.")

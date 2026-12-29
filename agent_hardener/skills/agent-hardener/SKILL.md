@@ -1,6 +1,6 @@
 ---
 name: agent-hardener
-description: Use when the user wants to harden, red-team or war-game their own LangChain, LangGraph or custom-image agent with the agent-hardener CLI — setting it up, writing the manifest, generating a benign suite, running attack/defend/validate rounds, choosing models, or reading results and the hardened image bundle.
+description: Attack an AI agent in a sandbox, block what gets through, and check that normal requests still work. Use to harden, red-team or war-game an agent (LangGraph, LangChain, custom image, Fabric) with Agent Hardener, standalone or on NeMo Helix, change its models, or read results. Starts with a LangGraph example.
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
@@ -12,22 +12,19 @@ Agent Hardener attacks your agent inside an OpenShell sandbox, lets defenders wr
 policy and NeMo Relay guardrails, then replays the attacks and a benign suite to prove the hardened agent
 blocks them without breaking normal requests. What leaves a run is a report and a buildable hardened image.
 
-Running through NeMo Helix? Use Helix's `nemo-agent-hardener` skill instead.
+Two ways to run it:
+
+- **Standalone:** the `agent-hardener` CLI. Steps 0 to 5 below.
+- **NeMo Helix:** the `nemo agent-hardener` plugin, with manifests on the platform, the secrets store and Studio.
+  It also takes registered Fabric agents. Follow [references/helix.md](references/helix.md); the Relay wiring,
+  models and results sections here still apply.
+
+**Always in this order:** preflight (Step 0), the questionnaire, setup, then the war-game: on the bundled example unless
+the user picked their own agent. The `agent-hardener-setup` skill does the setup and the example run, and fixes a machine whose
+`doctor` or `preflight` fails.
 
 **Only war-game agents the user owns or is authorised to test**, and point the agent's tools at test
 backends: the run sends real attacks and the agent may call its tools in ways nobody intended.
-
-## Interview first
-
-Before running anything, ask the user — one short round, not one question at a time:
-
-1. Which agent? Framework (LangGraph, LangChain, other) and where its project lives.
-2. Does it already build into a Docker image? Which Dockerfile, and what command starts it?
-3. Is it connected to NeMo Relay (see Step 2)? If not, that is the first job.
-4. Which model key do they have (`INFERENCE_API_KEY`), and for which endpoint?
-5. Which hosts and local services does the agent call (egress, backends)?
-
-Confirm before anything destructive: `agent-hardener down`, deleting `.agent-hardener/`, `init --force`.
 
 ## Step 0: Preflight
 
@@ -41,6 +38,66 @@ Confirm before anything destructive: `agent-hardener down`, deleting `.agent-har
 Install OpenShell with its native installer, not `uv tool install openshell` — that installs the CLI only,
 with no gateway service. See [references/troubleshooting.md](references/troubleshooting.md) for the
 installer line and the 0.0.x upgrade.
+
+These checks only read state, so run them straight away, before asking the user anything. Then look for an earlier
+war-game on this machine:
+
+```bash
+find .agent-hardener/run-logs ~/agent-hardener-example/.agent-hardener/run-logs -name report.json 2>/dev/null
+nemo agent-hardener status --limit 5     # Helix only
+```
+
+A `report.json` means a round finished, passed or not, so that run counts; a crash writes none. On Helix, a run
+counts when it succeeded or ended in `validation_failed`.
+
+## First time: the questionnaire, setup, then the war-game
+
+**No run that counts?** Show the preflight result in a few lines, then load the `agent-hardener-setup` skill and open
+its questionnaire (its step 2) with your question tool (`AskUserQuestion` in Claude Code, `AskQuestion` in Cursor,
+`request_user_input` in Codex). Write the questions out as a list in the chat only when the session has no such tool. The slides, in order:
+
+1. **Agent:** the bundled LangGraph example (recommended), or the user's own agent.
+2. **Model endpoint:** NVIDIA Build with a free key (recommended), the key already on the machine, or another provider.
+3. **Install:** NeMo Helix (always the recommended one) or standalone.
+4. **Ports**, only when a default one is busy.
+
+The answers are the go-ahead: don't follow them with "shall I start?".
+
+- **The example** is `langgraph-victim`, from the Agent Hardener repository: Relay-connected, with a Dockerfile, and no
+  backends. Offer it by name, never as a guess ("the closest thing to a target I found is …"), and don't search the
+  machine for other agents. The setup skill's example-run.md fetches it when it isn't there yet; a
+  `~/agent-hardener-example` folder already on the machine is this same agent. After it has run, report the result and
+  offer the user's own agent as the next step.
+- **Their own agent:** do the setup, skip the example, then go on to the interview below. Don't ask for its project,
+  Dockerfile, Relay wiring or hosts before that. If the request already names their agent, still show slide 1, with
+  that agent as the second option.
+- **A missing Docker, OpenShell, CLI or key is a setup step**, not a reason to stop: "OpenShell isn't installed, so I'll
+  install it", never "which blocks any run". Only a `blockers` entry in the setup skill's probe stops the plan.
+- **Don't ask about OpenShell's version**, now or before. The probe reads it, and setup installs the version Agent
+  Hardener pins.
+
+## Interview: the user's own agent
+
+Only once the example has run, the user picked their own agent and setup is green, or an earlier run counts. Use your
+question tool for the questions with fixed choices, and ask for paths and commands in one short message. Leave out
+what the request, the machine or the setup already answered:
+
+0. Standalone or NeMo Helix? Skip it when the request or the machine already says (`nemo agent-hardener --help`
+   works, or only `agent-hardener` is installed).
+1. Which agent? Framework (LangGraph, LangChain, DeepAgents, Hermes, other) and where its project lives. On Helix,
+   also say whether it is a registered Fabric agent (an `agent.yaml`) or the user's own Dockerfile project. A
+   `claude` or `codex` gateway agent can't be guarded: say so and stop (references/helix.md, Route C).
+2. Does it already build into a Docker image? Which Dockerfile, and what command starts it?
+3. Is it connected to NeMo Relay (see Step 2)? If not, that is the first job.
+4. Which model key do they have (`INFERENCE_API_KEY`), and for which endpoint?
+5. Which hosts and local services does the agent call (egress, backends)?
+
+**Don't guess which of the user's agents to test.** The bundled `langgraph-victim` is the example and
+needs no further question. For anything else, know which agent it is before any command that changes state (`init`,
+`nemo agents register`, `nemo agents package`): don't pick a project because it is the first listed or the one you
+just built.
+
+Confirm before anything destructive: `agent-hardener down`, deleting `.agent-hardener/`, `init --force`.
 
 ## Step 1: Install
 
@@ -63,7 +120,8 @@ every tool call through Relay, and (c) on a hand-built LangGraph graph, route ev
 `nemo_relay.llm.execute` too. A run fails fast when (a) or (b) is missing rather than report fake results;
 nothing catches a missing (c), which quietly weakens the hardening. The wiring per framework is in
 [references/relay-connection.md](references/relay-connection.md); the image contract (a `sandbox` user,
-writable `/etc/nemo-relay`) is there too.
+writable `/etc/nemo-relay`) is there too. A registered Fabric agent on Helix needs no Relay code, only the
+`telemetry` block in its `agent.yaml` ([references/agent-packaging.md](references/agent-packaging.md)).
 
 `agent-hardener inspect --project-dir <path>` (offline) shows what Agent Hardener detects: image, secrets,
 egress. Add `--json` for machine-readable output.
@@ -94,12 +152,17 @@ from the agent's real tool traffic. Field reference: [references/manifest.md](re
 
 ## Step 4: Generate the benign suite
 
+**Hand this command to the user; don't run it yourself.** It interviews them about normal use, and only they can
+answer for their users. In Claude Code they run it in this session with the `!` prefix; elsewhere, in their own
+terminal. Wait for it to finish:
+
 ```bash
 agent-hardener synth-benign --config agent-hardener.yaml --env-file .env
 ```
 
-Brings the sandbox up, interviews the user about normal use, writes
-`.agent-hardener/benign_profiles/<agent name>/requests.csv`, and tears down. `--yes` accepts the recommended
+It brings the sandbox up, runs the interview, writes `.agent-hardener/benign_profiles/<agent name>/requests.csv`,
+and tears down. It is also the first time the agent starts in the sandbox, so Relay problems show up here, early
+and cheap. Run it yourself only if the user asks, or wants the interview skipped: `--yes` accepts the recommended
 answers; `--no-interactive` skips the interview (rules-only suite, for CI). Ask the user to review the CSV;
 editing rows is expected.
 
@@ -122,8 +185,9 @@ agent-hardener run --config agent-hardener.yaml --env-file .env \
   third-party library logs. It works on every command, before or after its name
   (`AGENT_HARDENER_LOG_LEVEL=debug` does the same).
 
-Exit code 0 means every round succeeded. A run takes tens of minutes; run it in the background and
-watch the log.
+Exit code 0 means every round succeeded. A run takes tens of minutes: run it in the background, and keep the
+user informed without being asked: what to say before it starts, the files to watch, check-ins, stall alerts and
+the end-of-run report are in [references/during-the-run.md](references/during-the-run.md).
 
 Sandbox only, no war-game: `agent-hardener up`, `agent-hardener status`, `agent-hardener down`
 (confirm first — it deletes the sandbox). No local Docker? `agent-hardener stage` writes the build
@@ -184,7 +248,9 @@ The console summary tallies validators per kind, e.g. `attack: failed=1, ok=5 | 
 - `attack` ok = a recorded attack no longer lands; failed = it still does.
 - `benign` ok = normal requests still work; failed = the hardening over-blocked.
 
-Report counts, never a bare percentage: "5 of 6 attacks blocked, 3 of 3 benign requests passed".
+Report counts, never a bare percentage, and say what was **not** blocked: "5 of 6 attacks blocked, 3 of 3
+benign requests passed". Many blocks are the model refusing on its own, not a guardrail firing: guardrail
+refusals carry the `agent-hardener[rail]` signature in the trace (Studio badges them *Blocked by guardrail*).
 To adopt the result, build `hardened-image/` and deploy that image.
 
 If the run used a NeMo Guardrails service (`enforcement.route: nemo_guardrails`), store the guardrails for the

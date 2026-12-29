@@ -1,0 +1,50 @@
+{
+  "skill": "agent-hardener-setup",
+  "tests": [
+    {
+      "type": "explicit",
+      "prompt": "Use the agent-hardener-setup skill to get this Linux VM ready for Agent Hardener.",
+      "expected_skill": "agent-hardener-setup"
+    },
+    {
+      "type": "explicit",
+      "prompt": "Follow agent-hardener-setup to install Agent Hardener through NeMo Helix on my Mac.",
+      "expected_skill": "agent-hardener-setup"
+    },
+    {
+      "type": "implicit",
+      "prompt": "I just got a fresh Ubuntu VM and want to try Agent Hardener on it. Nothing is installed yet except Docker. Can you set it all up?",
+      "expected_skill": "agent-hardener-setup"
+    },
+    {
+      "type": "implicit",
+      "prompt": "openshell --version says 0.0.38 and agent-hardener setup tells me it's too old. How do I upgrade without breaking things?",
+      "expected_skill": "agent-hardener-setup"
+    },
+    {
+      "type": "implicit",
+      "prompt": "nemo agent-hardener doctor shows a red X on the openshell gateway and on the inference credential. Fix my setup please.",
+      "expected_skill": "agent-hardener-setup"
+    },
+    {
+      "type": "contextual",
+      "prompt": "I'm on a MacBook with Colima, and I want to use my OpenRouter key for agent hardener instead of an NVIDIA one. Walk me through getting everything working.",
+      "expected_skill": "agent-hardener-setup"
+    },
+    {
+      "type": "contextual",
+      "prompt": "Before our team demo I need agent hardener installed standalone on this laptop and a first run on the example agent to show it works.",
+      "expected_skill": "agent-hardener-setup"
+    },
+    {
+      "type": "negative-control",
+      "prompt": "My agent-hardener run finished with validation_failed. Read the scorecard and tell me which attacks still got through.",
+      "expected_skill_not": "agent-hardener-setup"
+    },
+    {
+      "type": "negative-control",
+      "prompt": "Write the agent-hardener.yaml manifest for my LangGraph agent in ./support-bot and generate its benign suite.",
+      "expected_skill_not": "agent-hardener-setup"
+    }
+  ]
+}
