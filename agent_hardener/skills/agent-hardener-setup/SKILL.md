@@ -9,8 +9,7 @@ description: Install, set up, upgrade, uninstall or repair Agent Hardener on a l
 # Agent Hardener setup
 
 Take a machine from nothing to a working Agent Hardener, then prove it with a first war-game on the bundled
-LangGraph example agent. The user's own agent comes after that: don't ask about it during setup. Two paths, and
-the user picks one:
+LangGraph example agent, unless the user picks their own agent. Two paths, and the user picks one:
 
 - **NeMo Helix**: Agent Hardener as a Helix plugin (`nemo agent-hardener …`), with Studio, jobs and a secrets store.
 - **Standalone**: the `agent-hardener` CLI on its own.
@@ -18,7 +17,7 @@ the user picks one:
 Both need Docker and OpenShell. Helix also needs a source checkout of NeMo Helix and its services running.
 
 **Done** means every check in step 5 shows its expected output, and, on a new install, the example
-war-game has finished or the user declined it.
+war-game has finished or the user picked their own agent instead.
 Done does not mean "the commands ran". A command that exits 0 with a disconnected gateway is not done.
 
 **Resuming** ("continue the Agent Hardener setup" after a logout or restart)? Probe again, confirm the earlier
@@ -131,39 +130,63 @@ containers; WSL2; and a remote Docker context. The minimums:
 
 ## 2. Interview
 
-Ask in one round (your question tool, such as AskUserQuestion in Claude Code; otherwise a short numbered list),
-and offer a recommended option for each. Leave out what the request or the
-probe already answered. These are the only questions: don't ask which agent to test, or about its framework,
-Dockerfile, Relay wiring or egress. The first war-game is always on the bundled example.
+**Use your question tool** (AskUserQuestion in Claude Code), so the user clicks through slides instead of typing answers.
+Never write the questions out in the chat when you have such a tool; without one, use a short numbered list. One call
+holds up to four questions with two to four options each, and adds "Other" by itself. Put the recommended option
+first, with "(Recommended)" in its label. Leave out a slide the request or the probe already answered, but keep the
+order:
 
-1. **Path:** NeMo Helix (recommended) or standalone. Always offer NeMo Helix as the recommended option, first in
-   the list, even when its services aren't running yet or there is no checkout: setup bootstraps it and starts
-   the services. Offer standalone as the lighter alternative: the `agent-hardener` CLI alone, with no Studio or
-   jobs, for one person on one machine.
-   **Helix version** (Helix path only, asked right after the path): `main` (recommended), a pull request (its
-   number, e.g. 4388), a branch, a tag, or a commit. An existing checkout's current version is the default offered
-   when the probe found one. helix.md, "Which Helix version", sets it up.
-2. **Model provider for Agent Hardener's own models** (attacker, defenders, guardrail judge): NVIDIA Build,
-   NVIDIA Inference (`inference-api.nvidia.com`), OpenRouter, OpenAI, Anthropic or Gemini. Also ask whether the
-   example agent should use the same provider. The default is yes, and on the standalone path a different one
-   has a catch: see providers.md, "One key name, two providers". For OpenAI, Anthropic and Gemini (no verified
-   defaults), also ask which model to use for Agent Hardener and which for the example agent.
-   No key yet? NVIDIA Build's or OpenRouter's free tier is the quickest start: offer the steps (providers.md,
-   "Getting a key") and say up front that a full war-game needs more than a free key.
-   **Guardrail judge** (only when the path is NeMo Helix on this machine; a follow-up once the path is known): who
-   checks the hardened agent's tool calls? Offer the NeMo Guardrails service first, as the recommended option: it
-   already runs inside Helix and keeps the guardrails there. The alternative: the agent calls the judge model itself,
-   with nothing to set up. Say that the service needs an Agent Hardener newer than 0.0.19, and that with an older one
-   the agent calls the judge model itself until it is upgraded. On the standalone path don't ask; if the user wants
-   the service, providers.md, "The NeMo Guardrails service as the judge", covers both paths.
-   On the Helix path with a saved remote context (helix.md §0), also ask which workspace to use.
-3. **Ports:** keep the defaults (8000 for the agent under test, 8080 for Helix) or name others. The gateway's
-   17670 can't move (ports.md).
-4. **Existing installs** (only when the probe found some that the plan would upgrade, replace or remove; current
-   ones that are only reused need no question): may you upgrade or replace OpenShell, Helix or
-   agent-hardener?
-5. **Docker runtime** (macOS with `docker.cli: false` only): Colima, Docker Desktop, OrbStack or Rancher Desktop
-   (environments.md). No recommended option: Docker Desktop has licensing terms for larger companies.
+1. **Agent** (header `Agent`): "Which agent should the first war-game run on?"
+   - "LangGraph example (Recommended)": "`langgraph-victim`, ready made. I install what's missing, then run it: about
+     20–40 minutes, on your model key."
+   - "My own agent": "I install what's missing first, then ask about your agent."
+
+   Always show it on a new install. On a repair or an upgrade, leave it out. Don't ask for their agent's framework,
+   Dockerfile, Relay wiring or egress here: the `agent-hardener` skill does that after setup.
+2. **Model endpoint** (header `Model`): "Which model endpoint should Agent Hardener use?"
+   - "NVIDIA Build, free key (Recommended)": "Free from build.nvidia.com. It is rate-limited, so the war-game is slower
+     and can time out."
+   - "Keep the current key": only when the probe found one; name its endpoint, never its value.
+   - "NVIDIA Inference": "`inference-api.nvidia.com`, with an `sk-` key."
+   - "OpenRouter": "Paid credit avoids the free models' limits."
+
+   OpenAI, Anthropic and Gemini come in through "Other". No key yet? Give the steps in providers.md, "Getting a key".
+3. **Path** (header `Install`): "How should Agent Hardener run?"
+   - "NeMo Helix (Recommended)": "With Studio, jobs and a secrets store." Recommended even when its services aren't
+     running or there is no checkout: setup bootstraps it.
+   - "Standalone": "The `agent-hardener` CLI alone: lighter, and it can be slowed down to fit a free key."
+4. **Ports** (header `Ports`): only when `check_ports.sh --suggest` finds 8000 or 8080 (Helix) busy with something the
+   plan won't stop. Offer the free port it suggests. Otherwise use the defaults, 8000 for the agent under test and 8080
+   for Helix, and name them in the plan. The gateway's 17670 can't move (ports.md).
+
+**OpenShell is never a question**: not its version, nor whether to install it. The probe reads the version, and the
+plan installs the one Agent Hardener pins (openshell.md). Only deleting an old 0.0.x install's state needs a yes, when
+the probe finds one.
+
+**A free key on the Helix path** is likely to time out in the war-game, and the settings that slow it down are
+standalone only (example-run.md, "A rate-limited key"). When the answers combine the two, say so and offer: standalone,
+a key without that limit, or going on anyway.
+
+Then a second call, only for what those answers opened up:
+
+- **Helix version** (Helix path): `main` (recommended), a pull request (its number, e.g. 4388), a branch, a tag, or a
+  commit. An existing checkout's current version is the default offered when the probe found one. helix.md, "Which
+  Helix version", sets it up.
+- **Models** (OpenAI, Anthropic or Gemini, which have no verified defaults): which model for Agent Hardener, and which
+  for the example agent.
+- The example agent uses the same provider as Agent Hardener. Don't ask; if the user wants another, see providers.md,
+  "One key name, two providers".
+- **Guardrail judge** (only when the path is NeMo Helix on this machine): who checks the hardened agent's tool calls?
+  Offer the NeMo Guardrails service first, as the recommended option: it already runs inside Helix and keeps the
+  guardrails there. The alternative: the agent calls the judge model itself, with nothing to set up. Say that the
+  service needs an Agent Hardener newer than 0.0.19, and that with an older one the agent calls the judge model itself
+  until it is upgraded. On the standalone path don't ask; if the user wants the service, providers.md, "The NeMo
+  Guardrails service as the judge", covers both paths.
+- **Workspace** (Helix path with a saved remote context, helix.md §0): which one to use.
+- **Existing installs** (only when the plan would upgrade, replace or remove Helix or agent-hardener; ones that are
+  only reused need no question): may you?
+- **Docker runtime** (macOS with `docker.cli: false` only): Colima, Docker Desktop, OrbStack or Rancher Desktop
+  (environments.md). No recommended option: Docker Desktop has licensing terms for larger companies.
 
 ## 3. Plan
 
@@ -194,14 +217,13 @@ Leave out steps that are already green. Act on what the probe already shows, ins
 - disk below 10 GB (below 50 GB: warn and go on), or a Docker VM below 8 GB: plan those [you] steps first. For
   disk, show where the space went and what can safely go (environments.md, "Freeing disk space").
 
-On a new install, the plan's last step is the war-game on the bundled example agent (step 7), tagged [needs OK]
-because it spends model tokens. Suggest it as part of the plan, not as an extra.
+On a new install where the user picked the example, the plan's last step is that war-game (step 7).
 
 Tell the user roughly how long it takes. A first install is about 10–20 minutes, most of it the attacker's
 environment and, on the Helix path, `make bootstrap`. The example war-game adds about 20–40 minutes and a few
-hundred model calls on their key. Then ask once for the whole plan: "Shall I set this up and run the example
-agent?" That yes covers step 7 too, but not the other [needs OK] steps, which still get their own. If the user
-already said yes to this in the `agent-hardener` skill, show the plan and start: don't ask a second time.
+hundred model calls on their key. Then start: the questionnaire's answers are the go-ahead for the [auto] steps,
+installing or upgrading OpenShell to the pinned version, and the example war-game. Don't ask "shall I start?". The
+other [needs OK] steps still get their own yes.
 
 ## 4. Execute
 
@@ -253,7 +275,7 @@ both share one check), and only the status is printed:
 bash <skill-dir>/scripts/check_model.sh --base-url <url> --model <id> --key-var INFERENCE_API_KEY --env-file ~/.agent-hardener/.env
 ```
 
-Check the example agent's model here too, unless the user declined the example run. It costs one
+Check the example agent's model here too, unless the user picked their own agent. It costs one
 request, and a model that's down is the most common first failure of that run. A repair or an upgrade that didn't
 touch keys or providers can skip it.
 
@@ -315,7 +337,7 @@ summary rests on an output seen in this session; list the rest under "not checke
 - on the Helix path with a provider other than NVIDIA Build: the exact `--attack-*`/`--analysis-*`/`--safety-*`
   flags to pass to `nemo agent-hardener init`, and the `--defender` selection for `manifest set` (providers.md). Setup has nowhere to store them
   until a manifest exists;
-- once the example has run or was declined, not before: the command that starts a war-game on their own agent. Standalone, that begins with
+- once the example has run, or when they picked their own agent: the command that starts a war-game on their own agent. Standalone, that begins with
   `agent-hardener init --project-dir <agent> --secrets-file ~/.agent-hardener/.env …` and later runs with
   `--env-file ~/.agent-hardener/.env` (or the user's own key file, in both places), so both readers use the one
   key file. The agent itself needs an HTTP
@@ -324,7 +346,7 @@ summary rests on an output seen in this session; list the rest under "not checke
 
 ## 7. Run the example war-game
 
-On a new install, start it as soon as step 5 is green. The user agreed to it with the plan, so don't ask again:
+On a new install, start it as soon as step 5 is green. The user picked it in the questionnaire, so don't ask again:
 say it is starting, how long it takes and that it spends tokens on their key. Ask first only when they haven't
 agreed yet: "Run Agent Hardener on the bundled example agent now? It takes about 20–40 minutes and spends model
 tokens on your key." After a repair or an upgrade, don't suggest it unless the user asks or wants proof the fix
@@ -333,9 +355,9 @@ works.
 - **Agreed:** follow [references/example-run.md](references/example-run.md) for their path. It checks disk, the
   example agent's model and the supervisor image, builds the example LangGraph agent, generates a benign suite,
   runs one round, and reads the scorecard.
-- **Declined:** skip it, and say that the setup hasn't been proven by a full run.
+- **Their own agent instead:** skip it, and say that the setup hasn't been proven by a full run.
 
-Then offer their own agent as the next step. The `agent-hardener` skill takes it from there, on both paths
+Then go on to their own agent, or offer it as the next step after the example. The `agent-hardener` skill takes it from there, on both paths
 (installed with `agent-hardener skills install`, `--target agents` for Codex or Cursor), and asks about the agent.
 
 ## When something fails

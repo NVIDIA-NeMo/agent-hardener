@@ -26,9 +26,10 @@ Cheap checks, each of which has cost a failed run when skipped:
 | probe `openshell.supervisor_image` | `present` | [auto] `docker pull ghcr.io/nvidia/openshell/supervisor:<openshell version>` (it only restores what setup expects) |
 | Helix path: how the services run (helix.md, "Check how the services run") | `--controllers models,jobs`, `--host 0.0.0.0`, the Studio URL set | restart them with the full command, after an OK. Without `jobs` the run never leaves `created` |
 
-**A rate-limited key (NVIDIA Build's free tier, a trial OpenRouter key):** ask the user whether their key is
-one, unless they already said. If yes, or they don't know, propose adding these lines to the env file before
-`run`, and add them after a yes (they change every later run). If the question goes unanswered, ask again.
+**A rate-limited key (NVIDIA Build's free tier, a trial OpenRouter key):** when the user picked
+"NVIDIA Build, free key" in the questionnaire, add these lines to the env file before `run`, and say so (they change
+every later run). With a key that was already there, ask whether it is a free one; if yes, or they don't know, propose
+the lines and add them after a yes.
 Why: after hardening, the guardrail judge inside the agent calls the model on every tool call, while the
 validators send requests in parallel; on one rate-limited key that overruns the validators' timeouts (seen live).
 Versions newer than 0.0.19 also refuse a tool call the judge couldn't check, so benign requests fail:

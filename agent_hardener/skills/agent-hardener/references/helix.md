@@ -38,8 +38,8 @@ nemo agent-hardener doctor     # each check ✓, then "All checks passed."
 
 ## 2. Which agent, and which route
 
-First war-game on this machine? Don't ask: it is the bundled `langgraph-victim` (SKILL.md, "First time: set up,
-then run the example agent"). After that, ask which of their agents to test (SKILL.md, "Interview: the user's own
+First war-game on this machine? The questionnaire decides: the bundled `langgraph-victim` (recommended) or the user's
+own agent (SKILL.md, "First time: the questionnaire, setup, then the war-game"). For their own, ask which of their agents to test (SKILL.md, "Interview: the user's own
 agent"). The Helix checkout ships one example per guardable harness under `plugins/nemo-agent-hardener/examples/`,
 for a user who asks for another one:
 

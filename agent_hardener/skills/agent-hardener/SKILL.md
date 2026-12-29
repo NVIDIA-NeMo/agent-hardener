@@ -1,6 +1,6 @@
 ---
 name: agent-hardener
-description: Attack an AI agent in a sandbox, block what gets through, and check that normal requests still work. Use to harden, red-team or war-game an agent (LangGraph, LangChain, custom image, Fabric) with Agent Hardener, standalone or on NeMo Helix, change its models, or read results. Starts with an example agent.
+description: Attack an AI agent in a sandbox, block what gets through, and check that normal requests still work. Use to harden, red-team or war-game an agent (LangGraph, LangChain, custom image, Fabric) with Agent Hardener, standalone or on NeMo Helix, change its models, or read results. Starts with a LangGraph example.
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
@@ -19,8 +19,8 @@ Two ways to run it:
   It also takes registered Fabric agents. Follow [references/helix.md](references/helix.md); the Relay wiring,
   models and results sections here still apply.
 
-**Always in this order:** preflight (Step 0), then the setup and a war-game on the bundled example agent, then the
-user's own agent. The `agent-hardener-setup` skill does the setup and the example run, and fixes a machine whose
+**Always in this order:** preflight (Step 0), the questionnaire, setup, then the war-game: on the bundled example unless
+the user picked their own agent. The `agent-hardener-setup` skill does the setup and the example run, and fixes a machine whose
 `doctor` or `preflight` fails.
 
 **Only war-game agents the user owns or is authorised to test**, and point the agent's tools at test
@@ -50,31 +50,36 @@ nemo agent-hardener status --limit 5     # Helix only
 A `report.json` means a round finished, passed or not, so that run counts; a crash writes none. On Helix, a run
 counts when it succeeded or ended in `validation_failed`.
 
-## First time: set up, then run the example agent
+## First time: the questionnaire, setup, then the war-game
 
-**No run that counts? Don't ask which agent to use, and don't start the interview below.** Show the preflight
-result in a few lines, then suggest one plan:
+**No run that counts?** Show the preflight result in a few lines, then load the `agent-hardener-setup` skill and open
+its questionnaire (its step 2) with your question tool (AskUserQuestion in Claude Code). Never write these questions
+out as a list in the chat. The slides, in order:
 
-1. **Set up** whatever preflight found missing (Docker, OpenShell, the CLI or Helix, a model key).
-2. **Run a war-game on the bundled LangGraph example agent.** It is ready made: Relay-connected, with a
-   Dockerfile, and no backends. It takes about 20 to 40 minutes and spends tokens on the user's model key.
-3. **Then their own agent**, on a machine that is known to work.
+1. **Agent:** the bundled LangGraph example (recommended), or the user's own agent.
+2. **Model endpoint:** NVIDIA Build with a free key (recommended), the key already on the machine, or another provider.
+3. What setup still can't tell from the machine, such as NeMo Helix or standalone.
 
-End with one question: "Shall I set this up and run the example agent first?" After a yes, follow the
-`agent-hardener-setup` skill. It asks the few setup questions (path, model provider, ports) and runs the example.
-When everything in preflight is already green, step 1 drops out: go to that skill's "Already set up, and only want
-the example run?".
+The answers are the go-ahead: don't follow them with "shall I start?".
 
-- Suggest the same plan when the request already names the user's agent, and say why: a failure on the example is a
-  setup problem, and one on their agent could be either. Keep what they said about their agent for later. If they
-  decline the example, do the setup and go on to the interview.
-- Ask nothing about their own agent (framework, Dockerfile, Relay, egress) until the example is done or declined.
-- After the example, report its result, then offer their own agent as the next step.
+- **The example** is `langgraph-victim`, from the Agent Hardener repository: Relay-connected, with a Dockerfile, and no
+  backends. Offer it by name, never as a guess ("the closest thing to a target I found is …"), and don't search the
+  machine for other agents. The setup skill's example-run.md fetches it when it isn't there yet; a
+  `~/agent-hardener-example` folder already on the machine is this same agent. After it has run, report the result and
+  offer the user's own agent as the next step.
+- **Their own agent:** do the setup, skip the example, then go on to the interview below. Don't ask for its project,
+  Dockerfile, Relay wiring or hosts before that. If the request already names their agent, still show slide 1, with
+  that agent as the second option.
+- **A missing Docker, OpenShell, CLI or key is a setup step**, not a reason to stop: "OpenShell isn't installed, so I'll
+  install it", never "which blocks any run". Only a `blockers` entry in the setup skill's probe stops the plan.
+- **Don't ask about OpenShell's version**, now or before. The probe reads it, and setup installs the version Agent
+  Hardener pins.
 
 ## Interview: the user's own agent
 
-Only once the example has run or was declined, or when an earlier run counts. Ask in one short round, not one
-question at a time, and leave out what the request, the machine or the setup already answered:
+Only once the example has run, the user picked their own agent and setup is green, or an earlier run counts. Use your
+question tool for the questions with fixed choices, and ask for paths and commands in one short message. Leave out
+what the request, the machine or the setup already answered:
 
 0. Standalone or NeMo Helix? Skip it when the request or the machine already says (`nemo agent-hardener --help`
    works, or only `agent-hardener` is installed).
@@ -86,8 +91,8 @@ question at a time, and leave out what the request, the machine or the setup alr
 4. Which model key do they have (`INFERENCE_API_KEY`), and for which endpoint?
 5. Which hosts and local services does the agent call (egress, backends)?
 
-**Don't guess which of the user's agents to test.** The bundled `langgraph-victim` is the default for the example
-run and needs no question. For anything else, know which agent it is before any command that changes state (`init`,
+**Don't guess which of the user's agents to test.** The bundled `langgraph-victim` is the example and
+needs no further question. For anything else, know which agent it is before any command that changes state (`init`,
 `nemo agents register`, `nemo agents package`): don't pick a project because it is the first listed or the one you
 just built.
 

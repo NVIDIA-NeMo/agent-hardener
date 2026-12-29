@@ -15,8 +15,8 @@ a model id in that provider's form, and a key. No code changes.
 | **Safety** | the guardrail judge that runs *inside* the hardened agent | the analysis model and endpoint |
 | **Victim** | the agent under test's own model: the example agent's, or the user's agent's | whatever that agent's code reads |
 
-Ask whether the victim should use the same provider. For the bundled example the answer is usually yes, and
-one key then covers everything.
+The bundled example uses the same provider as Agent Hardener unless the user asks for another: one key then covers
+everything.
 
 ### One key name, two providers
 

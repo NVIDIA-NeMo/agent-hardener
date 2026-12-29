@@ -15,14 +15,16 @@ install the version this file names; after `make bootstrap`, `nemo agent-hardene
 
 ## Decide what to do
 
-From the probe (`openshell.*`):
+From the probe (`openshell.*`). Don't ask the user which version they have or want: read it here, and install the
+pinned one. Installing or upgrading to it is covered by the questionnaire's answers (SKILL.md, step 2); a yes is still
+needed for deleting things: old state, sandboxes, or an install that something else uses.
 
 | State | Action |
 |---|---|
 | `bin` is null | **Install.** |
 | `installed_by_uv_tool: true` | **Replace** [needs OK]: a `uv tool install openshell` gives the CLI only, with no gateway service. Run `uv tool uninstall openshell`, `hash -r`, then Install. |
 | `version` 0.0.x | **Migrate** [needs OK]: see below. A 0.0.x gateway database crashes a 0.1 gateway at startup. If the user still needs 0.0.x for something else, don't migrate: environments.md, "Sharing the machine with another OpenShell". |
-| `version` 0.1.x but older than required | **Upgrade** [needs OK]. |
+| `version` 0.1.x but older than required | **Upgrade** [auto]; deleting sandboxes first, or restarting the service under another gateway's sandboxes, is [needs OK]. |
 | `version` newer than required | Don't downgrade: another project may need it. Run setup: it warns and continues with an untested version. Say it's untested, in the plan and the hand-off. If something then fails in OpenShell itself, the choices are the user's: the pinned version (which affects their other projects) or a separate VM |
 | current, `auto_defender_connected: false` | **Connect**: below. |
 | current, `auto_defender_connected: true` and `gateway_config: true` with a local `gateway_socket_path` | Nothing to do. |
@@ -37,11 +39,11 @@ From the probe (`openshell.*`):
   service named `openshell-gateway`.
 - On Linux the installer runs the package manager as root (`sudo`). Check `sudo -n true 2>/dev/null && echo yes`
   (it never prompts):
-  - `yes`, or you are root: you may run the installer yourself, after the user's OK;
+  - `yes`, or you are root: you may run the installer yourself;
   - otherwise, hand the command to the user to run in their own terminal [you], together with any other `sudo`
     step the plan needs (`loginctl enable-linger`, `usermod -aG docker`), so they do it once.
 
-  On macOS the installer uses Homebrew, without `sudo`: run it yourself after the user's OK.
+  On macOS the installer uses Homebrew, without `sudo`: run it yourself.
 - Don't use `OPENSHELL_INSTALL_METHOD=snap`. Snap installs can't pin a release, and the Docker snap is not
   compatible with OpenShell.
 

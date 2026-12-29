@@ -118,18 +118,20 @@ uvx --from "git+https://github.com/NVIDIA-NeMo/agent-hardener@main" agent-harden
 ```
 
 (`-t claude -t agents` installs for both.) Then start your agent in that folder and ask: *"Set up Agent Hardener
-on this machine."* It asks:
+on this machine."* It asks, in a short questionnaire:
 
+- **Agent:** the bundled LangGraph example (recommended), or your own.
+- **Model endpoint:** NVIDIA Build with a free key (recommended), the key you already have, NVIDIA Inference,
+  OpenRouter or another provider. A free key is rate-limited, so a full war-game is slower and can time out.
 - **Path:** NeMo Helix or standalone.
 - **Helix version** (Helix only): `main`, a pull request number, a branch, a tag or a commit.
-- **Model provider:** NVIDIA Build, OpenRouter, OpenAI, Anthropic or Gemini.
-- **Ports:** keep the defaults, or the free ones it suggests.
+- **Ports:** only when a default port is busy.
 
-It doesn't ask about your own agent yet: the first war-game is on the bundled LangGraph example agent.
+It installs the OpenShell version Agent Hardener needs without asking.
 
 You write the API key yourself, with a command it gives you that hides the input, so the key never enters the
-chat. When everything checks out, it runs that first war-game, unless you decline it: about 20–40 minutes, on
-your model key. Your own agent comes next. The same skill repairs, upgrades or removes an existing install: ask it to.
+chat. When everything checks out, it runs the example war-game (about 20–40 minutes, on your model key), or
+goes on to your own agent if you picked that. The same skill repairs, upgrades or removes an existing install: ask it to.
 
 ### Set up manually
 
