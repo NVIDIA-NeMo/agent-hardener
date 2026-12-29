@@ -110,7 +110,8 @@ def test_the_route_chooses_the_applier(tmp_path: Path) -> None:
     applier = ApplyStage(config)._applier(tmp_path / "run-1")
 
     assert isinstance(applier, NemoGuardrailsApplier)
-    assert (applier.settings, applier.run_id) == (settings, "run-1")
+    assert (applier.settings, applier.owner) == (settings, "agent-hardener-run-1")
+    assert applier.inventory_path == tmp_path / "run-1" / "service_configs.json"
     assert applier.relay.path == tmp_path / "run-1" / "victim-active-state" / "plugins.toml"
 
 
@@ -119,3 +120,65 @@ def test_guardrails_with_nowhere_to_go_stop_the_run(tmp_path: Path, has_run_dir:
     stage = ApplyStage(_config(tmp_path, plugins=False))
     with pytest.raises(GuardrailApplyError, match=missing):
         asyncio.run(stage.run(_context(tmp_path if has_run_dir else None), _defense("custom_guardrail_1")))
+
+
+_OWN_RAIL = """
+[[components]]
+kind = "agent_hardener.pre_tool_verifier"
+[components.config.model]
+model = "seed/model"
+[[components.config.guardrails]]
+name = "custom_guardrail_1"
+target_tool = "bash"
+system_instructions = "Block secret exfiltration"
+"""
+_OLD_GUARD = """config_id = "default/from-an-earlier-run"
+[components.config.guard]
+type = "nemo_guardrails"
+base_url = "http://earlier:8080"
+workspace = "default"
+model = "default/guard"
+api_key_env = "TOKEN"
+"""
+
+
+def _apply_original(tmp_path: Path, plugins: str, stage: ApplyStage | None = None) -> bool:
+    (tmp_path / "plugins.toml").write_text(plugins, encoding="utf-8")
+    return asyncio.run((stage or ApplyStage(_config(tmp_path))).apply_original(tmp_path / "run"))
+
+
+@pytest.mark.parametrize("plugins", ["version = 1", _OWN_RAIL], ids=["no-guardrails", "already-direct"])
+def test_original_guardrails_that_work_as_they_are_stay_untouched(tmp_path: Path, plugins: str) -> None:
+    config = _config(tmp_path)
+    assert _apply_original(tmp_path, plugins, ApplyStage(config)) is False
+    assert not (tmp_path / "run").exists()
+
+
+def test_guardrails_from_a_service_run_are_judged_directly_on_the_direct_route(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    assert _apply_original(tmp_path, _OWN_RAIL + _OLD_GUARD, ApplyStage(config)) is True
+
+    written = (tmp_path / "run" / "victim-active-state" / "plugins.toml").read_text(encoding="utf-8")
+    [component] = tomllib.loads(written)["components"]
+    assert "guard" not in component["config"]
+    assert [rail.get("config_id") for rail in component["config"]["guardrails"]] == [None]
+
+
+def test_original_guardrails_that_cannot_be_applied_stop_the_run(tmp_path: Path) -> None:
+    stage = ApplyStage(_config(tmp_path))
+    stage._applier = Mock(return_value=Mock(name="applier", apply=AsyncMock(side_effect=RuntimeError("no service"))))
+    with pytest.raises(GuardrailApplyError, match=r"victim's own guardrails.*no service"):
+        _apply_original(tmp_path, _OWN_RAIL + _OLD_GUARD, stage)
+
+
+def test_the_run_keeps_the_plugins_file_already_written_for_it(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    config.storage.victim_relay_plugins_path = tmp_path / "plugins.toml"
+    active = tmp_path / "run-logs" / "run-1" / "victim-active-state" / "plugins.toml"
+    active.parent.mkdir(parents=True)
+    active.write_text("applied", encoding="utf-8")
+
+    Orchestrator(config, keep_active_plugins=True)._prepare_run("run-1")
+    assert active.read_text(encoding="utf-8") == "applied"
+    Orchestrator(config)._prepare_run("run-1")
+    assert active.read_text(encoding="utf-8") == "version = 1\n"

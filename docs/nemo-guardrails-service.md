@@ -160,6 +160,26 @@ because the guardrail recognised nothing.
 - **The sandbox may only ask the service for checks.** The attacked agent shares the sandbox, so with more access it
   could rewrite the guardrails that block it.
 
+## Deploy the hardened agent
+
+A run deletes the guardrails it stored when it ends, so its `plugins.toml` names guardrails that no longer exist.
+Store lasting ones before you build the hardened image:
+
+```bash
+agent-hardener apply <run>/hardened-image/plugins.toml \
+  --url https://guardrails.example.com --model default/my-guard-model --name my-agent
+```
+
+This stores each guardrail as `my-agent-custom-guardrail-<n>` and updates the file with those names and the service's
+address, which may be a different service than the run used. The deployed agent needs
+`AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN` in its environment; the token is never written to the file.
+
+Applying again under the same name changes the guardrails of an agent already deployed with it at once. Use a new name
+to keep the old version working until the new image is deployed.
+
+`--no-cleanup` keeps a run's guardrails, and a killed run leaves them behind. `agent-hardener down --run <run id>`
+deletes them; `service_configs.json` in the run directory lists them.
+
 ## Moving to this version
 
 - **Everyone:** remove `threshold` from the guardrails in an existing `plugins.toml`; a file that still has it is
@@ -176,5 +196,5 @@ because the guardrail recognised nothing.
   listing salaries the tool returns to anyone, can't be told apart from normal use.
 - **The guard model isn't always consistent.** It can judge the same borderline call differently from one time to
   the next.
-- **Stored guardrails stay in the service after a run.** `service_configs.json` in the run directory lists them. A
-  hardened agent on this route needs them, so delete them only when it is no longer in use.
+- **Rules that `apply` no longer writes stay in the service.** If a later version of the agent has fewer guardrails,
+  the extra ones remain there, unused.

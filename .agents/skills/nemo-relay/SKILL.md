@@ -175,6 +175,7 @@ scopes named after your tools.
 | `agent_hardener/relay_plugin/policy.py` | The refuse/allow decision for one rail | no |
 | `agent_hardener/relay_plugin/judge.py` | The prompt both routes use, the direct LLM judge, and reading its answer | no |
 | `agent_hardener/relay_plugin/nemo_guardrails_judge.py` | The judge that asks the NeMo Guardrails service | no |
+| `agent_hardener/appliers/nemo_guardrails_applier.py` | Host side: stores guardrails in the service, per run (deleted when it ends) or for good (`agent-hardener apply`). Helix's adopt route has a copy of `config_body`; `test_the_stored_config_is_the_one_helix_writes` fails when they differ | no |
 | `agent_hardener/relay_plugin/latch.py` | Remembers blocked requests so later tools and the final answer are refused too | no |
 | `agent_hardener/relay_plugin/blocked.py` | The canned answer a blocked request gets | lazily |
 | `agent_hardener/relay_plugin/plugin.py` | Registration, one tool intercept per rail (priority `100 + index`), the latch intercepts, `validate()` | yes |

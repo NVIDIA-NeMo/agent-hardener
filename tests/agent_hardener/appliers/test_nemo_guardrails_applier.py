@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import tomllib
@@ -15,20 +16,22 @@ import httpx
 import pytest
 from jinja2.sandbox import SandboxedEnvironment
 
-from agent_hardener.appliers import NemoGuardrailsApplier
+from agent_hardener.appliers import NemoGuardrailsApplier, nemo_guardrails_applier
 from agent_hardener.appliers.nemo_guardrails_applier import (
     INVENTORY_FILENAME,
     config_body,
     config_name,
+    delete_run_configs,
+    run_owner,
     self_check_prompt,
 )
-from agent_hardener.models import NemoGuardrailsSettings
+from agent_hardener.models import Guardrail, NemoGuardrailsSettings
+from agent_hardener.rate_limits import RetryPolicy
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from agent_hardener.appliers import NemoRelayApplier
-    from agent_hardener.models import Guardrail
 
 pytestmark = pytest.mark.unit
 
@@ -48,6 +51,11 @@ class FakeService:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if request.method == "DELETE":
+            if self.reject:
+                return httpx.Response(self.reject)
+            name = request.url.path.removeprefix(f"{CONFIGS}/")
+            return httpx.Response(200 if self.configs.pop(name, None) else 404)
         body = json.loads(request.content)
         if self.reject:
             return httpx.Response(self.reject, text="rejected")
@@ -68,8 +76,8 @@ def _apply(service: FakeService, relay: NemoRelayApplier, guardrail: Guardrail, 
     applier = NemoGuardrailsApplier(
         SETTINGS,
         relay,
-        run_id="20261227T000013Z-abcdef12",
-        run_dir=run_dir,
+        owner=run_owner("20261227T000013Z-abcdef12"),
+        inventory_path=run_dir / INVENTORY_FILENAME,
         transport=httpx.MockTransport(service),
     )
     assert len(asyncio.run(applier.apply([guardrail])).deploy_patches) == 1
@@ -125,7 +133,8 @@ def test_a_rejected_write_leaves_the_plugin_alone(
         _apply(service, relay, guardrail, tmp_path)
     assert "authorization" not in service.requests[0].headers  # no token configured
     assert not relay.path.exists()
-    assert not (tmp_path / INVENTORY_FILENAME).exists()
+    # Listed all the same: a write that fails here may still have happened there.
+    assert len(json.loads((tmp_path / INVENTORY_FILENAME).read_text(encoding="utf-8"))) == 1
 
 
 def test_the_guard_model_has_room_to_reason_and_still_answer(guardrail: Guardrail) -> None:
@@ -142,8 +151,63 @@ def test_the_prompt_renders_the_instructions_as_literal_text() -> None:
     assert '<tool_call>\nbash({"cmd": "ls"})\n</tool_call>' in rendered
 
 
+def _delete(service: Any, run_dir: Path) -> tuple[int, list[str]]:
+    transport = httpx.MockTransport(service)
+    return asyncio.run(delete_run_configs(SETTINGS, run_dir / INVENTORY_FILENAME, transport=transport))
+
+
+def test_a_run_deletes_its_own_configs_once(
+    existing_relay: NemoRelayApplier, guardrail: Guardrail, tmp_path: Path
+) -> None:
+    service = FakeService()
+    _apply(service, existing_relay, guardrail, tmp_path)
+    service.configs["my-agent-custom-guardrail-1"] = {}  # someone else's
+    service.configs.pop(next(iter(service.configs)))  # one of the run's is already gone
+
+    assert _delete(service, tmp_path) == (2, [])
+    assert list(service.configs) == ["my-agent-custom-guardrail-1"]
+    sent = len(service.requests)
+    assert _delete(service, tmp_path) == (0, [])
+    assert len(service.requests) == sent
+
+
+def test_configs_that_cannot_be_deleted_are_named_and_can_be_retried(
+    existing_relay: NemoRelayApplier, guardrail: Guardrail, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(nemo_guardrails_applier, "_RETRY", RetryPolicy())
+    service = FakeService()
+    _apply(service, existing_relay, guardrail, tmp_path)
+    ids = [f"default/{name}" for name in service.configs]
+    asked: list[httpx.Request] = []
+
+    def dead(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        raise httpx.ConnectError("refused")
+
+    assert _delete(dead, tmp_path) == (0, ids)
+    assert len(asked) == 1  # an unreachable service is not asked once per config
+    assert _delete(FakeService(reject=403), tmp_path) == (0, ids)
+    assert _delete(service, tmp_path) == (2, [])
+
+
+def test_the_stored_config_is_the_one_helix_writes() -> None:
+    """Helix writes the same config when a user adopts a run, from its own copy of the prompt.
+
+    When this fails, change ``guardrails_service.py`` in Helix's agent-hardener plugin the same way, and the
+    hash in both tests.
+    """
+    rail = Guardrail(name="custom_guardrail_1", target_tool="bash", instructions="Block {% endraw %} secrets.")
+    data = json.dumps(config_body(rail, "my-agent")["data"], sort_keys=True)
+    assert (
+        hashlib.sha256(data.encode()).hexdigest() == "0856cf495642524e01fc9c60eae8810bb954e1779e08a1f3da32800c2cccc6fe"
+    )  # pragma: allowlist secret
+
+
 def test_config_names_fit_the_service_and_never_collide() -> None:
-    run_id = "20261227T000013Z-abcdef12"
+    assert config_name("my-agent", "custom_guardrail_1") == "my-agent-custom-guardrail-1"
+    # Only the hash tells these two agents apart.
+    assert config_name("my", "agent_x") != config_name("my-agent", "x")
+    run_id = run_owner("20261227T000013Z-abcdef12")
     assert config_name(run_id, "custom_guardrail_12") == (
         "agent-hardener-20261227t000013z-abcdef12-custom-guardrail-12"
     )

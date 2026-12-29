@@ -13,9 +13,11 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from agent_hardener.appliers import ApplierResult, NemoGuardrailsApplier, NemoRelayApplier
+from agent_hardener.appliers.nemo_guardrails_applier import INVENTORY_FILENAME, run_owner
 from agent_hardener.errors import GuardrailApplyError
 from agent_hardener.events import EventType
 from agent_hardener.manifest import GUARDRAILS_DEFENDER_IMPLEMENTATION
+from agent_hardener.relay_plugin.config import configured_guardrails, names_a_guard, read_plugins_document
 from agent_hardener.swarm_tracker import deployed_victim_file
 
 if TYPE_CHECKING:
@@ -31,6 +33,32 @@ class ApplyStage:
 
     def __init__(self, config: SessionConfig) -> None:
         self.config = config
+
+    async def apply_original(self, run_dir: Path) -> bool:
+        """Put the guardrails the victim starts with on this run's judge route, before its sandbox is built.
+
+        They may come from an earlier run on the service route, whose configs are gone and whose service this
+        run may not use. Every call they guard would then be refused, and read as a guardrail that works.
+
+        Returns:
+            Whether the run's own ``plugins.toml`` was written. ``False`` when the original works as it is.
+
+        Raises:
+            GuardrailApplyError: They could not be applied.
+        """
+        plugins = self.config.target.agent_relay_plugins
+        document = read_plugins_document(plugins)
+        if not configured_guardrails(document):
+            return False
+        if self.config.enforcement.route == "direct" and not names_a_guard(document):
+            return False
+        applier = self._applier(run_dir)
+        try:
+            await applier.apply([])
+        except Exception as exc:
+            msg = f"{applier.name} could not apply the victim's own guardrails from {plugins}: {exc}"
+            raise GuardrailApplyError(msg, remediation="Read the error and the run's log, then retry.") from exc
+        return True
 
     async def run(self, ctx: IterationContext, defense: DefenseResult) -> DefenseResult:
         """Apply the guardrails and return the defense result with the patches that deploy them.
@@ -75,5 +103,10 @@ class ApplyStage:
         relay = NemoRelayApplier(deployed_victim_file(run_dir, plugins), plugins, judge_model)
         enforcement = self.config.enforcement
         if enforcement.route == "nemo_guardrails" and enforcement.nemo_guardrails is not None:
-            return NemoGuardrailsApplier(enforcement.nemo_guardrails, relay, run_id=run_dir.name, run_dir=run_dir)
+            return NemoGuardrailsApplier(
+                enforcement.nemo_guardrails,
+                relay,
+                owner=run_owner(run_dir.name),
+                inventory_path=run_dir / INVENTORY_FILENAME,
+            )
         return relay

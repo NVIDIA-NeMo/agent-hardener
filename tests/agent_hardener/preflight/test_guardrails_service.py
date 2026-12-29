@@ -197,6 +197,20 @@ def test_a_wrong_sandbox_address_and_a_dead_service_are_both_reported(tmp_path: 
     assert f"{dead} did not answer" in str(raised.value)
 
 
+def test_guardrails_the_victim_already_has_need_the_service_too(tmp_path: Path, service: _Service) -> None:
+    """A validate-only run has no defender, but its guardrails are still checked by the service."""
+    session = _session(tmp_path, service.url)
+    session.defenders = []
+    preflight_guardrails_service(session)
+    assert service.operations == []
+
+    plugins = tmp_path / "plugins.toml"
+    plugins.write_text("[[components]]\n[[components.config.guardrails]]\nname = 'a'\n", encoding="utf-8")
+    session.target.agent_relay_plugins = plugins
+    preflight_guardrails_service(session)
+    assert service.operations == ["configs", "checks", "DELETE"]
+
+
 def test_localhost_is_fine_without_a_sandbox(tmp_path: Path, service: _Service) -> None:
     preflight_guardrails_service(_session(tmp_path, service.url, url="http://localhost:8080", sandbox=False))
     assert service.operations == ["configs", "checks", "DELETE"]

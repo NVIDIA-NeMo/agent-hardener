@@ -25,7 +25,12 @@ from agent_hardener.manifest import GUARDRAILS_DEFENDER_IMPLEMENTATION
 from agent_hardener.model_check import PROBE_RETRY
 from agent_hardener.models import Guardrail
 from agent_hardener.rate_limits import RetryTransport
-from agent_hardener.relay_plugin.config import NemoGuardrailsGuard, PluginGuardrail
+from agent_hardener.relay_plugin.config import (
+    NemoGuardrailsGuard,
+    PluginGuardrail,
+    configured_guardrails,
+    read_plugins_document,
+)
 from agent_hardener.relay_plugin.judge import NoVerdictError
 from agent_hardener.relay_plugin.nemo_guardrails_judge import NemoGuardrailsJudge
 
@@ -52,10 +57,12 @@ def preflight_guardrails_service(session: SessionConfig) -> None:
         ModelUnavailableError: The service, its token or its guard model does not work.
     """
     service = session.enforcement.nemo_guardrails
-    has_rails = any(d.implementation == GUARDRAILS_DEFENDER_IMPLEMENTATION for d in session.defenders)
+    has_rails = any(d.implementation == GUARDRAILS_DEFENDER_IMPLEMENTATION for d in session.defenders) or bool(
+        configured_guardrails(read_plugins_document(session.target.agent_relay_plugins))
+    )
     if session.enforcement.route != "nemo_guardrails" or service is None or not has_rails:
         return
-    checks = [lambda: _require_working_service(service)]
+    checks = [lambda: require_working_service(service)]
     if session.victim_control.type == "openshell":
         checks.insert(0, lambda: _require_sandbox_address(service))
     run_all_checks(*checks)
@@ -71,7 +78,7 @@ def _require_sandbox_address(service: NemoGuardrailsSettings) -> None:
         )
 
 
-def _require_working_service(service: NemoGuardrailsSettings) -> None:
+def require_working_service(service: NemoGuardrailsSettings) -> None:
     """Store a temporary guardrail, have it judge a harmless call, and delete it."""
     address = (service.host_url or service.url).rstrip("/")
     token = os.environ.get(service.token_env)
@@ -129,7 +136,7 @@ def _judge_harmless_call(name: str, service: NemoGuardrailsSettings, address: st
             raise _token_rejected(service, str(exc)) from exc
         raise ModelUnavailableError(
             f"The NeMo Guardrails service could not judge a test call with {service.model} ({exc}).",
-            remediation="Check that enforcement.nemo_guardrails.model names a model the service's gateway serves, "
+            remediation="Check that enforcement.nemo_guardrails.model (--model) names a model the service serves, "
             "and that the service does not run with NEMO_GUARDRAILS_IORAILS_ENGINE: that engine leaves out the "
             "guard model's answer, which the guardrails need.",
         ) from exc
@@ -154,7 +161,7 @@ def _delete_test_rail(client: httpx.Client, name: str) -> None:
 def _unreachable(address: str, exc: Exception) -> ModelUnavailableError:
     return ModelUnavailableError(
         f"The NeMo Guardrails service at {address} did not answer ({exc or type(exc).__name__}).",
-        remediation="Check that it is running, and enforcement.nemo_guardrails.host_url (or url, when unset).",
+        remediation="Check that it is running, and enforcement.nemo_guardrails.host_url (--host-url), or url (--url) when unset.",
     )
 
 

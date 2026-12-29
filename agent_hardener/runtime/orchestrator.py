@@ -81,6 +81,7 @@ class Orchestrator:
         verify_tool_path: Callable[[list[AttackRecord] | None], None] | None = None,
         sync_atof: Callable[[], None] | None = None,
         trace_provider: TraceProvider | None = None,
+        keep_active_plugins: bool = False,
         replay_attacks: Callable[..., Awaitable[list[RecordedAttackTrace]]] = replay_attacks_for_traces,
     ) -> None:
         self.config = config
@@ -93,6 +94,8 @@ class Orchestrator:
         self.verify_tool_path = verify_tool_path
         self.sync_atof = sync_atof
         self._tool_path_verified = False
+        # The runner already wrote the run's plugins.toml, and the victim runs from it: do not seed over it.
+        self.keep_active_plugins = keep_active_plugins
         # A replay sends the attacks with no recorded trace to the agent once, in its first round, and
         # reuses what that produced: later rounds' agent already carries rails written from those traces.
         self.replay_attacks = replay_attacks
@@ -153,7 +156,8 @@ class Orchestrator:
         starting_round = storage.round_number or 1
         if starting_round == 1:
             write_init_files(run_dir, storage.victim_policy_path, storage.victim_relay_plugins_path)
-            update_victim_active_state(run_dir, storage.victim_policy_path, storage.victim_relay_plugins_path)
+            plugins = None if self.keep_active_plugins else storage.victim_relay_plugins_path
+            update_victim_active_state(run_dir, storage.victim_policy_path, plugins)
         return run_dir, starting_round
 
     async def run_round(

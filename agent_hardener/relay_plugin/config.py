@@ -167,6 +167,15 @@ def configured_guardrails(document: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def names_a_guard(document: dict[str, Any]) -> bool:
+    """Whether a Relay plugins.toml document has its guardrails judged by the NeMo Guardrails service."""
+    components = document.get("components")
+    return isinstance(components, list) and any(
+        isinstance(entry, dict) and isinstance(entry.get("config"), dict) and "guard" in entry["config"]
+        for entry in components
+    )
+
+
 def read_plugins_document(path: Path | None) -> dict[str, Any]:
     """A Relay plugins.toml as a document; an empty one when the run has none yet."""
     if path is None or not path.exists():
