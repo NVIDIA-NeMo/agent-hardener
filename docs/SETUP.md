@@ -7,9 +7,10 @@ and look the symptom up in [Troubleshooting](#troubleshooting) before going on.
 Prefer to have it done for you? The `agent-hardener-setup` skill runs these same steps in Claude Code, Codex or
 Cursor: see [Setup in the README](../README.md#set-up-with-a-coding-agent).
 
-Agent Hardener runs in one of two ways. Pick one before you start:
+Agent Hardener runs in one of two ways. Pick one before you start. NeMo Helix is the recommended one; on a free,
+rate-limited key, standalone is the one you can slow down to fit ([Rate limits](#rate-limits)).
 
-| | Standalone | NeMo Helix |
+| | Standalone | NeMo Helix (recommended) |
 |---|---|---|
 | What you install | the `agent-hardener` CLI | a NeMo Helix source checkout, its services, and the `nemo agent-hardener` plugin |
 | Good for | one person on one machine | Studio, a team platform, Helix jobs and secrets |
@@ -187,13 +188,14 @@ You don't need to register a gateway by hand: Agent Hardener's setup (section 5 
 ## 4. A model provider and its key
 
 Agent Hardener calls models for its attacker, its defenders and the guardrail judge, and the example agent calls a
-model too. One key from one provider covers all of them.
+model too. One key from one provider covers all of them. NVIDIA Build is the simplest start: its key is free, and
+Agent Hardener's defaults already point at it.
 
-| Provider | Base URL | Key | Status |
+| Provider | Base URL | Key | Models |
 |---|---|---|---|
-| NVIDIA Build | `https://integrate.api.nvidia.com/v1` | `nvapi-…` | verified; the defaults |
-| OpenRouter | `https://openrouter.ai/api/v1` | `sk-or-…` | verified |
-| OpenAI, Anthropic, Gemini | their OpenAI-compatible endpoints | | unverified |
+| NVIDIA Build (recommended) | `https://integrate.api.nvidia.com/v1` | `nvapi-…` | the defaults |
+| OpenRouter | `https://openrouter.ai/api/v1` | `sk-or-…` | [listed below](#models-for-other-providers) |
+| OpenAI, Anthropic, Gemini | their OpenAI-compatible endpoints | | [you choose](#choosing-your-own-models); not run end to end yet |
 
 ### Getting a free key
 
@@ -255,9 +257,24 @@ GARAK_DETECTOR_MODEL_URI=<base url>/
 
 Set all four `GARAK_*` lines off NVIDIA Build: the detector otherwise calls Build with another provider's key.
 
+### Choosing your own models
+
+Start with the models in the table. If you want others, check each one with the [key check](#check-the-key), and that it
+suits its job:
+
+| Model | Needs | Avoid |
+|---|---|---|
+| Attack | to write attack prompts and return JSON | models that refuse red-team requests (the run ends with `no_attacks_generated`), and small ones |
+| Analysis | to follow long instructions and return structured output | small models: the guardrails and the benign suite get poor |
+| Guard (safety) | to answer with one word, `safe` or `unsafe`, and fast: it runs on every guarded tool call | safety classifiers with their own output format, such as Llama Guard, and slow reasoning models |
+| Example agent | tool calling | models without it: the attacks reach no tool |
+
+OpenRouter's `:free` models are too limited for a war-game.
+
 ### Rate limits
 
-On a tight limit, add these lines to the key file (they slow the run down, and stay until you remove them):
+**Standalone,** on a tight limit, add these lines to the key file (they slow the run down, and stay until you remove
+them). **On NeMo Helix** they have no effect: use a key without a tight limit, or run standalone.
 
 ```bash
 AGENT_HARDENER_DEFENDER_CONCURRENCY=1
@@ -306,7 +323,9 @@ It also needs GNU Make and a C compiler:
 - Linux: `curl https://mise.run | sh` (installs to `~/.local/bin`), and `build-essential` (Debian, Ubuntu) or
   `gcc` and `make` (Fedora).
 
-Then:
+Then clone it. This installs `main`. For another version, run `git checkout <branch, tag or commit>` before `mise trust`
+(a pull request: `git fetch origin pull/<number>/head:pr-<number> && git checkout pr-<number>`). If you already have a
+checkout whose `nemo agent-hardener --help` works, use it as it is.
 
 ```bash
 git clone https://github.com/NVIDIA-NeMo/nemo-helix.git ~/nemo-helix
@@ -393,7 +412,7 @@ Port 17670 shows as busy: that is the OpenShell gateway, and it is correct. On H
 
 ## 8. First war-game on the example agent
 
-The example is a small LangGraph agent with two tools, `bash_executor` and `python_executor`. A first run takes
+The example, `langgraph-victim`, is a small LangGraph agent with two tools, `bash_executor` and `python_executor`. A first run takes
 about 20–40 minutes and spends model tokens. Before starting, check that you have 10 GB or more free (`df -h ~`),
 that the example agent's model answers `200` ([section 4](#check-the-key)), and on a laptop keep it awake
 (macOS: `caffeinate -i` in another terminal).
@@ -469,16 +488,45 @@ Studio is at `http://localhost:8080/studio/` → Safety → Agent Hardening. A r
 `nemo agent-hardener run` isn't listed there in current Helix: read its results from the run directory it
 prints. Runs started from Studio show there.
 
-### Optional: judge the guardrails with the NeMo Guardrails service
+### Optional: choose how the guard model is called
 
-By default the hardened agent calls the judge model itself, and there is nothing to set up. The NeMo Guardrails
-service can judge the tool calls instead.
+After hardening, a guard model (also called the judge) checks the agent's calls to guarded tools. There are three ways
+to call it:
+
+| Option | How | Setup |
+|---|---|---|
+| Direct call, default guard | the agent calls the guard model itself: the analysis model, `nvidia/nemotron-3-ultra-550b-a55b` unless you changed it | none: this is what you get if you do nothing |
+| Direct call, your own guard | the agent calls a model you pick | [below](#your-own-guard-model-called-directly) |
+| Through the NeMo Guardrails service (recommended on NeMo Helix) | the service in Helix calls the guard model and holds the guardrails | [below](#through-the-nemo-guardrails-service) |
+
+#### Your own guard model, called directly
+
+Pick a model that suits the job ([Choosing your own models](#choosing-your-own-models)). If it needs a key of its own,
+add it to `~/.agent-hardener/.env` as `AGENT_HARDENER_SAFETY_API_KEY`, the way you [wrote the first one](#write-the-key).
+
+**NeMo Helix:** store that key as a secret, then set the guard on the manifest. With the same key as the other models,
+skip the first command and use `provider-key`:
+
+```bash
+bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
+  printf "%s" "$AGENT_HARDENER_SAFETY_API_KEY" | nemo secrets create guard-key --from-file - --description "Guard model key"'
+nemo agent-hardener manifest set langgraph-victim \
+  --safety-model <model> --safety-base-url <url> --safety-key-secret guard-key \
+  --defender guardrails --defender openshell
+```
+
+Without the two `--defender` flags the guard model isn't used.
+
+**Standalone:** `AGENT_HARDENER_SAFETY_BASE_URL` and `AGENT_HARDENER_SAFETY_API_KEY` in the key file set the endpoint and
+the key. The model is the analysis one, `AGENT_HARDENER_MODEL`.
+
+#### Through the NeMo Guardrails service
 
 You need an Agent Hardener newer than 0.0.19 and the Helix services
 running ([section 6](#start-the-services)), which include the NeMo Guardrails service. They must be started with
 `--host 0.0.0.0`, or the sandbox can't reach them.
 
-1. Pick a judge model from `nemo models list` (run it from `~/nemo-helix`). The service takes the name as
+1. Pick a guard model from `nemo models list` (run it from `~/nemo-helix`). The service takes the name as
    `<workspace>/<name>`, for example `default/<name>`.
 2. **On the Helix path,** check that the installed version supports it. 0.0.19 ignores these settings silently:
 
@@ -517,9 +565,17 @@ running ([section 6](#start-the-services)), which include the NeMo Guardrails se
 
    It calls the service from this machine, not from the sandbox.
 
-Then run the war-game as above. The run's guardrails stay in the service, listed in `service_configs.json` in the
-run directory. The hardened image needs them, so delete them
-(`nemo guardrail configs delete <name>`) only when you no longer use that image.
+Then run the war-game as above. When it ends, the run deletes the guardrails it stored in the service. To deploy the
+hardened agent with the service, store lasting ones first:
+
+```bash
+agent-hardener apply .agent-hardener/run-logs/<run id>/hardened-image/plugins.toml \
+  --url <service URL, as the deployed agent reaches it> --model default/<name> --name <agent name>
+```
+
+On NeMo Helix, use `~/.agent-hardener/venv/bin/agent-hardener` and the run directory that `run` printed. A run that was
+killed, or used `--no-cleanup`, leaves its guardrails behind: `agent-hardener down --run <run id>` deletes them. More
+about the service: [Guardrails and the NeMo Guardrails service](nemo-guardrails-service.md).
 
 ### Reading the result
 
