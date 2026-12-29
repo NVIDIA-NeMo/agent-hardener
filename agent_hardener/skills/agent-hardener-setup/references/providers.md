@@ -189,6 +189,30 @@ Which value wins, highest first:
 Stale exports are the usual reason a change "does nothing". The `enforcement` settings below are the exception: there
 the environment (an export or the `--env-file`) wins over the manifest.
 
+## A guard model of your own, called directly
+
+The guard model (also called the judge, or the safety model) checks each call to a guarded tool. With a direct call,
+the hardened agent calls it itself, from inside the sandbox, with no service in between. The default is
+`nvidia/nemotron-3-ultra-550b-a55b` on the analysis endpoint, with the analysis key. For another one:
+
+1. Ask for its model id and base URL (OpenAI-compatible). It has to be a general chat model: Agent Hardener sends it
+   written instructions and expects a score from 0 to 1 back. A safety classifier with its own fixed output, such as
+   Llama Guard, doesn't fit: say so.
+2. Same provider as Agent Hardener's models? The same key works. Otherwise the user writes the guard's key into the env
+   file with SKILL.md step 4e's command, under the name `AGENT_HARDENER_SAFETY_API_KEY`.
+3. Check it: `check_model.sh --base-url <url> --model <id> --key-var <the key's name> --env-file ~/.agent-hardener/.env`
+   must print `HTTP 200`.
+4. Configure it once there is a manifest:
+   - **Helix:** a separate key goes into its own secret, `guard-key`, with helix.md step 5's command and
+     `$AGENT_HARDENER_SAFETY_API_KEY`; otherwise use `provider-key`. Then
+     `nemo agent-hardener manifest set <name> --safety-model <id> --safety-base-url <url> --safety-key-secret <secret> --defender guardrails --defender openshell`.
+     Without the `--defender` flags the guard model isn't used.
+   - **Standalone:** only the endpoint and the key can differ (`AGENT_HARDENER_SAFETY_BASE_URL` and
+     `AGENT_HARDENER_SAFETY_API_KEY` in the env file). The model id is always the analysis one, `AGENT_HARDENER_MODEL`:
+     say so when the user wants another.
+
+The sandbox allows the guard's host automatically.
+
 ## The NeMo Guardrails service as the judge (optional)
 
 After hardening, NeMo Relay intercepts each call to a guarded tool and a judge decides on it. By default

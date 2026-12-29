@@ -180,12 +180,19 @@ Then a second call, only for what those answers opened up:
   for the example agent.
 - The example agent uses the same provider as Agent Hardener. Don't ask; if the user wants another, see providers.md,
   "One key name, two providers".
-- **Guardrail judge** (only when the path is NeMo Helix on this machine): who checks the hardened agent's tool calls?
-  Offer the NeMo Guardrails service first, as the recommended option: it already runs inside Helix and keeps the
-  guardrails there. The alternative: the agent calls the judge model itself, with nothing to set up. Say that the
-  service needs an Agent Hardener newer than 0.0.19, and that with an older one the agent calls the judge model itself
-  until it is upgraded. On the standalone path don't ask; if the user wants the service, providers.md, "The NeMo
-  Guardrails service as the judge", covers both paths.
+- **Guard** (header `Guard`; only when the path is NeMo Helix on this machine): "After hardening, a guard model checks
+  the agent's tool calls. How should it be called?"
+  - "Through NeMo Guardrails (Recommended)": "The NeMo Guardrails service inside Helix calls the guard model and keeps
+    the guardrails. Needs an Agent Hardener newer than 0.0.19; with an older one, the default guard is called directly
+    until it is upgraded."
+  - "Direct call, default guard": "No service in between: the agent calls Agent Hardener's default guard model,
+    `nvidia/nemotron-3-ultra-550b-a55b`, on your model endpoint. Nothing to set up."
+  - "Direct call, my own guard": "No service in between: the agent calls a guard model you name. I'll ask for its model
+    id, endpoint and key."
+
+  With OpenAI, Anthropic or Gemini, the default guard is the Agent Hardener model picked for that provider: name that one.
+  For their own guard, follow providers.md, "A guard model of your own, called directly". On the standalone path don't
+  ask; if the user wants the service, providers.md, "The NeMo Guardrails service as the judge", covers both paths.
 - **Workspace** (Helix path with a saved remote context, helix.md §0): which one to use.
 - **Existing installs** (only when the plan would upgrade, replace or remove Helix or agent-hardener; ones that are
   only reused need no question): may you?
@@ -295,6 +302,7 @@ chose themselves (a different model, another provider) is a one-line question fi
 
 **If the user chose the NeMo Guardrails service** as the judge: once `nemo agent-hardener setup` is done, follow
 providers.md, "The NeMo Guardrails service as the judge". It checks the installed version first.
+**If they chose their own guard, called directly,** follow providers.md, "A guard model of your own, called directly".
 
 **f. Ports free.** `bash <skill-dir>/scripts/check_ports.sh --suggest 8000 8080 17670` (leave out 8080 for
 standalone). For a busy port the user wants to keep, offer the free port it suggests and where to set it

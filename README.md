@@ -124,6 +124,8 @@ on this machine."* It asks, in a short questionnaire:
 - **Model endpoint:** NVIDIA Build with a free key (recommended), the key you already have, OpenRouter or
   another provider. A free key is rate-limited, so a full war-game is slower and can time out.
 - **Path:** NeMo Helix (recommended) or standalone.
+- **Guard** (Helix only): who calls the guard model that checks the hardened agent's tool calls. The NeMo Guardrails
+  service (recommended), or the agent directly, with the default guard model or your own.
 - **Ports:** only when a default port is busy.
 
 It installs the OpenShell version Agent Hardener needs, and NeMo Helix from `main`, without asking. To use another
