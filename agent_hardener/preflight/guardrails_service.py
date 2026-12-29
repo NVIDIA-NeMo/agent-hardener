@@ -129,7 +129,9 @@ def _judge_harmless_call(name: str, service: NemoGuardrailsSettings, address: st
             raise _token_rejected(service, str(exc)) from exc
         raise ModelUnavailableError(
             f"The NeMo Guardrails service could not judge a test call with {service.model} ({exc}).",
-            remediation="Check that enforcement.nemo_guardrails.model names a model the service's gateway serves.",
+            remediation="Check that enforcement.nemo_guardrails.model names a model the service's gateway serves, "
+            "and that the service does not run with NEMO_GUARDRAILS_IORAILS_ENGINE: that engine leaves out the "
+            "guard model's answer, which the guardrails need.",
         ) from exc
     if verdict == "block":
         warn(

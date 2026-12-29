@@ -23,8 +23,8 @@ if TYPE_CHECKING:
     from .config import DirectGuard, PluginGuardrail
     from .policy import Verdict
 
-#: The only answers accepted. These words because the NeMo Guardrails service, which reads the answer itself
-#: on its route, knows only safe/unsafe and yes/no, and blocks on any other (such as "allow").
+#: The only answers accepted, on both routes. These words because the NeMo Guardrails service also reads the
+#: answer on its route, and knows only safe/unsafe and yes/no.
 _VERDICTS: dict[str, Verdict] = {"safe": "allow", "unsafe": "block"}
 #: The reasoning some models put before their answer, even when told not to.
 _THINKING_RE = re.compile(r"\A\s*<think>.*?</think>", re.DOTALL)

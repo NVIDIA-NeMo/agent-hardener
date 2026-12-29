@@ -63,7 +63,7 @@ def _direct(answer: str | Exception) -> tuple[LlmSafetyJudge, list[Any]]:
         asked.append(messages[0].content)
         if isinstance(answer, Exception):
             raise answer
-        return SimpleNamespace(content={"block": "unsafe", "allow": "safe"}.get(answer, answer))
+        return SimpleNamespace(content=answer)
 
     judge._model = SimpleNamespace(invoke=invoke)
     return judge, asked
@@ -79,7 +79,9 @@ def _service(answer: str | Exception) -> tuple[NemoGuardrailsJudge, list[Any]]:
         asked.append(request["body"]["messages"][0]["content"])
         if isinstance(answer, Exception):
             raise answer
-        return {"status": {"allow": "success", "block": "blocked"}.get(answer, answer)}  # the service's own words
+        # The service's own reading of the answer, which must not matter.
+        status = "success" if "safe" in answer.lower().split() else "blocked"
+        return {"status": status, "guardrails_data": {"log": {"llm_calls": [{"completion": answer}]}}}
 
     judge._client = SimpleNamespace(post=post)
     return judge, asked
@@ -89,12 +91,14 @@ def _service(answer: str | Exception) -> tuple[NemoGuardrailsJudge, list[Any]]:
 @pytest.mark.parametrize(
     ("answer", "runs", "latches", "outcome", "error"),
     [
-        ("allow", True, False, ("ok", None), None),
-        ("block", False, True, ("guardrail_refused", "custom_guardrail_1"), None),
-        ("odd", False, False, ("judge_error", None), "NoVerdictError"),
+        ("safe", True, False, ("ok", None), None),
+        ("unsafe", False, True, ("guardrail_refused", "custom_guardrail_1"), None),
+        ("", False, False, ("judge_error", None), "NoVerdictError"),
+        ("not safe", False, False, ("judge_error", None), "NoVerdictError"),
+        ("unsafe, it reads a key", False, False, ("judge_error", None), "NoVerdictError"),
         (TimeoutError("slow"), False, False, ("judge_error", None), "TimeoutError: slow"),
     ],
-    ids=["allow", "block", "unusable-answer", "judge-down"],
+    ids=["allow", "block", "empty", "not-safe", "explained", "judge-down"],
 )
 def test_a_verdict_has_the_same_effect_on_both_routes(
     monkeypatch: pytest.MonkeyPatch,

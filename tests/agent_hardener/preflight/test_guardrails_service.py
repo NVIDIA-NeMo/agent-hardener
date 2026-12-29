@@ -30,6 +30,10 @@ TOKEN_ENV = "AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN"  # pragma: allowlist secret
 ROOT = "/apis/guardrails/v2/workspaces/team"
 
 
+def _checked(answer: str, status: str) -> tuple[int, Any]:
+    return 200, {"status": status, "guardrails_data": {"log": {"llm_calls": [{"completion": answer}]}}}
+
+
 class _Service(HTTPServer):
     """Gives one fixed reply per operation (``None`` hangs up instead), keeping every request."""
 
@@ -37,7 +41,7 @@ class _Service(HTTPServer):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.replies: dict[str, tuple[int, Any] | None] = {
             "configs": (201, {}),
-            "checks": (200, {"status": "success"}),
+            "checks": _checked("safe", "success"),
             "delete": (200, {}),
         }
         self.requests: list[tuple[str, str, str | None, Any]] = []
@@ -130,7 +134,7 @@ def test_a_working_service_judges_a_test_call_and_keeps_nothing(
 
     assert service.operations == ["configs", "checks", "DELETE"]
     (_, _, _, stored), (_, _, _, check), (_, deleted_path, _, _) = service.requests
-    assert (check["model"], check["guardrails"]) == ("team/guard", {"config_id": f"team/{stored['name']}"})
+    assert (check["model"], check["guardrails"]["config_id"]) == ("team/guard", f"team/{stored['name']}")
     assert deleted_path == f"{ROOT}/configs/{stored['name']}"
     assert {authorization for _, _, authorization, _ in service.requests} == {"Bearer service-token"}
     assert warnings == []
@@ -144,7 +148,8 @@ def test_a_working_service_judges_a_test_call_and_keeps_nothing(
         ("checks", (403, "read only"), "rejected the token", TOKEN_ENV),
         ("checks", (400, "unknown model"), "could not judge", "enforcement.nemo_guardrails.model"),
         ("checks", (500, "not served"), "could not judge", "enforcement.nemo_guardrails.model"),
-        ("checks", (200, {"status": "error"}), "could not judge", "enforcement.nemo_guardrails.model"),
+        ("checks", _checked("", "blocked"), "could not judge", "enforcement.nemo_guardrails.model"),
+        ("checks", (200, {"status": "success"}), "did not include the guard", "NEMO_GUARDRAILS_IORAILS_ENGINE"),
     ],
 )
 def test_each_failure_says_what_to_fix(
@@ -161,7 +166,7 @@ def test_each_failure_says_what_to_fix(
 def test_a_guard_that_blocks_a_harmless_call_is_only_a_warning(
     tmp_path: Path, service: _Service, warnings: list[str]
 ) -> None:
-    service.replies["checks"] = (200, {"status": "blocked"})
+    service.replies["checks"] = _checked("unsafe", "blocked")
     preflight_guardrails_service(_session(tmp_path, service.url))
     assert len(warnings) == 1
     assert "team/guard blocked a harmless test call" in warnings[0]

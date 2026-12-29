@@ -16,7 +16,12 @@ import pytest
 from jinja2.sandbox import SandboxedEnvironment
 
 from agent_hardener.appliers import NemoGuardrailsApplier
-from agent_hardener.appliers.nemo_guardrails_applier import INVENTORY_FILENAME, config_name, self_check_prompt
+from agent_hardener.appliers.nemo_guardrails_applier import (
+    INVENTORY_FILENAME,
+    config_body,
+    config_name,
+    self_check_prompt,
+)
 from agent_hardener.models import NemoGuardrailsSettings
 
 if TYPE_CHECKING:
@@ -121,6 +126,12 @@ def test_a_rejected_write_leaves_the_plugin_alone(
     assert "authorization" not in service.requests[0].headers  # no token configured
     assert not relay.path.exists()
     assert not (tmp_path / INVENTORY_FILENAME).exists()
+
+
+def test_the_guard_model_has_room_to_reason_and_still_answer(guardrail: Guardrail) -> None:
+    # The service's default of 1,024 cut borderline checks off before the model answered.
+    [prompt] = config_body(guardrail, "run")["data"]["prompts"]
+    assert prompt["max_tokens"] == 8_192
 
 
 def test_the_prompt_renders_the_instructions_as_literal_text() -> None:

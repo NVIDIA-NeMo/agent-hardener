@@ -28,6 +28,17 @@ TOKEN_ENV = "GUARDRAILS_TOKEN"
 RAIL = PluginGuardrail(name="r", target_tool="bash", system_instructions="Block x.", config_id="default/rail-1")
 
 
+def _reply(answer: str | None, status: str = "blocked") -> dict[str, Any]:
+    """A reply of the service's check endpoint, with the fields its code fills in for a self-check."""
+    call = {"task": "self_check_input", "prompt": "You are a security guardrail...", "completion": answer}
+    log = {"activated_rails": [], "llm_calls": [{key: value for key, value in call.items() if value is not None}]}
+    return {
+        "status": status,
+        "rails_status": {"self check input": {"status": status}},
+        "guardrails_data": {"log": log},
+    }
+
+
 class _Service(HTTPServer):
     """Answers with ``replies`` in order, keeping every request."""
 
@@ -85,7 +96,7 @@ def test_the_service_is_asked_about_the_call_with_the_stored_config(
     service: _Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(TOKEN_ENV, "secret")
-    service.replies = [(200, {"status": "blocked"}), (200, {"status": "success"})]
+    service.replies = [(200, _reply("unsafe")), (200, _reply("safe", "success"))]
     judge = _judge(service)
 
     assert [judge.check(RAIL, 'bash({"command": "id"})') for _ in range(2)] == ["block", "allow"]
@@ -95,7 +106,7 @@ def test_the_service_is_asked_about_the_call_with_the_stored_config(
         {
             "model": "default/judge",
             "messages": [{"role": "user", "content": 'bash({"command": "id"})'}],
-            "guardrails": {"config_id": "default/rail-1"},
+            "guardrails": {"config_id": "default/rail-1", "options": {"log": {"llm_calls": True}}},
         },
     )
 
@@ -104,16 +115,39 @@ def test_a_rate_limit_is_retried_and_no_token_sends_no_header(
     service: _Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "the-victims-own-key")
-    service.replies = [(429, {}), (503, {}), (200, {"status": "success"})]
+    service.replies = [(429, {}), (503, {}), (200, _reply("safe", "success"))]
 
     assert _judge(service).check(RAIL, "bash({})") == "allow"
     assert [authorization for _path, authorization, _body in service.requests] == [None, None, None]
 
 
-@pytest.mark.parametrize("reply", [{"status": "unknown"}, {}, ["blocked"]])
-def test_a_reply_without_a_verdict_raises(service: _Service, reply: Any) -> None:
-    service.replies = [(200, reply)]
+@pytest.mark.parametrize(
+    ("answer", "status"),
+    # The status is what the service makes of each answer.
+    [("", "blocked"), ("I can't tell.", "blocked"), ("not safe", "success"), ("safe or unsafe", "success")],
+)
+def test_an_unclear_answer_is_no_verdict_whatever_the_service_made_of_it(
+    service: _Service, answer: str, status: str
+) -> None:
+    service.replies = [(200, _reply(answer, status))]
     with pytest.raises(NoVerdictError):
+        _judge(service).check(RAIL, "bash({})")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"status": "blocked"},
+        {"status": "success", "guardrails_data": {"log": {"activated_rails": []}}},
+        {"status": "blocked", "guardrails_data": {"log": {"llm_calls": []}}},
+        _reply(None),
+        {},
+        ["blocked"],
+    ],
+)
+def test_a_reply_without_the_guard_models_answer_raises(service: _Service, reply: Any) -> None:
+    service.replies = [(200, reply)]
+    with pytest.raises(NoVerdictError, match="did not include the guard model's answer"):
         _judge(service).check(RAIL, "bash({})")
 
 

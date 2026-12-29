@@ -38,6 +38,10 @@ _MAX_NAME_LENGTH = 63
 #: that writes a large file would always be refused.
 _MAX_PROMPT_LENGTH = 400_000
 
+#: For the guard model's reasoning and its answer. The service's default is 1,024: a model that reasons
+#: longer about a borderline call never gets to answer, and without an answer the call is refused.
+_MAX_ANSWER_TOKENS = 8_192
+
 #: Sending a write twice is safe: a create that already happened answers 409 and becomes an update.
 _RETRY = RetryPolicy(server_error_delays_s=(1.0, 4.0), retry_transport_errors=True)
 
@@ -149,6 +153,7 @@ def config_body(rail: Guardrail, run_id: str) -> dict[str, Any]:
                     "task": "self_check_input",
                     "content": self_check_prompt(rail.instructions),
                     "max_length": _MAX_PROMPT_LENGTH,
+                    "max_tokens": _MAX_ANSWER_TOKENS,
                 }
             ],
         },
