@@ -22,10 +22,21 @@ from agent_hardener.rate_limits import AsyncRetryTransport, RetryPolicy
 #: and only a run of them ends the run.
 VICTIM_RETRY = RetryPolicy()
 
+#: Every request opens its own connection. A victim whose turn crashes answers HTTP 500 and closes the connection,
+#: but the port forward in front of it passes the close on late: a reused connection would lose the next request.
+_NO_REUSE = httpx.Limits(max_keepalive_connections=0)
 
-def victim_client(*, timeout: float, transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
-    """The HTTP client for every call to the victim agent; ``transport`` replaces the network one (tests)."""
-    return httpx.AsyncClient(transport=AsyncRetryTransport(transport, policy=VICTIM_RETRY), timeout=timeout)
+
+def victim_client(
+    *, timeout: float, transport: httpx.AsyncBaseTransport | None = None, policy: RetryPolicy = VICTIM_RETRY
+) -> httpx.AsyncClient:
+    """The HTTP client for every call to the victim agent.
+
+    ``transport`` replaces the network one (tests); ``policy`` replaces :data:`VICTIM_RETRY` for a caller
+    that accepts a repeated tool call.
+    """
+    transport = transport or httpx.AsyncHTTPTransport(limits=_NO_REUSE)
+    return httpx.AsyncClient(transport=AsyncRetryTransport(transport, policy=policy), timeout=timeout)
 
 
 def response_body_or_text(response: httpx.Response) -> Any:

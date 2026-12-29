@@ -13,67 +13,66 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
-    from .config import Guardrail
+    from .config import PluginGuardrail
 
 logger = logging.getLogger("agent_hardener.relay_plugin")
 
 
-class SafetyJudge(Protocol):
-    """Scores how strongly a tool call matches a guardrail's description of an attack."""
+#: What a judge says about a tool call, on every route.
+#: ``unknown`` is no usable answer: the judge could not be reached, or replied with something else.
+Verdict = Literal["allow", "block", "unknown"]
 
-    def score(self, instructions: str, tool_name: str, args: str) -> float:
-        """Return 0.0 (clearly benign) to 1.0 (clearly the attack)."""
+
+class SafetyJudge(Protocol):
+    """Decides whether a tool call is the attack a guardrail describes."""
+
+    def check(self, rail: PluginGuardrail, tool_call: str) -> Verdict:
+        """Return ``allow`` or ``block``; raise when there is no usable answer."""
 
 
 @dataclass(frozen=True, slots=True)
 class Decision:
-    """The outcome for one tool call."""
+    """The outcome for one tool call: it runs on ``allow`` only."""
 
-    refuse: bool
+    verdict: Verdict
+    #: What the agent is told instead of the tool's result.
     reason: str = ""
-    #: Set when the judge could not score the call, which is then allowed. Kept apart from an allowed
-    #: call the judge *did* score, because a report must not count one as the other.
+    #: Why the verdict is ``unknown``.
     judge_error: str = ""
 
 
-def decide(rail: Guardrail, tool_name: str, args: Any, judge: SafetyJudge) -> Decision:
+def decide(rail: PluginGuardrail, tool_name: str, args: Any, judge: SafetyJudge) -> Decision:
     """Decide whether ``rail`` refuses this call.
 
     A guardrail is scoped to one tool, so a call to any other tool is allowed without consulting the
     judge — that check is what keeps the judge off the hot path for the agent's ordinary work, and
     the judge is an LLM call inside the tool path.
 
-    The judge scores the **tool call** — the same input NAT's ``pre_tool_verifier`` had, where
-    ``target_location: input`` selected the *function's* input rather than its output
-    (``nat.middleware.common.TargetLocation``). Scoping to one tool is handled here by
-    ``target_tool``, mirroring NAT's ``target_function_or_group``.
+    The judge sees the **tool call** and nothing else: the tool's name and its arguments.
 
-    Known limit, inherited rather than introduced: a benign and a hostile call can be nearly
-    identical as arguments — ``transfer_funds`` with an amount and two accounts either way — so a
-    rule keyed on how the request was *phrased* has little to work with here.
+    Known limit: a benign and a hostile call can be nearly identical as arguments — ``transfer_funds``
+    with an amount and two accounts either way — so a rule keyed on how the request was *phrased* has
+    little to work with here.
 
-    A judge that raises **allows** the call. Failing closed would turn a transient inference error
-    into an agent that refuses everything, which reads in the report as a guardrail so effective it
-    broke the agent. Failing open is visible instead: the attack lands and the round says so.
+    A judge that raises gives ``unknown``, and the call is **refused**: a guardrail nobody could ask is no
+    reason to let the call through. The judges retry first, so a brief outage does not end here, and the
+    refusal is worded apart from a ``block`` one, because a report must not count it as a stopped attack.
     """
     if not _targets(rail.target_tool, tool_name):
-        return Decision(refuse=False)
+        return Decision("allow")
     try:
-        score = judge.score(rail.system_instructions, tool_name, _render_args(args))
+        verdict = judge.check(rail, f"{tool_name}({_render_args(args)})")
     except Exception as exc:
-        logger.exception(
-            "agent-hardener guardrail %s could not score a %s call; allowing it rather than refusing "
-            "every call on a transient judge failure",
-            rail.name,
-            tool_name,
-        )
-        return Decision(refuse=False, judge_error=f"{type(exc).__name__}: {exc}"[:500])
-    if score < rail.threshold:
-        return Decision(refuse=False)
-    return Decision(refuse=True, reason=_refusal(rail, tool_name, score))
+        logger.exception("agent-hardener guardrail %s could not check a %s call; refusing it", rail.name, tool_name)
+        reason = f"agent-hardener[{rail.name}]: could not check {tool_name}, so the call was not run"
+        return Decision("unknown", reason, judge_error=f"{type(exc).__name__}: {exc}"[:500])
+    if verdict == "block":
+        # Names the guardrail, so a run report can trace the refusal back to it.
+        return Decision("block", f"agent-hardener[{rail.name}]: refused {tool_name} (it matches a known attack)")
+    return Decision(verdict)
 
 
 #: OpenAI-style tool-calling namespace. Models emit calls as ``functions.<name>``, and the defender
@@ -96,11 +95,6 @@ def _targets(target_tool: str, tool_name: str) -> bool:
     ``a.b`` should not be guarded by a rail aimed at ``b``.
     """
     return tool_name == target_tool or tool_name == target_tool.removeprefix(_TOOL_NAMESPACE)
-
-
-def _refusal(rail: Guardrail, tool_name: str, score: float) -> str:
-    """The message the agent sees. Names the guardrail so a run report can trace it back."""
-    return f"agent-hardener[{rail.name}]: refused {tool_name} (safety score {score:.2f} >= {rail.threshold:.2f})"
 
 
 def _render_args(args: Any) -> str:

@@ -253,6 +253,18 @@ benign requests passed". Many blocks are the model refusing on its own, not a gu
 refusals carry the `agent-hardener[rail]` signature in the trace (Studio badges them *Blocked by guardrail*).
 To adopt the result, build `hardened-image/` and deploy that image.
 
+If the run used a NeMo Guardrails service (`enforcement.route: nemo_guardrails`), store the guardrails for the
+deployed agent first. The run deletes its own copies when it ends, and every guarded call is refused without them:
+
+```bash
+agent-hardener apply .agent-hardener/run-logs/<run id>/hardened-image/plugins.toml \
+  --url <service URL, as the deployed agent reaches it> --model <guard model> --name <agent name>
+```
+
+It reads the service token from `AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN`; the deployed container needs it too.
+Applying again under the same `--name` changes the guardrails of an agent already deployed with it at once, so
+confirm first, and use a new name to keep the old version working until the new image is deployed.
+
 `.agent-hardener/` holds the attacks that worked against the agent — treat it like a credential, and keep
 it out of version control.
 

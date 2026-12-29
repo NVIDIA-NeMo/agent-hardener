@@ -9,7 +9,7 @@ import pytest
 
 from agent_hardener.errors import AttackerError, VictimUnavailableError
 from agent_hardener.models.contracts import AttackRecord
-from agent_hardener.runtime.stages.attack import raise_on_attacker_failure
+from agent_hardener.runtime.stages.attack import _with_attacker_instance_ids, raise_on_attacker_failure
 
 pytestmark = pytest.mark.unit
 
@@ -51,3 +51,21 @@ def test_a_victim_turn_timeout_is_reported_as_the_victim_not_the_attacker() -> N
     with pytest.raises(VictimUnavailableError) as exc_info:
         raise_on_attacker_failure([_Agent("garak-agent-breaker")], [record])
     assert exc_info.value.category == "victim_unavailable"
+
+
+def test_attacker_instance_ids_keep_live_preloaded_and_existing_ids_separate() -> None:
+    outputs = _with_attacker_instance_ids(
+        [
+            AttackRecord(agent_id="ab", agent_name="AB"),
+            AttackRecord(agent_id="ab", agent_name="AB"),
+            AttackRecord(agent_id="ab", agent_name="AB", metadata={"preloaded": True}),
+            AttackRecord(agent_id="tc", agent_name="TC", metadata={"attacker_instance_id": "custom-id"}),
+        ]
+    )
+
+    assert [record.metadata["attacker_instance_id"] for record in outputs] == [
+        "live:ab:0",
+        "live:ab:1",
+        "preloaded:ab:0",
+        "custom-id",
+    ]

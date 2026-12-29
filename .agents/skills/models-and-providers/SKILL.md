@@ -26,7 +26,7 @@ so "switching provider" means changing a model name, a base URL and a key — ne
 | --- | --- | --- | --- | --- |
 | Attack | garak red-team model + detector | `nvidia/nemotron-3-ultra-550b-a55b` at `https://integrate.api.nvidia.com/v1/` | `GARAK_RED_TEAM_MODEL_{NAME,URI,TYPE}`, `GARAK_DETECTOR_MODEL_{NAME,URI,TYPE}`, or the same keys lower-cased in the manifest `garak:` block — **but `garak-scan.yaml` wins when it exists** (`init` always writes it); env and manifest keys apply only when it is absent | `agent_hardener/agents/attackers/agent_breaker/config.py` |
 | Analysis | defenders + benign validator (synthesis and judging) | same model, NVIDIA endpoint | `AGENT_HARDENER_MODEL`, `AGENT_HARDENER_BASE_URL`, key `INFERENCE_API_KEY` | `agent_hardener/llm.py` |
-| Safety | the guardrail judge that runs inside the victim | the analysis model and endpoint | model: `safety_llm` in the `defender-guardrails` entry's `config`; endpoint/key: `AGENT_HARDENER_SAFETY_BASE_URL`, `AGENT_HARDENER_SAFETY_API_KEY` | `agent_hardener/relay_plugin/config.py`, `agent_hardener/agents/defenders/traces_guardrails_defender/nodes/component_writer.py` |
+| Safety | the guardrail judge that runs inside the victim | the analysis model and endpoint | model: `safety_llm` in the `defender-guardrails` entry's `config`; endpoint/key: `AGENT_HARDENER_SAFETY_BASE_URL`, `AGENT_HARDENER_SAFETY_API_KEY` | `agent_hardener/relay_plugin/config.py`, `agent_hardener/appliers/nemo_relay_applier.py` |
 | Victim | the agent under test | whatever the agent's own code uses | the agent's code and its secrets file | not Agent Hardener's — see `connect-victim-agent` |
 
 Keys: analysis uses `INFERENCE_API_KEY`. garak authenticates with `NIM_API_KEY`, which

@@ -19,10 +19,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from agent_hardener.models import AttackRecord, DefenderAnalysis, ValidationFeedback
+    from agent_hardener.models import AttackRecord, DefenderAnalysis, Guardrail, ValidationFeedback
     from agent_hardener.runtime.round_store import RoundStore
     from agent_hardener.runtime.run_recorder import RunRecorder
-    from agent_hardener.traces import AgentTrace
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,8 +35,6 @@ class IterationContext:
     iteration_dir: Path | None
     run_dir: Path | None
     validation_feedback: dict[str, ValidationFeedback] | None = None
-    #: This round's attack traces keyed by normalized prompt (live, or loaded by a replay with traces).
-    attack_traces: dict[str, AgentTrace] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,3 +43,5 @@ class DefenseResult:
 
     analyses: list[DefenderAnalysis]
     policy_patches: list[dict[str, Any]]
+    #: Every guardrail the run has written so far, or none when this iteration added none.
+    guardrails: list[Guardrail] = field(default_factory=list)

@@ -263,6 +263,7 @@ Desktop.ini
 # War-game run output from the example victim.
 examples/*/artifacts/
 
-# Architecture notes are kept locally, not in the repo; only the setup guide is tracked.
+# Architecture notes are kept locally, not in the repo. The guides listed here are the exception.
 docs/*
 !docs/SETUP.md
+!docs/nemo-guardrails-service.md

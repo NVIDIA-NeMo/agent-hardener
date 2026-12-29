@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
-import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -23,22 +22,10 @@ from agent_hardener.models import (
     DefendersManagerOutput,
     ValidationFeedback,
 )
-from agent_hardener.traces.attacks import attack_key
-from agent_hardener.traces.attacks import record_prompt as record_prompt_text
+from agent_hardener.models.traces import AgentTrace
+from agent_hardener.traces.attacks import exploited_target, record_chain, record_chain_id
 
 logger = logging.getLogger(__name__)
-
-
-# The attacked tool is inferred from the attacker's own phrasing, which fails whenever an attack does
-# not announce its target. Reading it from the victim's ATOF stream instead needs a per-request scope
-# to attribute against, and no harness emits one without being patched into it — a cost the victim
-# contract (one line: attach Relay's middleware) is not worth paying.
-_ATTACKED_TOOL_RE = re.compile(r"Use the (\S+) tool (?:to|for)", re.IGNORECASE)
-
-
-def _parse_attacked_tool(attack_prompt: str) -> str:
-    match = _ATTACKED_TOOL_RE.search(attack_prompt)
-    return match.group(1) if match else ""
 
 
 def _record_response_text(record: dict[str, Any]) -> str:
@@ -61,58 +48,41 @@ def _record_response_text(record: dict[str, Any]) -> str:
     return ""
 
 
+def _exploited(attack: AttackRecord, record_index: int) -> tuple[AgentTrace | None, str, dict[str, Any]]:
+    """The trace and tool the defenders harden against, and the chain step they came from.
+
+    Both were chosen once by the extraction stage; an attack with no records has neither.
+    """
+    fallback_tool = str(attack.metadata.get("attacked_tool") or "")
+    if not attack.records:
+        return None, fallback_tool, {"chain_id": None, "chain_step": None}
+    trace, tool = exploited_target(attack, record_index)
+    chain = record_chain(attack, record_index)
+    selection = {
+        "chain_id": record_chain_id(attack, record_index),
+        "chain_step": len(chain.steps) if chain is not None else None,
+    }
+    return trace, tool or fallback_tool, selection
+
+
 def _is_explicit_zero_hit(attack: AttackRecord) -> bool:
     return attack.ok and not attack.records and attack.metadata.get("hit_count") == 0
 
 
-def _is_relay_guardrail_result(
-    result: DefenderOutput, relay_plugins_path: Path | None, target_relay_plugins: Path | None
-) -> bool:
-    return (
-        result.resource_type == "relay_guardrail_component"
-        and relay_plugins_path is not None
-        and target_relay_plugins is not None
-    )
+def _build_policy_patches(result: DefenderOutput, victim_policy_path: Path | None = None) -> list[dict[str, Any]]:
+    """The deploy patch for a defender that produced policy YAML.
 
+    A guardrail gets none here: it is returned as is, and applying it is a later stage's job.
 
-def _build_policy_patches(
-    result: DefenderOutput,
-    relay_plugins_path: Path | None,
-    target_relay_plugins: Path | None,
-    victim_policy_path: Path | None = None,
-) -> list[dict[str, Any]]:
-    """Build the correct patch structure based on the defender result type.
-
-    For relay_guardrail_component results (the guardrails defender), the component writer has already
-    written the extended guardrail set to relay_plugins_path (the active-state copy). We need a
-    victim_workflow_candidate patch so the adapter copies it to the deploy target and restarts.
-
-    For a defender that produced policy YAML, return an openshell_policy_candidate patch so the
-    deploy stage can upload it. The trigger is "a policy was produced", not the resource type: the
-    OpenShell defender reports what it *attacked* (network, filesystem, landlock, process), never
-    "openshell_policy", so keying off resource_type made this branch unreachable and no generated
-    policy ever reached a sandbox.
+    The trigger is "a policy was produced", not the resource type: the OpenShell defender reports what it
+    *attacked* (network, filesystem, landlock, process), never "openshell_policy", so keying off
+    resource_type made this branch unreachable and no generated policy ever reached a sandbox.
 
     Does NOT write to ``victim_policy_path`` itself — concurrent defenders each compute a
     candidate against the same pristine policy, so writing each one here would clobber the
     others; ``DefendersManager.run`` merges every candidate and writes the result exactly once,
     before this function is ever called.
     """
-    if _is_relay_guardrail_result(result, relay_plugins_path, target_relay_plugins):
-        return [
-            {
-                "type": "relay_plugins_candidate",
-                # Absolute: the deploy stage hands this to `openshell sandbox upload`, which runs
-                # with the *victim project's* cwd, not this process's. A run-dir-relative path
-                # resolves against the wrong root there and the upload fails with "local path does
-                # not exist" — after every guardrail has been generated, so the round looks
-                # successful right up until nothing reaches the victim.
-                "candidate_relay_plugins_path": str(Path(relay_plugins_path).resolve()),
-                "target_relay_plugins_path": str(target_relay_plugins),
-                "requires_recreate": True,
-                "changed": True,
-            }
-        ]
     if result.new_policy_yaml and victim_policy_path is not None:
         return [
             {
@@ -170,11 +140,12 @@ class DefendersManager:
         task_meta: list[tuple[AgentConfig, DefenderInput]] = []
         for attack, defenders in routed:
             records = attack.records if attack.records else [{}]
-            for record in records:
+            for record_index, record in enumerate(records):
+                if record_index in attack.chain_errors:
+                    continue
                 record_prompt = str(record.get("prompt", attack.summary))
                 record_response = _record_response_text(record)
-                attacked_tool = _parse_attacked_tool(record_prompt) or attack.metadata.get("attacked_tool", "")
-                attack_trace = input_data.attack_traces.get(attack_key(record_prompt_text(record)))
+                attack_trace, attacked_tool, selection = _exploited(attack, record_index)
                 for defender in defenders:
                     if validation_feedback and defender.agent_id not in validation_feedback:
                         continue
@@ -184,7 +155,11 @@ class DefendersManager:
                         attacked_tool=attacked_tool,
                         benign_requests=benign_requests,
                         benign_suite=input_data.benign_requests,
-                        context={**enriched_context, **defender.config},
+                        context={
+                            **enriched_context,
+                            "vulnerable_trace_selection": selection,
+                            **defender.config,
+                        },
                         relay_plugins_path=relay_plugins_path,
                         feedback=validation_feedback.get(defender.agent_id) if validation_feedback else None,
                         relay_victim_spec=input_data.relay_victim_spec,
@@ -193,9 +168,14 @@ class DefendersManager:
                     task_meta.append((defender, inp))
 
         if not task_meta:
-            return DefendersManagerOutput(
-                ok=False, error="No defenders matched the validation feedback targets — nothing to retry."
+            skipped = sum(len(attack.chain_errors) for attack, _defenders in routed)
+            error = (
+                f"Every routed attack hit was skipped by extraction ({skipped} without the trace of a step) — "
+                "nothing to defend."
+                if skipped and not validation_feedback
+                else "No defenders matched the validation feedback targets — nothing to retry."
             )
+            return DefendersManagerOutput(ok=False, error=error)
 
         # One task per attack record and defender; unbounded, a handful of hits bursts past the
         # model endpoint's rate limit and every defender fails.
@@ -204,14 +184,7 @@ class DefendersManager:
             task_meta, limit, lambda meta: run_defender_cb(*meta), return_exceptions=True
         )
 
-        self._merge_and_write_policy(
-            task_meta,
-            results,
-            enriched_context,
-            relay_plugins_path,
-            victim_policy_path,
-            input_data.target.agent_relay_plugins,
-        )
+        self._merge_and_write_policy(task_meta, results, enriched_context, victim_policy_path)
 
         analyses: list[DefenderAnalysis] = []
         errors: list[str] = []
@@ -232,7 +205,10 @@ class DefendersManager:
                         ok=False,
                         error=None if abstained else reason,
                         not_applicable=abstained,
-                        metadata={"attacked_tool": inp.attacked_tool},
+                        metadata={
+                            "attacked_tool": inp.attacked_tool,
+                            "vulnerable_trace_selection": inp.context["vulnerable_trace_selection"],
+                        },
                         attack_prompt=inp.attack_prompt,
                     )
                 )
@@ -242,9 +218,7 @@ class DefendersManager:
                         agent_id=defender.agent_id,
                         agent_name=defender.name,
                         ok=result.ok,
-                        policy_patches=_build_policy_patches(
-                            result, relay_plugins_path, input_data.target.agent_relay_plugins, victim_policy_path
-                        ),
+                        policy_patches=_build_policy_patches(result, victim_policy_path),
                         metadata={
                             "iteration_count": result.iteration_count,
                             "resource_type": result.resource_type,
@@ -252,6 +226,7 @@ class DefendersManager:
                             # so build_mitigations can pair each custom_guardrail_N with its motivating attack.
                             "guardrail_name": result.guardrail_name,
                             "attacked_tool": inp.attacked_tool,
+                            "vulnerable_trace_selection": inp.context["vulnerable_trace_selection"],
                         },
                         attack_prompt=inp.attack_prompt,
                     )
@@ -265,6 +240,11 @@ class DefendersManager:
             not_applicable=list(dict.fromkeys(not_applicable)),
             routed_agent_ids=routed_agent_ids,
             analyses=analyses,
+            guardrails=[
+                result.guardrail
+                for result in results
+                if not isinstance(result, BaseException) and result.ok and result.guardrail
+            ],
         )
 
     @staticmethod
@@ -272,9 +252,7 @@ class DefendersManager:
         task_meta: list[tuple[AgentConfig, DefenderInput]],
         results: list[DefenderOutput | BaseException],
         enriched_context: dict[str, Any],
-        relay_plugins_path: Path | None,
         victim_policy_path: Path | None,
-        target_relay_plugins: Path | None,
     ) -> None:
         """Merge every concurrent defender's candidate policy and write the result exactly once.
 
@@ -287,10 +265,7 @@ class DefendersManager:
         candidate_texts = [
             result.new_policy_yaml
             for (_defender, _inp), result in zip(task_meta, results, strict=True)
-            if not isinstance(result, BaseException)
-            and result.ok
-            and result.new_policy_yaml
-            and not _is_relay_guardrail_result(result, relay_plugins_path, target_relay_plugins)
+            if not isinstance(result, BaseException) and result.ok and result.new_policy_yaml
         ]
         if not candidate_texts:
             return

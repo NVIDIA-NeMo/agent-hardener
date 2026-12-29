@@ -4,7 +4,7 @@
 """How Agent Hardener talks to a victim: one resolved contract shared by every caller.
 
 Three places drive the victim and each used to hardcode its own request/response shape: the garak
-attacker (``agents/attackers/agent_breaker/config.py``), the victim probe
+attackers (``agents/attackers/garak/probe.py``), the victim probe
 (``agents/victims/openshell_victim.py``) and validator replay
 (``agents/validators/replay_http.py``). When they drift, an attack and its replay stop being the same
 request and a "blocked" verdict stops meaning anything.

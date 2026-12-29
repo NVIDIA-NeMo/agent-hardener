@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 from agent_hardener import garak_venv
 from agent_hardener.cli import app
 from agent_hardener.errors import ConfigError, SetupError
+from agent_hardener.openshell.gateway import GatewayResult
 
 runner = CliRunner()
 
@@ -169,11 +170,11 @@ def test_provision_creates_and_installs(tmp_path: Path, monkeypatch: pytest.Monk
     assert calls[1][calls[1].index("--torch-backend") + 1] == "cpu"  # no CUDA libraries in the venv
 
 
-def test_pinned_spec_carries_the_wheel_hash() -> None:
-    """A version bump that forgets the hash would silently drop artifact verification."""
-    assert garak_venv.GARAK_VERSION in garak_venv.GARAK_WHEEL_URL
-    assert garak_venv.GARAK_PINNED_SPEC.endswith(f"#sha256={garak_venv.GARAK_WHEEL_SHA256}")
-    assert len(garak_venv.GARAK_WHEEL_SHA256) == 64
+def test_pinned_spec_uses_a_fixed_garak_commit() -> None:
+    """A moving branch would make regression runs irreproducible."""
+    assert garak_venv.GARAK_PINNED_SPEC.endswith(f"@{garak_venv.GARAK_COMMIT}")
+    assert garak_venv.GARAK_REPO_URL in garak_venv.GARAK_PINNED_SPEC
+    assert len(garak_venv.GARAK_COMMIT) == 40
 
 
 # --- `agent-hardener setup` command -----------------------------------------------------------
@@ -184,6 +185,8 @@ def test_setup_command_success(monkeypatch: pytest.MonkeyPatch) -> None:
         return Path("/x/bin/python")
 
     monkeypatch.setattr(garak_venv, "provision_garak_venv", fake_provision)
+    # The real one rewrites ~/.config/openshell/gateway.toml and restarts the machine's gateway service.
+    monkeypatch.setattr("agent_hardener.cli.setup.register_local_gateway", lambda: GatewayResult(ok=True, message="ok"))
     result = runner.invoke(app, ["setup"])
     assert result.exit_code == 0
     assert "garak ready" in result.stdout

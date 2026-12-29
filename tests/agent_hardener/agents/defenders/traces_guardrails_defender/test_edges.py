@@ -15,7 +15,7 @@ import pytest
 from agent_hardener.agents.defenders.traces_guardrails_defender import llm as llm_module
 from agent_hardener.agents.defenders.traces_guardrails_defender.guardrails_defender_agent import run
 from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.benign_args import benign_args_node
-from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.component_writer import component_writer_node
+from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.finalize import finalize_node
 from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.guardrail_generator import (
     copied_literal_candidates,
     guardrail_generator_node,
@@ -118,7 +118,7 @@ def test_list_argument_values_are_linted_too(tmp_path: Path) -> None:
 
     run(inp, llm=llm, grader=llm)
 
-    assert outcome(tmp_path, inp)["lint_warnings"] == ["/etc/shadow-backup"]
+    assert outcome(tmp_path, inp)["lint_warnings"] == 1
 
 
 def test_the_default_model_serves_every_role_and_grades_at_temperature_zero(
@@ -178,7 +178,7 @@ def test_a_node_reached_without_a_tool_analysis_fails_loudly(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="needs a tool analysis"):
         guardrail_generator_node(state, llm=llm, grader=llm)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="needs a rail"):
-        component_writer_node(state)
+        finalize_node(state)
     untraced = DefenderState(input=defender_input(None, tmp=tmp_path), attack="a")
     with pytest.raises(ValueError, match="needs the attack's trace"):
         prepare_node(untraced)

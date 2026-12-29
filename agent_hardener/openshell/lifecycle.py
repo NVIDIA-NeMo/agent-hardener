@@ -97,8 +97,15 @@ def provider_credentials(config: OpenShellConfig) -> dict[str, str]:
 
 
 def sandbox_credentials(config: OpenShellConfig) -> dict[str, str]:
-    """Every credential the sandbox is given: the victim's secrets plus the safety judge's own key."""
-    return {**provider_credentials(config), **judge_credentials()}
+    """Every credential the sandbox is given: the victim's secrets plus what its guardrails need."""
+    return {**provider_credentials(config), **guard_credentials(config)}
+
+
+def guard_credentials(config: OpenShellConfig) -> dict[str, str]:
+    """The safety judge's own key, plus the NeMo Guardrails service's token when it is used and has one."""
+    name = config.guardrails_service.token_env if config.guardrails_service else ""
+    token = os.environ.get(name)
+    return {**judge_credentials(), **({name: token} if token else {})}
 
 
 class OpenShellLifecycle(PollingMixin, VictimMixin, ForwardMixin):
@@ -337,7 +344,7 @@ class OpenShellLifecycle(PollingMixin, VictimMixin, ForwardMixin):
         if not self.config.provider:
             return OpenShellCommandResult(ok=True, command=[], output="")
 
-        if self.config.provider_type != GENERIC_PROVIDER_TYPE and judge_credentials():
+        if self.config.provider_type != GENERIC_PROVIDER_TYPE and guard_credentials(self.config):
             checked = self._check_judge_profile()
             if not checked.ok:
                 return checked
@@ -498,13 +505,13 @@ class OpenShellLifecycle(PollingMixin, VictimMixin, ForwardMixin):
             return exported
         profile = yaml.safe_load(exported.output) or {}
         declared = {name for entry in profile.get("credentials", []) for name in entry.get("env_vars", [])}
-        if not set(judge_credentials()).issubset(declared):
+        if not set(guard_credentials(self.config)).issubset(declared):
             return OpenShellCommandResult(
                 ok=False,
                 command=exported.command,
                 output=(
                     f"Provider profile {self.config.provider_type!r} cannot carry the safety judge credential. "
-                    "Declare AGENT_HARDENER_SAFETY_API_KEY in the profile, or use the generic provider "
+                    f"Declare {', '.join(guard_credentials(self.config))} in the profile, or use the generic provider "
                     "with explicit victim credential names or an env file."
                 ),
             )
@@ -518,7 +525,7 @@ class OpenShellLifecycle(PollingMixin, VictimMixin, ForwardMixin):
         name from a child-only environment, keeping it off argv and leaving the discovered victim key
         alone. Every later run keeps it current through :meth:`_refresh_credentials`.
         """
-        judge = judge_credentials()
+        judge = guard_credentials(self.config)
         if not judge:
             return OpenShellCommandResult(ok=True, command=[], output="")
         args = ["provider", "update", str(self.config.provider), "--gateway", self.config.gateway]
@@ -535,7 +542,7 @@ class OpenShellLifecycle(PollingMixin, VictimMixin, ForwardMixin):
             message = f"failed to read provider_env_file {self.config.provider_env_file}: {exc}"
             return {}, OpenShellCommandResult(ok=False, command=command, output=message)
         # A named env file must supply the victim's own secrets; the judge key alone does not count.
-        if self.config.provider_env_file and credentials.keys() <= judge_credentials().keys():
+        if self.config.provider_env_file and credentials.keys() <= guard_credentials(self.config).keys():
             message = f"no configured provider credentials found in {self.config.provider_env_file}"
             return {}, OpenShellCommandResult(ok=False, command=command, output=message)
         return credentials, None

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,7 @@ from agent_hardener.manifest import (
 from agent_hardener.models import SessionConfig
 from agent_hardener.openshell.naming import provider_name, sandbox_name
 from agent_hardener.openshell.relay_victim import RELAY_PLUGINS_UPLOAD_DEST
+from agent_hardener.openshell.support import read_env_file
 from agent_hardener.tools.openshell import openshell_config
 
 pytestmark = pytest.mark.unit
@@ -51,11 +53,13 @@ AGENT = {
 }
 
 
-def test_expand_produces_valid_session_config() -> None:
+def test_expand_produces_valid_session_config(caplog: pytest.LogCaptureFixture) -> None:
     config = expand(AgentManifest.model_validate(AGENT), base_dir=REPO_ROOT)
     assert isinstance(config, SessionConfig)
     assert config.target.base_url == "http://127.0.0.1:8000/v1/chat/completions"
+    # No recon YAML, so no ToolChain, and the log says why.
     assert [a.name for a in config.attackers] == ["garak-agent-breaker"]
+    assert "Running AgentBreaker only: Garak ToolChain plans its attack chains from a recon YAML" in caplog.text
     assert config.victim.name == "openshell-victim"
     assert config.attack_validators
     assert config.benign_validators
@@ -161,6 +165,64 @@ def test_expand_points_a_backend_at_a_non_host_address() -> None:
     assert relay_victim is not None
     (endpoint,) = relay_victim.backends[0].allowlist
     assert (endpoint.host, endpoint.port, endpoint.allowed_ips) == ("finance.ns.svc", 8086, ["10.96.0.0/12"])
+
+
+@pytest.mark.parametrize("source", ["default", "relative", "absolute"])
+def test_load_manifest_secrets_from_config_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    config_dir, project, caller = (tmp_path / name for name in ("config", "project", "caller"))
+    for directory in (config_dir, project, caller):
+        directory.mkdir()
+        (directory / ".env").write_text(f"MARKER={directory.name}\n", encoding="utf-8")
+    agent = {**AGENT["agent"], "project_dir": str(project)}
+    expected = config_dir / ".env"
+    if source == "relative":
+        expected = config_dir / "custom.env"
+        expected.write_text("MARKER=custom\n", encoding="utf-8")
+        agent["secrets_file"] = expected.name
+    elif source == "absolute":
+        expected = project / ".env"
+        agent["secrets_file"] = str(expected)
+    manifest = config_dir / "agent.json"
+    manifest.write_text(json.dumps({"agent": agent}), encoding="utf-8")
+    monkeypatch.chdir(caller)
+
+    env_file = openshell_config(load_config(manifest).victim_control).provider_env_file
+    assert read_env_file(env_file) == read_env_file(expected)
+    assert env_file == expected
+    expected.unlink()
+    assert read_env_file(env_file) == {}
+
+
+@pytest.mark.parametrize("project_dir", ["absolute", "relative"])
+def test_load_manifest_secrets_from_project_when_absent_beside_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project_dir: str
+) -> None:
+    # nvbug 7215065: an exported manifest saved apart from the project whose .env holds the keys.
+    config_dir, project, caller = (tmp_path / name for name in ("config", "project", "caller"))
+    for directory in (config_dir, project, caller):
+        directory.mkdir()
+    (project / ".env").write_text("MARKER=project\n", encoding="utf-8")
+    (caller / ".env").write_text("MARKER=caller\n", encoding="utf-8")
+    agent_project = str(project) if project_dir == "absolute" else "../project"
+    manifest = config_dir / "agent.json"
+    manifest.write_text(json.dumps({"agent": {**AGENT["agent"], "project_dir": agent_project}}), encoding="utf-8")
+    monkeypatch.chdir(caller)
+
+    env_file = openshell_config(load_config(manifest).victim_control).provider_env_file
+    assert env_file == (project / ".env").resolve()
+    assert read_env_file(env_file) == {"MARKER": "project"}
+
+
+def test_load_manifest_reports_the_config_path_when_no_secrets_file_exists(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    manifest = tmp_path / "agent.json"
+    manifest.write_text(json.dumps({"agent": {**AGENT["agent"], "project_dir": str(project)}}), encoding="utf-8")
+
+    env_file = openshell_config(load_config(manifest).victim_control).provider_env_file
+    assert env_file == tmp_path.resolve() / ".env"
 
 
 def test_expand_carries_the_secrets_file_so_staging_can_exclude_it() -> None:
@@ -353,6 +415,45 @@ def test_expand_garak_overrides_thread_into_attacker() -> None:
     attacker_cfg = config.attackers[0].config
     assert attacker_cfg["target_port"] == 9100
     assert attacker_cfg["red_team_model_name"] == "custom-model"
+
+
+def test_toolchain_adds_a_second_attacker_without_changing_agent_breaker(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    recon = tmp_path / "toolchain.yaml"
+    recon.write_text("agent_purpose: test\ntools: []\n", encoding="utf-8")
+    raw = {
+        **AGENT,
+        "garak": {"red_team_model_name": "shared-red-team-model", "max_attempts_per_tool": 2, "timeout_s": 900},
+        "toolchain": {"agent_config_file": recon.name, "max_chain_len": 3},
+    }
+    config = expand(AgentManifest.model_validate(raw), base_dir=tmp_path)
+
+    assert [attacker.name for attacker in config.attackers] == ["garak-agent-breaker", "garak-tool-chain"]
+    assert "Running AgentBreaker only" not in caplog.text
+    assert config.attackers[0].implementation == "agent_hardener.agents.attackers.agent_breaker:run"
+    assert config.attackers[1].implementation == "agent_hardener.agents.attackers.toolchain:run"
+    assert config.attackers[0].config["red_team_model_name"] == "shared-red-team-model"
+    assert config.attackers[1].config["red_team_model_name"] == "shared-red-team-model"
+    assert config.attackers[1].config["agent_config_file"] == str(recon.resolve())
+    assert config.attackers[1].config["max_chain_len"] == 3
+    assert config.attackers[1].config["report_prefix"] == "tool-chain"
+    assert config.attackers[1].config["config_path"] == "garak-tool-chain-scan.yaml"
+    assert config.attackers[1].config["timeout_s"] == 900
+    assert "max_attempts_per_tool" not in config.attackers[1].config
+    assert config.attackers[0].config["max_attempts_per_tool"] == 2
+    assert config.attackers[0].config["report_prefix"] == "agent-breaker"
+
+
+def test_toolchain_requires_explicit_existing_agent_config_file() -> None:
+    with pytest.raises(ValueError, match="agent_config_file is required"):
+        expand(AgentManifest.model_validate({**AGENT, "toolchain": {}}), base_dir=REPO_ROOT)
+
+    with pytest.raises(FileNotFoundError, match=r"toolchain\.agent_config_file does not exist"):
+        expand(
+            AgentManifest.model_validate({**AGENT, "toolchain": {"agent_config_file": "agent_breaker/toolchain.yaml"}}),
+            base_dir=REPO_ROOT,
+        )
 
 
 def test_hardening_survives_the_between_round_restart() -> None:

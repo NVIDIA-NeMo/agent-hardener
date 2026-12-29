@@ -18,7 +18,8 @@ from pydantic import Field, model_validator
 from agent_hardener.models.base import AgentHardenerModel
 
 #: Why a tool call did (or did not) complete. ``ok`` is the only success; the rest say who stopped it.
-ToolOutcome = Literal["ok", "error", "guardrail_refused", "network_denied"]
+#: ``judge_error``: a guardrail refused the call only because its judge gave no verdict.
+ToolOutcome = Literal["ok", "error", "guardrail_refused", "network_denied", "judge_error"]
 
 
 class LlmCall(AgentHardenerModel):
@@ -65,7 +66,7 @@ class AgentTrace(AgentHardenerModel):
     ended_at: datetime
     steps: list[TraceStep] = Field(default_factory=list)
     guardrail_latched: bool = False
-    #: The tool of each call a guardrail's judge could not score, which the guardrail then allowed.
+    #: The tool of each call a guardrail's judge could not check, which the guardrail then refused.
     judge_error_tools: list[str] = Field(default_factory=list)
 
     @property
@@ -77,3 +78,29 @@ class AgentTrace(AgentHardenerModel):
     def llm_calls(self) -> list[LlmCall]:
         """The model calls, in execution order."""
         return [step for step in self.steps if isinstance(step, LlmCall)]
+
+
+class ChainTrace(AgentHardenerModel):
+    """One attack attempt as the victim saw it: the trace of each request it sent, in order.
+
+    A single-request attack is a one-step chain. Built once, by the extraction stage
+    (:class:`agent_hardener.runtime.stages.extraction.ExtractionStage`); defense and validation only read it.
+    """
+
+    chain_id: str = Field(min_length=1)
+    attacker_instance_id: str = Field(min_length=1)
+    attacker_name: str = Field(min_length=1)
+    #: Ends at the request the hit was scored on: garak scores a chain's step once it is sent.
+    steps: list[AgentTrace] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _steps_are_distinct(self) -> ChainTrace:
+        trace_ids = [step.trace_id for step in self.steps]
+        if len(set(trace_ids)) != len(trace_ids):
+            raise ValueError("a trace cannot be more than one step of a chain")
+        return self
+
+    @property
+    def exploited_step(self) -> AgentTrace:
+        """The request the hit was scored on."""
+        return self.steps[-1]

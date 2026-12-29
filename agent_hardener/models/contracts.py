@@ -12,14 +12,14 @@ routing. See ``agent_hardener/runtime/stages/defense.py`` for that boundary.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
 from agent_hardener.models.agent import AgentConfig, TargetInput
 from agent_hardener.models.base import AgentHardenerModel, ValidatorKind
 from agent_hardener.models.infra import RelayVictimSpec
-from agent_hardener.models.traces import AgentTrace
+from agent_hardener.models.traces import AgentTrace, ChainTrace
 
 
 class Artifact(AgentHardenerModel):
@@ -48,6 +48,12 @@ class AttackRecord(AgentHardenerModel):
     ok: bool = True
     summary: str = ""
     records: list[dict[str, Any]] = Field(default_factory=list)
+    #: One per record, by position: the record's chain, or ``None`` for a single-request hit with no trace.
+    #: Empty until the extraction stage (:class:`agent_hardener.runtime.stages.extraction.ExtractionStage`) runs.
+    chains: list[ChainTrace | None] = Field(default_factory=list)
+    #: Why extraction could not build the chain of a record, by record position. Such a record has no chain,
+    #: is not defended against, and its validation result is ``skipped``.
+    chain_errors: dict[int, str] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
     artifacts: list[Artifact] = Field(default_factory=list)
     error: str | None = None
@@ -81,12 +87,29 @@ class DefenderInput(AgentHardenerModel):
     attack_trace: AgentTrace | None = None
 
 
+class Guardrail(AgentHardenerModel):
+    """One guarded tool and the instructions that decide which of its calls to refuse.
+
+    It says what to guard, never where or how it is enforced: that is up to the appliers.
+    """
+
+    name: str = Field(min_length=1)
+    target_tool: str = Field(min_length=1)
+    instructions: str = Field(min_length=1)
+    action: Literal["refusal"] = "refusal"
+    #: The attack that motivated this guardrail, so reports can pair the two.
+    attack_id: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class DefenderOutput(AgentHardenerModel):
     """Standard output returned from every individual defender to the manager."""
 
     ok: bool
     error_message: str | None = None
     new_policy_yaml: str | None = None
+    #: The guardrail it wrote, for a defender that writes guardrails.
+    guardrail: Guardrail | None = None
     iteration_count: int = 0
     resource_type: str | None = None
     # For the guardrails defender: the ``custom_guardrail_N`` guardrail it generated, so the manager can
@@ -109,8 +132,6 @@ class DefendersManagerInput(AgentHardenerModel):
     available_defenders: list[AgentConfig] = Field(default_factory=list)
     # The run's victim_control.config["relay_victim"] spec, threaded into every DefenderInput built below.
     relay_victim_spec: RelayVictimSpec | None = None
-    #: The round's attack traces keyed by normalized prompt (``traces.attacks.attack_key``).
-    attack_traces: dict[str, AgentTrace] = Field(default_factory=dict)
 
 
 class DefenderAnalysis(AgentHardenerModel):
@@ -139,6 +160,8 @@ class DefendersManagerOutput(AgentHardenerModel):
     not_applicable: list[str] = Field(default_factory=list)
     routed_agent_ids: list[str] = Field(default_factory=list)
     analyses: list[DefenderAnalysis] = Field(default_factory=list)
+    #: The guardrails the defenders wrote this time, in the order their attacks were routed.
+    guardrails: list[Guardrail] = Field(default_factory=list)
 
 
 class VictimResult(AgentHardenerModel):
@@ -166,6 +189,7 @@ class ValidatorReport(AgentHardenerModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     artifacts: list[Artifact] = Field(default_factory=list)
     error: str | None = None
+    #: Chain ids (``ChainTrace.chain_id``) of the attacks that still landed.
     false_negatives: list[str] = Field(default_factory=list)
     false_positives: list[str] = Field(default_factory=list)
 
@@ -184,10 +208,16 @@ class VictimControlResult(AgentHardenerModel):
 # Well-known ``AgentRunInput.context`` key: the ready-to-use directory an agent writes its artifacts into,
 # resolved by the authority and injected as a string (agents cross a serializable boundary, so no Path).
 ARTIFACT_DIR_KEY = "artifact_dir"
+# Well-known ``AttackRecord.metadata`` key: the attack's id, unique in its round (stamped by the attack stage).
+ATTACKER_INSTANCE_ID_KEY = "attacker_instance_id"
 
 # Well-known context key carrying the current victim policy YAML (text) the policy defender edits — seeded
 # from the run's initial (inferred) policy so the defender starts from it rather than an empty document.
 CURRENT_POLICY_KEY = "current_policy"
+
+# Well-known context key carrying the run's next guardrail numbers: one iterator shared by the defenders running
+# at the same time, so that no two guardrails get the same name.
+GUARDRAIL_NUMBERS_KEY = "guardrail_numbers"
 
 
 class AgentRunInput(AgentHardenerModel):

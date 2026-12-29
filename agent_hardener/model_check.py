@@ -77,7 +77,7 @@ def probe_generation(
     """
     url = base_url.rstrip("/") + "/chat/completions"
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    payload = {"model": model, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1, **(extra_body or {})}
+    payload = {"model": model, "messages": [{"role": "user", "content": 'respond in json: {"status": "pong"}'}], "max_tokens": 1, **(extra_body or {})}
     try:
         with _probe_client(timeout) as client:
             resp = client.post(url, headers=headers, json=payload)

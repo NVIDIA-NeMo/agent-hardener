@@ -11,11 +11,14 @@ noticed for two campaigns.
 
 from __future__ import annotations
 
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from agent_hardener.agents.defenders.defenders_manager import _build_policy_patches
 from agent_hardener.models.contracts import DefenderOutput
 from agent_hardener.runtime.adapters import openshell_policy_patch
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _result(resource_type: str, yaml_text: str = "network_policies: {}\n") -> DefenderOutput:
@@ -44,7 +47,7 @@ def test_a_generated_policy_produces_a_deployable_patch(tmp_path: Path) -> None:
     """
     policy_path = tmp_path / "policy.yaml"
 
-    patches = _build_policy_patches(_result("network"), None, None, policy_path)
+    patches = _build_policy_patches(_result("network"), policy_path)
 
     assert len(patches) == 1
     assert patches[0]["type"] == "openshell_policy_candidate"
@@ -59,7 +62,7 @@ def test_every_resource_type_the_defender_emits_is_deployable(tmp_path: Path) ->
     never match. That assertion would have passed for the whole time no policy was deploying.
     """
     for resource_type in ("network", "filesystem", "landlock", "process"):
-        patches = _build_policy_patches(_result(resource_type), None, None, tmp_path / "p.yaml")
+        patches = _build_policy_patches(_result(resource_type), tmp_path / "p.yaml")
         assert openshell_policy_patch(patches) is not None, f"{resource_type} produced nothing deployable"
 
 
@@ -67,14 +70,14 @@ def test_only_network_changes_may_hot_reload(tmp_path: Path) -> None:
     """Filesystem, landlock and process edits cannot be applied to a running sandbox."""
     policy_path = tmp_path / "policy.yaml"
 
-    assert _build_policy_patches(_result("network"), None, None, policy_path)[0]["requires_recreate"] is False
+    assert _build_policy_patches(_result("network"), policy_path)[0]["requires_recreate"] is False
     for resource_type in ("filesystem", "landlock", "process"):
-        patch = _build_policy_patches(_result(resource_type), None, None, policy_path)[0]
+        patch = _build_policy_patches(_result(resource_type), policy_path)[0]
         assert patch["requires_recreate"] is True, f"{resource_type} must force a recreate"
 
 
 def test_no_policy_yaml_produces_no_patch(tmp_path: Path) -> None:
-    assert _build_policy_patches(DefenderOutput(ok=True, resource_type="network"), None, None, tmp_path) == []
+    assert _build_policy_patches(DefenderOutput(ok=True, resource_type="network"), tmp_path) == []
 
 
 def test_a_recreate_from_any_patch_wins(tmp_path: Path) -> None:
@@ -109,27 +112,3 @@ def test_merging_does_not_mutate_the_defender_s_own_patch() -> None:
     openshell_policy_patch([original, _candidate(requires_recreate=True)])
 
     assert original["requires_recreate"] is False
-
-
-def test_guardrail_candidate_path_is_absolute(tmp_path: Path) -> None:
-    """The deploy stage uploads this path from the victim project's cwd, not this process's.
-
-    A run-dir-relative path resolves against the wrong root there, and the upload fails with "local
-    path does not exist" only *after* every guardrail has been generated — so the round reports
-    fifteen successful defenders and still leaves the victim unguarded.
-    """
-    plugins = tmp_path / "victim-active-state" / "plugins.toml"
-    plugins.parent.mkdir(parents=True)
-    plugins.write_text("version = 1\n", encoding="utf-8")
-    result = DefenderOutput(ok=True, new_policy_yaml="version = 1\n", resource_type="relay_guardrail_component")
-
-    patches = _build_policy_patches(
-        result,
-        relay_plugins_path=plugins,
-        target_relay_plugins=Path("/etc/nemo-relay/plugins.toml"),
-        victim_policy_path=None,
-    )
-
-    (patch,) = patches
-    assert Path(patch["candidate_relay_plugins_path"]).is_absolute()
-    assert Path(patch["candidate_relay_plugins_path"]).is_file()

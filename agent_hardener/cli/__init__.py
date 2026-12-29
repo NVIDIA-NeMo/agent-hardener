@@ -8,6 +8,7 @@ replacement: expand the manifest, bring up host backends, build + harden the age
 clean up (the garak agent_breaker attacker spawns the garak CLI itself). ``init`` scaffolds a manifest
 plus a ``garak-scan.yaml`` config; ``up``/``down``/``status`` expose the sandbox lifecycle, and ``stage`` writes
 the victim build context for hosts that build the image elsewhere and pass it back with ``--victim-image``.
+``apply`` stores a run's guardrails in the NeMo Guardrails service the deployed agent will use.
 
 One module per command lives beside this file; importing them here registers each on the shared ``app``.
 The import order fixes the order commands appear in ``--help``.
@@ -18,9 +19,9 @@ from __future__ import annotations
 import sys
 
 from agent_hardener.cli._app import app
-from agent_hardener.cli import run, synth_benign, serve, lifecycle, setup, preflight, init, inspect, skills
+from agent_hardener.cli import run, apply, synth_benign, serve, lifecycle, setup, preflight, init, inspect, skills
 
-__all__ = ["app", "init", "inspect", "lifecycle", "main", "run", "serve", "setup", "skills", "synth_benign"]
+__all__ = ["app", "apply", "init", "inspect", "lifecycle", "main", "run", "serve", "setup", "skills", "synth_benign"]
 
 
 def main(argv: list[str] | None = None) -> None:

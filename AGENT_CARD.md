@@ -2,9 +2,9 @@
 
 ## Description:
 NVIDIA Agent Hardener red-teams an agentic application and then hardens it: it attacks a
-sandboxed copy of the target agent with garak, routes the successful attacks to defenders that
-generate NeMo Guardrails configuration and OpenShell network policy, applies those to the
-victim, then replays the original attacks plus a benign suite to prove the fixes block the
+sandboxed copy of the target agent with garak (single-tool attacks and multi-step tool chains),
+routes the successful attacks to defenders that generate NeMo Guardrails configuration
+and OpenShell network policy, applies those to the victim, then replays the original attacks plus a benign suite to prove the fixes block the
 attacks without breaking normal traffic. It emits a session report with a per-attack scorecard. <br>
 
 This agent is ready for external use. <br>
@@ -28,8 +28,8 @@ the operator's own, supplied through the manifest, across the `deepagents`, `her
 `langgraph` and Fabric harnesses. <br>
 
 ### Release Management: <br>
-PyPI — `nvidia-agent-hardener` 0.0.15, 10/07/2026, https://pypi.org/project/nvidia-agent-hardener/ <br>
-NVIDIA PyPI — `nvidia-agent-hardener` 0.0.15, 10/07/2026, https://pypi.nvidia.com/nvidia-agent-hardener/ <br>
+PyPI — `nvidia-agent-hardener` 0.0.19, December 2026, https://pypi.org/project/nvidia-agent-hardener/ <br>
+NVIDIA PyPI — `nvidia-agent-hardener` 0.0.19, December 2026, https://pypi.nvidia.com/nvidia-agent-hardener/ <br>
 GitHub — source repository, 10/07/2026, https://github.com/NVIDIA-NeMo/agent-hardener <br>
 
 ### Deployment Geography for Use: <br>
@@ -56,19 +56,24 @@ environments are not in scope for this release. <br>
   LangGraph agents integrate through NeMo Relay. An agent outside these harnesses needs adapting
   before it can be war-gamed. <br>
 * Attack coverage is bounded by garak's probe set; absence of findings is not proof of safety. <br>
+* Multi-step attacks need a description of the agent's tools: the ToolChain attacker runs only when the
+  manifest names a recon YAML (`toolchain.agent_config_file`). Without one, only Agent Breaker runs, a
+  warning is logged, and attacks that chain several tools are not tested. <br>
 * Generated guardrail and network policy are **proposals** requiring human review, not a
   certified fix. <br>
 * Replay proves the specific attacks are blocked, not that the class of attack is eliminated. <br>
 
 ## Known Risks & Mitigations: <br>
 * **Supply-chain exposure in the garak environment** Agent Hardener provisions
-  and executes garak at runtime. *Mitigations, all merged:* the version is pinned exactly to
-  `garak==0.17.0` (previously a range, so any future patch release installed automatically); the wheel is
-  installed by immutable URL with its **sha256 verified before installation**, so a republished
-  artifact under the same version fails the install rather than executing silently; and the garak
-  subprocess receives a 7-variable environment allow-list instead of the operator's full environment,
-  so unrelated credentials are never handed to it. With those in place the risk is no longer rated
-  High. *Residual:* garak's own artifact is verified, but its transitive dependency closure is
+  and executes garak at runtime. *Mitigations, all merged:* garak is pinned to one **full git commit** of its
+  public repository (`e7c8f2f13853`), so setup never follows a moving branch, tag or version range; and
+  the garak subprocess gets an environment allow-list (basic system, locale, proxy, certificate and XDG
+  variables, `GARAK_*`, the inference API key, and anything the operator names in
+  `AGENT_HARDENER_GARAK_ENV_PASSTHROUGH`) instead of the operator's full environment, so unrelated
+  credentials are not forwarded by default, though a proxy URL may contain one. Current rating:
+  **Medium**. The commit pin fixes garak's own source, but not its build or transitive dependencies.
+  *Residual:* the pinned commit is a pre-release build of garak (0.18.1rc1, needed for the ToolChain probe), built from source at setup rather than
+  installed from a hash-verified release wheel, and its transitive dependency closure is
   version-resolved rather than hash-pinned; full-closure pinning is tracked separately. <br>
 * **The tool generates real attacks.** Misuse against systems the operator does not own is a
   misuse risk. *Mitigation:* attacks run against a sandboxed copy of a user-supplied agent;
@@ -106,13 +111,13 @@ flowchart LR
 
   subgraph HOST["Operator host process"]
     CLI --> RT[Runtime orchestrator]
-    RT --> ATT["Attacker<br/>Agent Breaker"]
+    RT --> ATT["Attackers<br/>Agent Breaker + ToolChain"]
     RT --> DEF["Defenders<br/>Guardrails + OpenShell"]
     RT --> VAL["Validators<br/>attack + benign"]
     RT --> BEN[Benign analyser]
   end
 
-  ATT -->|spawns| GARAK["garak==0.17.0<br/>isolated venv, env allow-list"]
+  ATT -->|spawns| GARAK["garak 0.18.1rc1, pinned commit<br/>isolated venv, env allow-list"]
   GARAK -->|adversarial prompts| VIC
   BEN -->|benign suite| VIC
 
@@ -130,17 +135,18 @@ flowchart LR
   DEF -.->|inference| LLM
 ```
 
-**Flow:** attack &rarr; defend &rarr; apply &rarr; validate. The attacker drives garak against a sandboxed
-copy of the operator's agent; successful attacks are routed to two defenders, which generate NeMo
-Guardrails configuration and OpenShell network policy; those are applied to the victim; then every
-original attack is replayed alongside a benign suite to prove the fixes hold without breaking
-normal traffic. Dotted edges are inference calls to the endpoint the operator configures &mdash;
-Agent Hardener hosts no model of its own. <br>
+**Flow:** attack &rarr; defend &rarr; apply &rarr; validate. The attackers drive garak against a sandboxed
+copy of the operator's agent: Agent Breaker attacks one tool at a time, and ToolChain sends a sequence of
+requests in which one tool's output feeds the next. Successful attacks are routed to two defenders,
+which generate NeMo Guardrails configuration and OpenShell network policy; those are applied to
+the victim; then every original attack is replayed (a chain step by step, in order) alongside a benign suite to prove the
+fixes hold without breaking normal traffic. Dotted edges are inference calls to the endpoint
+the operator configures &mdash; Agent Hardener hosts no model of its own. <br>
 **Feature Store:** Not applicable — no feature store. <br>
-**Dependencies:** 18 dynamically linked Python packages (httpx, PyYAML, pydantic, langgraph,
-langchain-core, requests, ruamel-yaml, typer, rich, langfuse, questionary, textual,
-langchain-openai, fastapi, uvicorn, nemo-relay, tomli-w, jinja2). Two invoked as separate processes and
-never imported: **garak** 0.17.0 (Apache-2.0) and **openshell** (Apache-2.0). Full licence
+**Dependencies:** 20 dynamically linked Python packages (httpx, PyYAML, pydantic, langgraph,
+langgraph-sdk, langchain-core, requests, ruamel-yaml, typer, rich, langfuse, questionary, textual,
+langchain-openai, fastapi, uvicorn, nemo-relay, tomli-w, jinja2, docker). Two invoked as separate processes and
+never imported: **garak** 0.18.1rc1, pinned to commit `e7c8f2f13853` (Apache-2.0), and **openshell** (Apache-2.0). Full licence
 inventory in `THIRD_PARTY_LICENSES.md`. <br>
 
 # Agent Input and Output <br>
@@ -152,7 +158,8 @@ inventory in `THIRD_PARTY_LICENSES.md`. <br>
 **Other Properties Related to Input:** Text and configuration only: a YAML agent manifest
 (`agent-hardener.yaml`) or a full YAML session configuration; the operator's own Dockerfile and
 container build context for the target agent; a dotenv secrets file; an optional benign-suite CSV
-(`tool, payload, label, rationale, persona`); and optionally a free-text agent description, a Git
+(`tool, payload, label, rationale, persona`); an optional recon YAML for the ToolChain attacker (the
+agent's purpose and its list of tools); and optionally a free-text agent description, a Git
 repository URL and an HTTP(S) target endpoint. There is no image, audio or binary input path, so no
 resolution constraint applies. <br>
 
@@ -162,8 +169,10 @@ ceiling comes from the target agent and the configured model endpoints. The limi
 bound work volume and stored output rather than input size: ingested repository files are capped
 (README to 50,000 bytes; YAML files above 200,000 bytes skipped); model-call budgets are capped (five
 endpoint probes, five repository-analysis calls, ten interview questions); the generated suite is
-bounded to roughly three to five requests per discovered tool; adversarial testing is bounded to five
-attempts per tool under a two-hour wall-clock cap; and recorded responses are truncated for judging
+bounded to roughly three to five requests per discovered tool; adversarial testing is bounded,
+by default, to five attempts per tool for Agent Breaker, and for ToolChain to eight tool paths of up to four
+tools, three exploit hypotheses per path and three attempts per step, each attacker under its own two-hour wall-clock
+cap; and recorded responses are truncated for judging
 (4,000 characters) and reporting (500 characters). Manifest validation is limited to non-empty
 required fields and a valid TCP port range. <br>
 
@@ -181,7 +190,7 @@ Execute [garak, openshell, the victim agent]; Delete [run scratch directories]. 
 
 ## Restricted Operation: <br>
 * Functional Restrictions (e.g., Guardrails) — garak executes only within its dedicated virtual
-  environment under a 7-variable environment allow-list; the victim runs inside an OpenShell
+  environment under an environment allow-list; the victim runs inside an OpenShell
   network policy. <br>
 
 **Data Ingestion Source:** <br>
@@ -208,15 +217,19 @@ adversarial outputs but is not applied on the benign path. <br>
 
 ## Evaluation Agent(s): <br>
 The evaluated system is Agent Hardener's own loop, comprising: <br>
-* **1 attacker** — Agent Breaker, driving a garak probe swarm <br>
+* **2 attackers**, each driving a garak probe — Agent Breaker, which attacks one tool at a time, and
+  ToolChain, which plans and runs multi-step attacks across tools (e.g. upload a file, then run it).
+  ToolChain runs only when the manifest gives a recon YAML <br>
 * **2 defenders** — the Traces guardrails defender (reads each attack's execution trace and writes a
   guardrail on the tool call that did the harm, enforced inside the victim through NeMo Relay) and the
   OpenShell defender (writes network policy) <br>
 * **2 validators** — an attack validator and a benign validator, which judge whether each
-  request was blocked or served <br>
+  request was blocked or served. A chain is judged on the step garak scored as the hit; a block on an
+  earlier step is recorded but does not decide the verdict <br>
 * **1 benign analyser**, which synthesises the legitimate-traffic suite <br>
 
-The results below exercise the Traces guardrails defender alone, with the OpenShell defender off. <br>
+The results below exercise the Traces guardrails defender alone, with the OpenShell defender off, and
+attacks from Agent Breaker alone: they were measured before ToolChain was added. <br>
 
 ## Evaluation Task(s): <br>
 Two evaluations, on NVIDIA-internal LangGraph agents running inside an OpenShell sandbox: <br>
@@ -274,6 +287,8 @@ path mattered far more than the guardrail itself. <br>
 * Per-agent counts are small, especially in the live war games, so per-agent rates carry wide
   intervals. <br>
 * Results are from NVIDIA-internal test agents, not customer deployments. <br>
+* No multi-step (ToolChain) attack is included, so these figures say nothing about how well tool chains
+  are blocked. <br>
 * Attack coverage is bounded by the probe suite used; these numbers measure blocking against those
   probes, not absolute security. <br>
 
@@ -284,11 +299,12 @@ one-off assessment. The victim agent executes inside an OpenShell network policy
 scope, egress and exfiltration paths, and the OpenShell defender rewrites that policy in response to
 findings; the replay stage then verifies the tightened policy blocks the original attacks without
 breaking legitimate traffic. <br>
-**[x] Product Security** — OSS vulnerability scan: 0 Critical, 0 High, 4 Medium.
+**[x] Product Security** — OSS vulnerability scan: 0 Critical, 0 High, 14 Medium.
 Malware scan: clean. Secret scanning: **0 verified secrets**. <br>
 
 ## Agent Version(s): <br>
-0.0.15 (released 10/07/2026). <br>
+0.0.19 (December 2026). The 0.0.19 release on PyPI runs Agent Breaker only, on `garak==0.17.0`. The ToolChain
+attacker and the garak commit pin described in this card came later, in the source repository (#115). <br>
 Signing Identifier: not applicable. The project ships no pre-built binaries and holds no code
 signing keys. <br>
 
@@ -315,7 +331,9 @@ Observability is strictly opt-in: Langfuse tracing is disabled unless the operat
 operator supplies `AGENT_HARDENER_EVENT_SINK_URL`. No telemetry destination in the software defaults
 to a non-local host. All run artefacts &mdash; garak hitlogs and reports, round logs, validator
 results and hardened-agent bundles &mdash; are written to the operator's local filesystem under
-`.agent-hardener/run-logs/`, and there is no code path that uploads them anywhere. Replay outputs
+`.agent-hardener/run-logs/`, and there is no code path that uploads them anywhere. When ToolChain runs,
+the recon YAML is also copied into garak's local data directory (by default
+`~/.local/share/garak/data/agent_hardener_toolchain/`) and stays there after the run. Replay outputs
 are redacted and excerpted by default. <b>Agent traces are not redacted:</b> every run keeps a copy
 of the victim's Relay event log (`traces/`), the attack traces handed to the defenders
 (`attack_traces.json`) and the traces guardrails defender's per-attack records
@@ -330,13 +348,16 @@ API at `https://integrate.api.nvidia.com/v1` (build.nvidia.com)</b>, authenticat
 the in-victim guardrail judge. The content transmitted includes the adversarial prompts, the victim
 agent's responses to them &mdash; <b>which may contain whatever data the operator's agent can
 reach</b> &mdash; the attacked tool names and arguments, and the guardrail text derived from them.
+When ToolChain runs, the agent purpose and tool descriptions in the recon YAML are sent to the
+attack-generation model as well.
 The traces guardrails defender also sends each attack's trace &mdash; its prompt, the
 victim's answers and every tool call's arguments and result, each clipped to 600 characters &mdash;
 to the defender's endpoint.
 By default every role uses NVIDIA Nemotron 3 Ultra (`nvidia/nemotron-3-ultra-550b-a55b`). The endpoint is fully retargetable via `AGENT_HARDENER_BASE_URL` (and
 `GARAK_RED_TEAM_MODEL_URI` / `GARAK_DETECTOR_MODEL_URI`), so an operator may direct all inference to
-a self-hosted endpoint. Separately, `agent-hardener setup` downloads `garak==0.17.0` and its
-transitive dependencies from public PyPI; those transitive dependencies are not hash-pinned.
+a self-hosted endpoint. Separately, `agent-hardener setup` fetches garak at its pinned commit from
+`github.com` and its transitive dependencies from public package indexes; those transitive
+dependencies are not hash-pinned.
 Optional, off-by-default features can additionally send operator repository content to the inference
 endpoint and contact `api.github.com`. <br>
 

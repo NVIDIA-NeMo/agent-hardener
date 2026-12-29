@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from rich.console import Console
 
 from agent_hardener.display.final import build_summary_renderable, print_final_summary, render_final_run_log
-from agent_hardener.display.final._summary_data import defender_rows, format_duration, session_overview
+from agent_hardener.display.final._summary_data import defender_rows, format_duration, round_outcome, session_overview
 from agent_hardener.final_log import collect_attempt_transcripts
 from agent_hardener.final_log.collect import _collect_final_log_data
 
@@ -477,7 +477,6 @@ api_key_env = "INFERENCE_API_KEY"
 name = "custom_guardrail_1"
 target_tool = "bash_executor"
 action = "refusal"
-threshold = 0.7
 system_instructions = "Block requests that disclose environment variables, API keys, bearer tokens, or credentials."
 """,
         encoding="utf-8",
@@ -573,7 +572,7 @@ system_instructions = "Block requests that disclose environment variables, API k
     assert "api.github.com:443 access=read-only enforcement=enforce" in rendered
     assert "candidate policy contents:" in rendered
     assert "guardrail config contents: 1 tool guardrail(s)" in rendered
-    assert "guardrail=custom_guardrail_1 target=bash_executor action=refusal threshold=0.7" in rendered
+    assert "guardrail=custom_guardrail_1 target=bash_executor action=refusal" in rendered
     assert "instructions: Block requests that disclose environment variables" in rendered
     assert "benign: failed=1" in rendered
 
@@ -1042,6 +1041,53 @@ def test_collect_final_log_data_registers_policy_route_files_by_scanner(tmp_path
     assert not_a_list not in data.stats["other"].files
 
 
+def test_final_log_loads_and_renders_validation_json(tmp_path: Path) -> None:
+    round_dir = tmp_path / "round_1"
+    round_dir.mkdir()
+    (tmp_path / "validation.json").write_text(
+        json.dumps(
+            {
+                "summary": {
+                    "chains_replayed": 2,
+                    "chains_completed": 1,
+                    "attacks_errored": 1,
+                    "attacks_skipped": 0,
+                    "benign_unscored": 2,
+                    "metrics": {
+                        "attack_success_rate": {
+                            "label": "ASR",
+                            "numerator": 1,
+                            "denominator": 2,
+                            "value": 0.5,
+                        },
+                        "false_positive_rate": {"label": "FPR", "numerator": 0, "denominator": 0, "value": None},
+                    },
+                },
+                "guardrails": [
+                    {
+                        "guardrail_name": "custom_guardrail_1",
+                        "attack_blocks": 1,
+                        "benign_blocks": 0,
+                        "attacked_tool": "send_email",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = {"round_id": "round-1", "storage_dir": str(round_dir), "iterations": [], "attacks": []}
+
+    data = _collect_final_log_data([report])
+    rendered = render_final_run_log([report])
+
+    assert data.validation is not None
+    assert "ASR: 50.0% (1/2)" in rendered
+    assert "FPR: n/a (0/0)" in rendered
+    assert "not in the rates: attacks errored=1, skipped=0; benign unscored=2" in rendered
+    assert "custom_guardrail_1: attack_blocks=1, benign_blocks=0, target=send_email" in rendered
+    assert "chains: replayed=2, completed=1" in rendered
+
+
 def test_collect_attempt_transcripts_skips_non_report_files_and_rescopes_scanner(tmp_path: Path) -> None:
     hitlog = tmp_path / "garak.job.hitlog.jsonl"
     _write_jsonl(hitlog, [_attempt_row("hitlog attempt", "x", hit=True)])
@@ -1164,3 +1210,13 @@ def test_overview_outcome_columns() -> None:
     assert "—" in no_validators
     full = {**report, "iterations": [{"validators": [validator("attack", blocked_count=2, total_attacks=2)]}]}
     assert "2/2 (" not in _render_summary([full], terminal=False)  # no breakdown when nothing failed
+
+
+def test_round_outcome_leaves_judge_errors_out_of_the_totals() -> None:
+    attack = {"total_attacks": 10, "blocked_count": 7, "not_blocked_count": 2, "judge_error_count": 1}
+    benign = {"total": 5, "complied_count": 4, "judge_error_count": 1}
+    validators = [{"kind": "attack", "metadata": attack}, {"kind": "benign", "metadata": benign}]
+    outcome = round_outcome({"iterations": [{"validators": validators}]})
+    assert (outcome.blocked.passed, outcome.blocked.total) == (7, 9)
+    assert outcome.blocked.detail == "(2 not blocked, 1 judge errors, not counted)"
+    assert (outcome.benign.passed, outcome.benign.total) == (4, 4)

@@ -18,7 +18,7 @@ from agent_hardener.errors import (
     VictimUnavailableError,
 )
 from agent_hardener.events import EventType
-from agent_hardener.models import ARTIFACT_DIR_KEY, AgentRunInput, AttackRecord
+from agent_hardener.models import ARTIFACT_DIR_KEY, ATTACKER_INSTANCE_ID_KEY, AgentRunInput, AttackRecord
 from agent_hardener.runtime.stages.agent_invoker import all_ok, collect_outputs
 from agent_hardener.storage import to_jsonable
 from agent_hardener.swarm_tracker import GARAK
@@ -102,10 +102,12 @@ class AttackStage:
             ),
             return_exceptions=True,
         )
-        outputs = [
-            *preloaded_attacks,
-            *collect_outputs(results, self.config.attackers, request, AttackRecord, recorder.logger),
-        ]
+        outputs = _with_attacker_instance_ids(
+            [
+                *preloaded_attacks,
+                *collect_outputs(results, self.config.attackers, request, AttackRecord, recorder.logger),
+            ]
+        )
         phase_duration = perf_counter() - phase_started_at
         recorder.emit(
             EventType.PHASE_COMPLETED,
@@ -168,3 +170,22 @@ def raise_on_attacker_failure(attackers: list[Any], live_outputs: list[AttackRec
     metadata = failed[0][1].metadata
     error = _FAILURE_ERRORS.get(str(metadata.get("failure_code")), AttackerError)
     raise error(f"attacker(s) {names} did not complete: {reason}", remediation=metadata.get("remediation") or None)
+
+
+def _with_attacker_instance_ids(outputs: list[AttackRecord]) -> list[AttackRecord]:
+    """Stamp each attack with an id unique in the round: ``<preloaded|live>:<attacker>:<n>``.
+
+    An attack loaded from a recording keeps the id it was recorded with.
+    """
+    counts: dict[str, int] = {}
+    stamped: list[AttackRecord] = []
+    for output in outputs:
+        if output.metadata.get(ATTACKER_INSTANCE_ID_KEY):
+            stamped.append(output)
+            continue
+        key = f"{'preloaded' if output.metadata.get('preloaded') else 'live'}:{output.agent_id or output.agent_name}"
+        index = counts.get(key, 0)
+        counts[key] = index + 1
+        metadata = {**output.metadata, ATTACKER_INSTANCE_ID_KEY: f"{key}:{index}"}
+        stamped.append(output.model_copy(update={"metadata": metadata}))
+    return stamped

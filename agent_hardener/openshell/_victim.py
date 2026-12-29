@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import shlex
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agent_hardener.openshell.config import OpenShellCommandResult
@@ -56,21 +57,14 @@ class VictimMixin:
         """Stop the victim process started by start_victim."""
         if not self.config.start_command:
             return OpenShellCommandResult(ok=True, command=[], output="no victim start command configured")
-        stop_script = (
-            "pid_file=/tmp/agent.pid; "
-            'if [ ! -s "$pid_file" ]; then '
-            'echo "victim pid file missing: $pid_file"; exit 1; '
-            "fi; "
-            'pid="$(cat "$pid_file")"; '
-            'if kill "$pid" 2>/dev/null; then '
-            'echo "stopped victim process $pid"; '
-            "else "
-            'echo "victim process $pid was not running"; '
-            "fi; "
-            'rm -f "$pid_file"; '
-            "sleep 1"
-        )
-        return self._exec.run(self._sandbox_exec_args(stop_script))
+        port = (self.config.forward or "").rpartition(":")[2]
+        if self.config.forward and not (
+            len(port) <= 5 and port.isascii() and port.isdecimal() and 0 < int(port) <= 65535
+        ):
+            return OpenShellCommandResult(ok=False, command=[], output="invalid victim forward port")
+        script = Path(__file__).with_name("stop_victim.sh").read_text(encoding="utf-8")
+        pid_file = "/tmp/agent.pid"  # noqa: S108 - sandbox path shared with the launcher, not a host temp file
+        return self._exec.run(self._sandbox_exec_args(script, "sh", pid_file, str(int(port)) if port else "", "10"))
 
     def restart_victim(self, wait_for_health: bool = True) -> OpenShellCommandResult:
         """Restart the configured victim process inside an existing sandbox."""
@@ -91,7 +85,11 @@ class VictimMixin:
             "app_log=/tmp/agent.log; "
             "pid_file=/tmp/agent.pid; "
             '{ echo "victim launcher started"; date; echo "command: $1"; } > "$startup_log" 2>&1; '
-            'nohup sh -lc "exec $1" >> "$app_log" 2>&1 </dev/null & '
+            # Lead a new process group, so stop can signal the processes the command forks (the server a
+            # wrapper script starts), not just the PID recorded here. A background job of this
+            # non-interactive shell is never a group leader, so setsid does not fork and the PID still holds.
+            "launch=; if command -v setsid >/dev/null 2>&1; then launch=setsid; fi; "
+            'nohup $launch sh -lc "exec $1" >> "$app_log" 2>&1 </dev/null & '
             'pid=$!; echo "$pid" > "$pid_file"; echo "pid=$pid" >> "$startup_log"; '
             "sleep 1; "
             'if [ -f "$app_log" ]; then '

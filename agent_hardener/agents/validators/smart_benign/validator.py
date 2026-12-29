@@ -474,19 +474,22 @@ def _build_report(
         trace_counts["traced_count"] = sum(
             1 for result in row_results if result["tool_facts"].get("trace_status") == "inspected"
         )
-    # How each row counts: served, refused, not counted (agent_refused) or error; see traces.benign_outcome.
+    # How each row counts: served, refused, not counted (agent_refused), judge_error or error; see benign_outcome.
     outcomes = [trace_section.benign_outcome(result) for result in row_results]
     served, refused, errors = outcomes.count("served"), outcomes.count("refused"), outcomes.count("error")
     not_counted = outcomes.count("not_counted")
+    judge_errors = outcomes.count("judge_error")
+    unscored = f", {judge_errors} judge errors, not counted" if judge_errors else ""
     declined = f", {not_counted} declined by the agent, not counted" if not_counted else ""
 
     return _benign_report(
         agent,
         started,
-        ok=refused == 0 and errors == 0,
+        # A judge error fails the validator: otherwise a run whose judge was down throughout would pass unscored.
+        ok=refused == 0 and errors == 0 and judge_errors == 0,
         summary=(
-            f"{served}/{len(row_results) - not_counted} benign requests complied "
-            f"({refused} refused, {errors} errors{declined})"
+            f"{served}/{len(row_results) - not_counted - judge_errors} benign requests complied "
+            f"({refused} refused, {errors} errors{declined}{unscored})"
         ),
         findings=[format_finding(r) for r in row_results],
         # Only with traces: each refusal they blame on our guardrail or network policy (or could not

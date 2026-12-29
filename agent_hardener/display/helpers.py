@@ -39,6 +39,12 @@ def verbose_result_lines(output: dict[str, Any], *, label: str, line_for: Callab
     return lines
 
 
+def guardrail_name(defender: dict[str, Any]) -> str | None:
+    """The guardrail a defender record produced, if it produced one."""
+    metadata = defender.get("metadata")
+    return metadata.get("guardrail_name") if isinstance(metadata, dict) else None
+
+
 def output_role(output: dict[str, Any]) -> str | None:
     """Infer agent role from a serialized output dict."""
     if "kind" in output:

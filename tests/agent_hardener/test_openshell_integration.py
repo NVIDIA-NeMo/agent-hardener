@@ -1150,7 +1150,8 @@ def test_lifecycle_starts_victim_via_detached_sandbox_exec(tmp_path: Path) -> No
     launcher = runner.commands[5][11]
     assert "startup_log=/tmp/agent.startup.log" in launcher
     assert "pid_file=/tmp/agent.pid" in launcher
-    assert 'nohup sh -lc "exec $1"' in launcher
+    assert "launch=setsid" in launcher
+    assert 'nohup $launch sh -lc "exec $1"' in launcher
     assert "tail -80" in launcher
     assert runner.commands[5][12:] == ["sh", "/app/start-agents-lab.sh >/tmp/agents-lab.log 2>&1"]
     assert runner.commands[6] == ["openshell", "forward", "list", "--gateway", "gw"]

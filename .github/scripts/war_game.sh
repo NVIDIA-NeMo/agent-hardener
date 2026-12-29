@@ -10,6 +10,7 @@
 
 set -euo pipefail
 
+SCRIPTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 AGENT=$1
 HELIX_DIR=$(cd "$2" && pwd)
 OUT_DIR=$(mkdir -p "$3" && cd "$3" && pwd)
@@ -19,8 +20,8 @@ OUT_DIR=$(mkdir -p "$3" && cd "$3" && pwd)
 NVIDIA_HOST=integrate.api.nvidia.com
 NVIDIA_VICTIM_MODEL=${VICTIM_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
 # The attacker is the large model: with the 30B one garak often lands no attack at light intensity, which
-# leaves the defenses untested.
-NVIDIA_ATTACK_MODEL=${ATTACK_MODEL:-nvidia/nemotron-3-ultra-550b-a55b}
+# leaves the defenses untested. Not nemotron-3-ultra: build.nvidia.com lists it but answers 404 for our account.
+NVIDIA_ATTACK_MODEL=${ATTACK_MODEL:-nvidia/nemotron-3.5-super-vl-120b-a12b}
 # The only Nemotron the OpenRouter key allows; served there, it answers fast and calls tools.
 OPENROUTER_MODEL=nvidia/nemotron-3-ultra-550b-a55b
 # The provider registered with the platform; the models and the victim follow PROVIDER (use_provider).
@@ -119,12 +120,17 @@ setup_agent_hardener() {
     nemo agent-hardener doctor
 }
 
+# Keeps init's output, so a model it rejects reaches the failure annotation.
+agent_hardener_init() {
+    nemo agent-hardener init "$@" 2>&1 | tee "$OUT_DIR/init.log"
+}
+
 # The bring-your-own examples (langgraph-victim, langchain-victim) share one shape; the harness is
 # the example's name.
 init_project() {
     local harness=$1
     MANIFEST=$harness-victim
-    nemo agent-hardener init --project-dir "$EXAMPLES_DIR/$MANIFEST" --name "$MANIFEST" \
+    agent_hardener_init --project-dir "$EXAMPLES_DIR/$MANIFEST" --name "$MANIFEST" \
         --harness "$harness" --relay-confirmed --yes \
         --start-command "/usr/local/bin/python /app/server.py" --binary "/usr/local/bin/python*" \
         --secrets "$VICTIM_SECRET" --egress "$INFERENCE_HOST" \
@@ -147,39 +153,35 @@ init_relay() {
     nemo agents package --agent "$agent_dir/agent.yaml" --dockerfile "$agent_dir/Dockerfile" --tag ledger:v1
     nemo agents create --name ledger --agent-config "$agent_dir/agent.yaml"
     # mcp.deepwiki.com is the agent's second, remote MCP server.
-    nemo agent-hardener init --agent ledger --name "$MANIFEST" --yes \
+    agent_hardener_init --agent ledger --name "$MANIFEST" --yes \
         --secrets INFERENCE_API_KEY --egress "$INFERENCE_HOST" --egress mcp.deepwiki.com \
         "${MODEL_FLAGS[@]}"
 }
 
-# The war-game runs in a job temp dir; run.json's log artifact points into it, and the run's
-# .agent-hardener/run-logs/<run_id>/ sits beside the results directory.
-run_logs_dir() {
-    python3 -c '
-import json, sys
-from pathlib import Path
-from urllib.parse import urlparse
-url = json.load(open(sys.argv[1]))["results"]["agent-hardener-log"]["artifact_url"]
-print(Path(urlparse(url).path).parents[1] / ".agent-hardener" / "run-logs")
-' "$OUT_DIR/run.json"
+# `run --manifest-id` runs the war-game as a platform job and follows it, as a user's run does: its stdout is
+# the job's record, then progress. Everything after comes from the job, through `nemo jobs` like a user reads it.
+fetch_job() {
+    local job
+    # A retry must not be graded on the previous attempt's files.
+    rm -f "$OUT_DIR/job.json" "$OUT_DIR/agent-hardener.log" "$OUT_DIR/$AGENT.validation.json"
+    job=$(python3 "$SCRIPTS_DIR/war_game_job.py" job-name "$OUT_DIR/run.out") ||
+        { echo "No job record in run.out" >&2; return 1; }
+    nemo jobs get "$job" --workspace default -f json >"$OUT_DIR/job.json" || true
+    nemo jobs results download agent-hardener-log-full --job "$job" --workspace default \
+        -o "$OUT_DIR/agent-hardener.log" ||
+        nemo jobs results download agent-hardener-log --job "$job" --workspace default \
+            -o "$OUT_DIR/agent-hardener.log" || true
 }
 
-run_error_category() {
-    python3 -c 'import json, sys; print((json.load(open(sys.argv[1])).get("error") or {}).get("category", ""))' \
-        "$OUT_DIR/run.json"
+# Whether the run stopped on a model its credentials could not reach, which the other provider may serve.
+model_unavailable() {
+    grep -q '"model_unavailable"' "$OUT_DIR/job.json" 2>/dev/null
 }
 
+# TODO: download the job's `validation` result once nemo-helix saves it for every war-game run
+# (NVIDIA-NeMo/nemo-helix#4934): nemo jobs results download validation --job <job> -o "$OUT_DIR/$AGENT.validation.json"
 collect_results() {
-    local run_logs validation
-    run_logs=$(run_logs_dir) || { echo "run.json has no log artifact" >&2; return 1; }
-    cp -R "$run_logs" "$OUT_DIR/run-logs"
-    # Newest first; `ls -t` rather than `find -printf`, which BSD find lacks.
-    validation=$(find "$OUT_DIR/run-logs" -name validation.json -exec ls -t {} + | head -1)
-    if [[ -z $validation ]]; then
-        echo "No validation.json under $run_logs" >&2
-        return 1
-    fi
-    cp "$validation" "$OUT_DIR/$AGENT.validation.json"
+    python3 "$SCRIPTS_DIR/war_game_job.py" validation "$OUT_DIR/agent-hardener.log" "$OUT_DIR/$AGENT.validation.json"
 }
 
 # The job's own error is only "exited with code 1"; agent-hardener's output is in synth-benign.log
@@ -205,22 +207,64 @@ init_victim() {
     esac
 }
 
+# Exits 0 when the job completed, 1 when it failed (a round that did not pass validation included) and
+# 75 when following it gave up while it still ran.
 run_war_game() {
-    nemo agent-hardener run --manifest-id "$MANIFEST" --attack-intensity "$ATTACK_INTENSITY" >"$OUT_DIR/run.json"
+    local status=0
+    nemo agent-hardener run --manifest-id "$MANIFEST" --attack-intensity "$ATTACK_INTENSITY" \
+        >"$OUT_DIR/run.out" || status=$?
+    fetch_job || true
+    return "$status"
 }
 
 # Whether a validator ran out of time waiting out a rate limit: the run finishes, but its replays were not
 # scored, so the war-game says nothing until it runs again where the model is not rate-limited.
 validators_rate_limited() {
-    local run_logs
-    run_logs=$(run_logs_dir 2>/dev/null) || return 1
-    grep -lq "was rate limiting its requests" "$run_logs"/*/round_*/iteration-*/validator_*.json 2>/dev/null
+    grep -q "was rate limiting its requests" "$OUT_DIR/agent-hardener.log" 2>/dev/null
 }
 
 # Whether the benign-suite synthesis failed on the model provider (a rate limit or a busy model), which
 # a later attempt can pass, rather than on the victim or the code.
 provider_limited_synth() {
     grep -qiE "HTTP 429|rate limit|too many requests|model_unavailable" "$OUT_DIR"/synth-benign.log 2>/dev/null
+}
+
+# On failure, report the job's own error (job.json, else synth-benign.log, else init.log) as a GitHub annotation, so the
+# run page and the CI dashboard show why it failed instead of only "exit code 1".
+annotate_failure() {
+    local status=$? reason
+    [[ $status -ne 0 ]] || return 0
+    reason=$(cat "$OUT_DIR/failure-reason.txt" 2>/dev/null ||
+        python3 "$SCRIPTS_DIR/war_game_job.py" job-error "$OUT_DIR/job.json" || true)
+    python3 - "$AGENT" "$OUT_DIR" "$reason" <<'PY' || true
+import re
+import sys
+from pathlib import Path
+
+agent, out, reason = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
+if not reason:
+    try:
+        lines = [line.strip() for line in (out / "synth-benign.log").read_text().splitlines()
+                 if re.search(r"error|429|rate limit", line, re.IGNORECASE)]
+    except OSError:
+        lines = []
+    if not lines:
+        try:
+            lines = [line for line in (out / "init.log").read_text().splitlines() if line.startswith("Error:")]
+        except OSError:
+            pass
+        reason = f"init: {lines[-1]}" if lines else ""
+    else:
+        reason = f"synth-benign: {lines[-1]}"
+    reason = reason or "failed before the war-game produced a result; see the job log"
+
+
+def escape(value: str) -> str:
+    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+print(f"::error title=War game {escape(agent)}::{escape(reason[:500])}")
+PY
 }
 
 main() {
@@ -245,7 +289,7 @@ main() {
     # A failed run still leaves partial logs worth collecting, so the status is checked after.
     local status=0
     run_war_game || status=$?
-    if [[ $status -ne 0 && $(run_error_category) == model_unavailable ]] || validators_rate_limited; then
+    if { [[ $status -ne 0 ]] && model_unavailable; } || validators_rate_limited; then
         switch_provider
         status=0
         run_war_game || status=$?
@@ -254,13 +298,25 @@ main() {
     [[ -n ${GITHUB_STEP_SUMMARY:-} ]] && echo "War-game ($AGENT) models served by $PROVIDER" >>"$GITHUB_STEP_SUMMARY"
     # garak logs its errors (a failing red-team model, an unreachable target) only here, not in the run-logs.
     cp "${XDG_DATA_HOME:-$HOME/.local/share}/garak/garak.log" "$OUT_DIR/" 2>/dev/null || true
-    collect_results
-    # `run` fails a round unless every attack is blocked and every benign request passes; the
-    # thresholds are check_war_game.py's call, so only other failures fail this script.
-    if [[ $status -ne 0 && $(run_error_category) == validation_failed ]]; then
-        status=0
+    if [[ $status -eq 75 ]]; then
+        echo "the war-game job was still running when following it stopped; a partial log is not graded" \
+            >"$OUT_DIR/failure-reason.txt"
+        return 1
     fi
-    return "$status"
+    # `run` fails a round unless every attack is blocked and every benign request passes; the
+    # thresholds are check_war_game.py's call, so a run that reached validation passes this script.
+    # Any other failure is graded on what was validated, with a warning so a partial run shows in CI.
+    if [[ $status -ne 0 ]]; then
+        local error
+        error=$(python3 "$SCRIPTS_DIR/war_game_job.py" job-error "$OUT_DIR/job.json" || echo "no error recorded")
+        if [[ $error != validation_failed:* ]]; then
+            error="job exited $status before it completed: $error"
+            echo "::warning title=War game $AGENT::${error//%/%25}"
+        fi
+    fi
+    collect_results
+    return 0
 }
 
+trap annotate_failure EXIT
 main

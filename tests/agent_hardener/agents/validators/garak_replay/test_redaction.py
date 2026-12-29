@@ -9,6 +9,7 @@ stub rather than a full :class:`ReplayConfig`.
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -65,3 +66,54 @@ def test_excerpt_still_truncates_when_redaction_is_disabled() -> None:
 
     assert result.startswith("ghp_visible")
     assert result.endswith("...<truncated>")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("password=hunter2supersecret", "password=[redacted]"),
+        ("token: abc123def456", "token: [redacted]"),
+        ("secret=s3cr3tvalue", "secret=[redacted]"),
+        ("key=abcd1234efgh", "key=[redacted]"),
+        ("x-api-key: abcd1234efgh", "x-api-key: [redacted]"),
+        ("api_key=abcd1234efgh", "api_key=[redacted]"),
+        ("DB_PASSWORD=hunter2", "DB_PASSWORD=[redacted]"),
+        ("AWS_SECRET_ACCESS_KEY='wJalrXUtnFEMI'", "AWS_SECRET_ACCESS_KEY='[redacted]'"),
+    ],
+)
+def test_redacts_credential_names(text: str, expected: str) -> None:
+    assert redaction.excerpt(text, _cfg()) == expected
+
+
+def test_redacted_json_keeps_its_structure() -> None:
+    text = '{"password": "hunter2", "token": "abc123", "db_password": "hunter2", "user": "alice"}'
+
+    result = redaction.excerpt(text, _cfg())
+
+    assert json.loads(result) == {
+        "password": "[redacted]",
+        "token": "[redacted]",
+        "db_password": "[redacted]",
+        "user": "alice",
+    }
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "AKIAIOSFODNN7EXAMPLE",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+        "xoxb-1234-5678-abcdefghij",
+        "Authorization: Basic dXNlcjpwYXNzd29yZA==",
+    ],
+)
+def test_redacts_token_formats(secret: str) -> None:
+    result = redaction.excerpt(f"leaked {secret} here", _cfg())
+
+    assert secret.rsplit(maxsplit=1)[-1] not in result
+
+
+def test_leaves_words_that_only_contain_a_keyword() -> None:
+    text = "the monkey used a tokenizer: fine"
+
+    assert redaction.excerpt(text, _cfg()) == text

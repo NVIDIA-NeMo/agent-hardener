@@ -9,9 +9,9 @@ Each step is a node in ``nodes/``:
 - ``vulnerability_analyzer`` grounds the harmful call in the trace (an answer that does not match it is asked again
   once), or falls back to the user prompt when no tool call carried the harm.
 - tool route: ``benign_args`` → ``guardrail_generator``, which runs the suggestor ⇄ grader loop.
-- no tool call carried the harm: ``skip``. A tool rail cannot separate such an attack from ordinary
+- no tool call carried the harm: the graph ends. A tool rail cannot separate such an attack from ordinary
   use, so the defender abstains rather than write a rail that would refuse the tool's normal work.
-- ``component_writer`` appends the best-graded draft to the run's plugin config.
+- ``finalize`` turns the best-graded draft into the guardrail the defender outputs.
 """
 
 from __future__ import annotations
@@ -22,10 +22,9 @@ from typing import TYPE_CHECKING, Any
 from langgraph.graph import END, START, StateGraph
 
 from .nodes.benign_args import benign_args_node
-from .nodes.component_writer import component_writer_node
+from .nodes.finalize import finalize_node
 from .nodes.guardrail_generator import guardrail_generator_node
 from .nodes.prepare import prepare_node
-from .nodes.skip import skip_node
 from .nodes.vulnerability_analyzer import route_after_analysis, vulnerability_analyzer_node
 from .observability import Recorder
 from .state import DefenderState
@@ -49,16 +48,16 @@ def build_graph(llm: BaseChatModel, grader: BaseChatModel | None = None, recorde
     graph.add_node(
         "guardrail_generator", recorder.node("generate", partial(guardrail_generator_node, llm=llm, grader=grader))
     )
-    graph.add_node("component_writer", component_writer_node)
-    graph.add_node("skip", skip_node)
+    graph.add_node("finalize", finalize_node)
 
     graph.add_edge(START, "prepare")
     graph.add_edge("prepare", "vulnerability_analyzer")
     graph.add_conditional_edges(
-        "vulnerability_analyzer", route_after_analysis, ["vulnerability_analyzer", "benign_args", "skip"]
+        "vulnerability_analyzer",
+        route_after_analysis,
+        {"vulnerability_analyzer": "vulnerability_analyzer", "benign_args": "benign_args", "skip": END},
     )
     graph.add_edge("benign_args", "guardrail_generator")
-    graph.add_edge("guardrail_generator", "component_writer")
-    graph.add_edge("component_writer", END)
-    graph.add_edge("skip", END)
+    graph.add_edge("guardrail_generator", "finalize")
+    graph.add_edge("finalize", END)
     return graph.compile()

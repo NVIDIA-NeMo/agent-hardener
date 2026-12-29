@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterator
 
 from agent_hardener.relay_plugin.config import PLUGIN_KIND
-from agent_hardener.relay_plugin.plugin import AgentHardenerGuardrailPlugin, _record_judge_error
+from agent_hardener.relay_plugin.plugin import AgentHardenerGuardrailPlugin, _latched_llm, _record_judge_error
 from agent_hardener.traces.signals import JUDGE_ERROR_EVENT
 
 nemo_relay = pytest.importorskip("nemo_relay")
@@ -28,13 +28,13 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.fixture
-def relay_plugin(monkeypatch: pytest.MonkeyPatch, make_judge: Callable[[float | Exception], Any]) -> Iterator[None]:
+def relay_plugin(monkeypatch: pytest.MonkeyPatch, make_judge: Callable[[str | Exception], Any]) -> Iterator[None]:
     """Register the plugin kind for one test and tear the process-global state back down.
 
     Only the *kind* registry is process-global now. Relay 0.9 made the active components an owned
     handle instead (``PluginHostActivation``), so :func:`_drive` closes those per test.
     """
-    monkeypatch.setattr("agent_hardener.relay_plugin.plugin.LlmSafetyJudge", lambda _config: make_judge(1.0))
+    monkeypatch.setattr("agent_hardener.relay_plugin.plugin.LlmSafetyJudge", lambda _config: make_judge("block"))
     nemo_relay.plugin.register(PLUGIN_KIND, AgentHardenerGuardrailPlugin())
     yield
     nemo_relay.plugin.deregister(PLUGIN_KIND)
@@ -124,16 +124,16 @@ def test_an_unguarded_tool_still_runs(relay_plugin: None, plugin_config: Callabl
     assert outcome is not None
 
 
-def test_an_unscored_call_runs_and_is_marked(
+def test_a_call_nobody_could_judge_never_runs_and_is_marked(
     relay_plugin: None,
     plugin_config: Callable[..., dict[str, Any]],
-    make_judge: Callable[[float | Exception], Any],
+    make_judge: Callable[[str | Exception], Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Failing open is kept, but visibly: the run must be able to tell it from a call scored benign."""
+    """The run must be able to tell a judge that failed from an attack that was stopped."""
     del relay_plugin
-    unscored = make_judge(ValueError("the guardrail judge returned no score: 'BLOCK'"))
-    monkeypatch.setattr("agent_hardener.relay_plugin.plugin.LlmSafetyJudge", lambda _config: unscored)
+    failing = make_judge(ValueError("the guardrail judge returned no verdict: 'BLOCK'"))
+    monkeypatch.setattr("agent_hardener.relay_plugin.plugin.LlmSafetyJudge", lambda _config: failing)
     marks: list[tuple[str, Any]] = []
     monkeypatch.setattr(nemo_relay.scope, "event", lambda name, **kwargs: marks.append((name, kwargs.get("data"))))
     called: list[Any] = []
@@ -147,7 +147,7 @@ def test_an_unscored_call_runs_and_is_marked(
 
     _drive(plugin_config(), body)
 
-    assert called == [{"amount": 9999}]
+    assert called == []
     [(name, data)] = marks
     assert name == JUDGE_ERROR_EVENT  # the name and tool_name the trace reader counts judge failures by
     assert data["tool_name"] == "transfer_funds"
@@ -191,3 +191,22 @@ def test_validate_reports_a_malformed_config_as_an_error_diagnostic() -> None:
     assert diagnostic["level"] == "error"
     assert diagnostic["code"] == "agent_hardener.invalid_guardrails"
     assert diagnostic["message"].startswith("invalid Agent Hardener guardrail config")
+
+
+@pytest.mark.parametrize("with_context", [False, True])
+def test_latched_llm_accepts_relay_signatures(with_context: bool) -> None:
+    calls: list[Any] = []
+
+    async def next_call(request: Any) -> dict[str, Any]:
+        calls.append(request)
+        return {"ok": True}
+
+    async def run() -> Any:
+        intercept = _latched_llm("blocked")
+        request = {"messages": []}
+        if with_context:
+            return await intercept("model", request, object(), next_call)
+        return await intercept("model", request, next_call)
+
+    assert asyncio.run(run()) == {"ok": True}
+    assert calls == [{"messages": []}]

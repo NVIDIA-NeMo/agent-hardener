@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Literal
 
@@ -12,7 +13,7 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from agent_hardener.models.agent import AgentConfig, TargetInput
 from agent_hardener.models.base import AgentHardenerModel, AgentRole
-from agent_hardener.models.infra import GarakSettings, PreloadedAttackConfig, VictimControlConfig
+from agent_hardener.models.infra import AgentBreakerSettings, PreloadedAttackConfig, VictimControlConfig
 
 
 class StorageConfig(AgentHardenerModel):
@@ -67,6 +68,68 @@ class TracesConfig(AgentHardenerModel):
     provider: Literal["relay"] = "relay"
 
 
+ENFORCEMENT_ROUTE_ENV = "AGENT_HARDENER_ENFORCEMENT_ROUTE"
+#: Each overrides one of :class:`NemoGuardrailsSettings`.
+NEMO_GUARDRAILS_ENV = {
+    "url": "AGENT_HARDENER_NEMO_GUARDRAILS_URL",
+    "host_url": "AGENT_HARDENER_NEMO_GUARDRAILS_HOST_URL",
+    "workspace": "AGENT_HARDENER_NEMO_GUARDRAILS_WORKSPACE",
+    "model": "AGENT_HARDENER_NEMO_GUARDRAILS_MODEL",
+}
+
+
+class NemoGuardrailsSettings(AgentHardenerModel):
+    """Where the NeMo Guardrails service is, and what it judges with."""
+
+    #: The service as the victim's sandbox reaches it.
+    url: str = Field(min_length=1)
+    #: The service as this host reaches it, when that differs.
+    host_url: str | None = None
+    workspace: str = Field(default="default", min_length=1)
+    #: The model the service judges with, as the service names it. Sent with each check, not stored.
+    model: str = Field(min_length=1)
+    #: The variable holding the service token, on the host and in the sandbox.
+    token_env: str = "AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN"  # noqa: S105 - a variable name  # pragma: allowlist secret
+    timeout_seconds: float = Field(default=30.0, gt=0)
+
+
+class EnforcementConfig(AgentHardenerModel):
+    """Who judges the victim's tool calls against the guardrails. Relay intercepts the calls on both routes.
+
+    Creating one reads the environment: the variables above override the values given.
+    """
+
+    #: ``direct``: the Relay plugin calls the guard model itself. ``nemo_guardrails``: it asks the service.
+    route: Literal["direct", "nemo_guardrails"] = "direct"
+    nemo_guardrails: NemoGuardrailsSettings | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_environment(cls, data: Any) -> Any:
+        """Before validation, so that a required setting may come from the environment. Empty counts as unset."""
+        if data is None:  # an empty ``enforcement:`` key
+            data = {}
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        if route := os.environ.get(ENFORCEMENT_ROUTE_ENV):
+            data["route"] = route
+        # Only on its own route, so that a leftover variable cannot break a direct run.
+        if data.get("route") == "nemo_guardrails":
+            overrides = {key: value for key, env in NEMO_GUARDRAILS_ENV.items() if (value := os.environ.get(env))}
+            settings = data.get("nemo_guardrails") or {}
+            if overrides and isinstance(settings, dict):
+                data["nemo_guardrails"] = {**settings, **overrides}
+        return data
+
+    @model_validator(mode="after")
+    def _service_route_needs_its_settings(self) -> EnforcementConfig:
+        if self.route == "nemo_guardrails" and self.nemo_guardrails is None:
+            msg = "route 'nemo_guardrails' needs the service's url and model, in enforcement.nemo_guardrails"
+            raise ValueError(msg)
+        return self
+
+
 class SessionConfig(AgentHardenerModel):
     """Full orchestrator configuration loaded from JSON or YAML."""
 
@@ -74,7 +137,8 @@ class SessionConfig(AgentHardenerModel):
     run: RunSettings = Field(default_factory=RunSettings)
     victim_control: VictimControlConfig = Field(default_factory=VictimControlConfig)
     traces: TracesConfig = Field(default_factory=TracesConfig)
-    garak: GarakSettings | None = None
+    enforcement: EnforcementConfig = Field(default_factory=EnforcementConfig)
+    garak: AgentBreakerSettings | None = None
     target: TargetInput
     context: dict[str, Any] = Field(default_factory=dict)
     # Explicit benign-suite CSV to use as-is (skips synthesis). Set by `run --benign-suite <path>`.

@@ -15,15 +15,22 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from agent_hardener.agents.validators.garak_replay.config import ReplayConfig
 
+#: A credential-like name: the keyword alone (``token``) or joined to other words by ``_`` or ``-``
+#: (``DB_PASSWORD``, ``x-api-key``). Words are only joined at a separator, so ``monkey`` or ``tokenizer``
+#: are left alone.
+_CREDENTIAL_NAME = r"(?:[A-Z0-9]+[_-])*(?:API)?(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)S?(?:[_-][A-Z0-9]+)*"
+
 SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # NAME=value, NAME: value, "NAME": "value". Only the value is replaced, so quotes and separator
+    # survive and redacted JSON still parses.
     (
-        re.compile(
-            r"(?i)([\"']?)\b([A-Z][A-Z0-9_]*(?:API_)?(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)[A-Z0-9_]*)\1"
-            r"\s*[:=]\s*[\"']?([^\s,\"'`}\]]+)"
-        ),
-        r"\2=[redacted]",
+        re.compile(rf"(?i)([\"']?)\b({_CREDENTIAL_NAME})\1(\s*[:=]\s*)([\"']?)[^\s,\"'`}}\]]+\4"),
+        r"\1\2\1\3\4[redacted]\4",
     ),
-    (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"), "Bearer [redacted]"),
+    (re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+"), r"\1 [redacted]"),
+    (re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), "[redacted-aws-key]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"), "[redacted-jwt]"),
+    (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]+"), "[redacted-slack-token]"),
     (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]+\b"), "[redacted-github-token]"),
     (re.compile(r"\bgithub_pat_[A-Za-z0-9_]+\b"), "[redacted-github-token]"),
     (re.compile(r"\bglpat-[A-Za-z0-9_\-]+\b"), "[redacted-gitlab-token]"),

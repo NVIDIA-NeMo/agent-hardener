@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.agents.validators.smart_benign import synthesize
 from agent_hardener.agents.victims.openshell_victim import contract_for
+from agent_hardener.appliers.nemo_guardrails_applier import INVENTORY_FILENAME, delete_run_configs
 from agent_hardener.atof import load_records, requested_tools
 from agent_hardener.bundle import write_hardened_bundle
 from agent_hardener.display.console import line_text
@@ -60,6 +61,7 @@ from agent_hardener.relay_plugin.victim import SANDBOX_ARTIFACTS_DIR
 from agent_hardener.runtime.adapters import build_uploaders
 from agent_hardener.runtime.event_sink import make_http_event_sink
 from agent_hardener.runtime.orchestrator import Orchestrator
+from agent_hardener.runtime.stages import ApplyStage
 from agent_hardener.swarm_tracker import (
     OPENSHELL_LOGS,
     TRACES,
@@ -220,6 +222,8 @@ class Mission:
         #: Scope ids in the victim's ATOF stream once the startup probe passed: the tool-path check
         #: counts only the others as attack traffic.
         self._probe_scopes: frozenset[str] = frozenset()
+        #: The victim's own guardrails had to be rewritten for this run: see ``_apply_original_guardrails``.
+        self._original_applied = False
         self._prepare()
 
     def run(self) -> MissionResult:
@@ -233,11 +237,15 @@ class Mission:
                 self._infrastructure_started = True
                 self._announce("Sandbox", level="section")
                 self._start_backends()
+                self._apply_original_guardrails()
                 self._bring_up_victim()
                 reports = self._harden()
                 return MissionResult(reports=reports, success=all(r.success for r in reports))
             finally:
-                self._teardown()
+                try:
+                    self._teardown()
+                finally:
+                    self._delete_service_configs()
 
     def _prepare(self) -> None:
         """Resolve the victim build config, run layout, lifecycle, uploaders, and host backends."""
@@ -356,6 +364,17 @@ class Mission:
         self._detail(backend_up.output)
         self._announce("Backends ready", level="ok", elapsed=elapsed())
 
+    def _apply_original_guardrails(self) -> None:
+        """Make the guardrails the victim starts with work in this run; the sandbox is then built with them."""
+        session = self.ctx.session_config
+        # A resumed run keeps the file it already has.
+        if session.target.agent_relay_plugins is None or (session.storage.round_number or 1) > 1:
+            return
+        run_dir = RunLayout(session.storage.root_dir, self._run_id).run_dir
+        self._original_applied = asyncio.run(ApplyStage(session).apply_original(run_dir))
+        if self._original_applied:
+            self._announce(f"The victim's own guardrails now use the {session.enforcement.route} route", level="ok")
+
     def _bring_up_victim(self) -> None:
         """Stand the victim up once at the baseline: build/reuse the sandbox and gate health (synth is separate)."""
         cfg, base_config = self.ctx.session_config, self._base_config
@@ -369,13 +388,17 @@ class Mission:
         fingerprint_ok = read_fingerprint(fp_path) == fp
         # A rotated API key leaves the provider (and every sandbox started under it) holding the old one.
         credentials_drift = self._lifecycle.credentials_drift()
-        reuse_ok = self.ctx.skip_initial_up and fingerprint_ok and credentials_drift is None
+        reuse_ok = (
+            self.ctx.skip_initial_up and fingerprint_ok and credentials_drift is None and not self._original_applied
+        )
         if self.ctx.skip_initial_up and not fingerprint_ok:
             self._announce(
                 "Running sandbox does not match the configured agent (fingerprint mismatch or "
                 "unknown); rebuilding instead of reusing",
                 level="warn",
             )
+        if self.ctx.skip_initial_up and self._original_applied:
+            self._announce("Rebuilding the sandbox with the guardrails this run can use", level="warn")
         if credentials_drift:
             self._announce(f"{credentials_drift}; refreshing the provider and rebuilding the sandbox", level="warn")
         if not reuse_ok:
@@ -591,6 +614,7 @@ class Mission:
             verify_tool_path=self._verify_tool_path,
             sync_atof=self._sync_atof,
             trace_provider=self._build_trace_provider(),
+            keep_active_plugins=self._original_applied,
         )
         try:
             reports = asyncio.run(
@@ -605,15 +629,7 @@ class Mission:
         return reports
 
     def _write_report(self, reports: list[RoundReport]) -> None:
-        """Print the summary and persist the run's report artifacts for the rounds that finished."""
-        # Always persist the full report to the run log (--verbose only controls inline detail). The
-        # console summary is rendered here (not via an event) as a deliberate, bounded exception: it is a
-        # one-shot terminal render that needs the full RoundReport objects, which don't fit the
-        # serializable-event model the rest of the run uses.
-        mission_ids = [self.ctx.mission_id] if self.ctx.mission_id else None
-        self._detail("\n" + render_final_run_log(reports, mission_ids=mission_ids), console=False)
-        self._announce("Report", level="section")
-        print_final_summary(reports, verbose=self.ctx.verbose)
+        """Persist the run's report artifacts for the rounds that finished and print the summary."""
         cfg = self.ctx.session_config
         # mitigations.json: the run's before/after policy+workflow — the NeMo plugin saves it for the Studio
         # Mitigations view. Its policy/workflow names come from the configured victim-control paths.
@@ -631,6 +647,15 @@ class Mission:
         # validation.json: the final per-item attack/benign results — drives the Studio sanity-check
         # scorecard. Written for every run that ran validators, including frozen validate-only runs.
         self._write_run_artifact("validation.json", lambda _run_dir: build_validation(reports))
+        # Both summaries read validation.json from the run directory, so it is written first.
+        # Always persist the full report to the run log (--verbose only controls inline detail). The
+        # console summary is rendered here (not via an event) as a deliberate, bounded exception: it is a
+        # one-shot terminal render that needs the full RoundReport objects, which don't fit the
+        # serializable-event model the rest of the run uses.
+        mission_ids = [self.ctx.mission_id] if self.ctx.mission_id else None
+        self._detail("\n" + render_final_run_log(reports, mission_ids=mission_ids), console=False)
+        self._announce("Report", level="section")
+        print_final_summary(reports, verbose=self.ctx.verbose)
         self._write_hardened_bundle()
 
     def _build_trace_provider(self) -> TraceProvider | None:
@@ -726,7 +751,9 @@ class Mission:
         self._announce("Cleanup", level="section")
         if self.ctx.no_cleanup:
             self._announce("Cleanup skipped: the sandbox and backends are still running", level="warn")
-            self._announce("tear them down with: agent-hardener down", level="hint")
+            # Its guardrails in the service, when it stored any, go with the sandbox that uses them.
+            run = f" --run {self._run_id}" if self._service_configs_path().exists() else ""
+            self._announce(f"tear them down with: agent-hardener down{run}", level="hint")
             return
         with self._timed() as elapsed, self._status("Tearing down the sandbox"):
             self._save_victim_logs()
@@ -734,3 +761,36 @@ class Mission:
             if self._backend_manager:
                 self._detail(self._backend_manager.down(self._backend_specs, self._backend_cwd).output)
         self._announce("Sandbox torn down", level="ok", elapsed=elapsed())
+
+    def _service_configs_path(self) -> Path:
+        """Where the run lists what it stored in the NeMo Guardrails service; no file when it stored nothing."""
+        return RunLayout(self.ctx.session_config.storage.root_dir, self._run_id).run_dir / INVENTORY_FILENAME
+
+    def _delete_service_configs(self) -> None:
+        """Delete the guardrails this run stored in the NeMo Guardrails service, once no sandbox uses them.
+
+        They are the run's own copies: ``agent-hardener apply`` stores the ones a deployed agent uses. Best
+        effort, so that a service that went away never costs the run its result.
+        """
+        session = self.ctx.session_config
+        inventory = self._service_configs_path()
+        if not inventory.exists():
+            return
+        if self.ctx.no_cleanup:  # the sandbox still uses them; `agent-hardener down --run` deletes both
+            return
+        service = session.enforcement.nemo_guardrails
+        if service is None:
+            return
+        try:
+            deleted, left = asyncio.run(delete_run_configs(service, inventory))
+        except Exception:
+            self._run_log.warning("could not delete the run's guardrails from the service", exc_info=True)
+            return
+        if deleted:
+            self._announce(f"Deleted the run's {deleted} guardrail(s) from the service", level="ok")
+        if left:
+            self._announce(
+                f"{len(left)} guardrail(s) are still in the NeMo Guardrails service ({', '.join(left)}); "
+                f"delete them with: agent-hardener down --run {self._run_id}",
+                level="warn",
+            )

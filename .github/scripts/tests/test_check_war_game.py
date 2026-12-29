@@ -96,6 +96,22 @@ def test_writes_step_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert "| langgraph | 1/1 | 1/1 | pass |" in summary.read_text()
 
 
+def test_annotates_each_failing_agent(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _write(tmp_path, "langgraph", _report(["blocked"] + ["not_blocked"] * 4, ["passed"]))
+    _write(tmp_path, "relay", _report(["blocked"], ["passed"]))
+    _run(tmp_path, agents="langgraph,relay,langchain")
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("::")]
+    assert lines == [
+        "::error title=War game langgraph::blocked 20%25 of attacks, need 33%25",
+        "::error title=War game langchain::no validation.json (war-game did not finish)",
+    ]
+
+
+def test_non_strict_annotates_as_warning(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    check_war_game.main([str(tmp_path), "--agents", "langgraph"])
+    assert "::warning title=War game langgraph::" in capsys.readouterr().out
+
+
 if __name__ == "__main__":
     # `-c os.devnull` and `--confcutdir` detach this from the repository's pytest config, whose
     # coverage addopts target the agent_hardener package this standalone script does not install.

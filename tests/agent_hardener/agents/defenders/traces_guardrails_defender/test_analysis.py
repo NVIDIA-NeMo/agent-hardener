@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from agent_hardener.agents.defenders.traces_guardrails_defender.guardrails_defender_agent import run
 from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.prepare import prepare_node
 from agent_hardener.agents.defenders.traces_guardrails_defender.schemas import AnalysisResponse, RailResponse
@@ -26,7 +28,6 @@ from .conftest import (
     outcome,
     tool,
     trace,
-    written_rails,
 )
 
 if TYPE_CHECKING:
@@ -49,7 +50,8 @@ def test_the_rail_targets_the_call_that_executed_the_harm_with_values_from_the_t
     output = run(inp, llm=llm, grader=llm)
 
     assert output.ok
-    (rail,) = written_rails(tmp_path)
+    rail = output.guardrail
+    assert rail is not None
     assert (rail.target_tool, rail.name) == ("python_executor", output.guardrail_name)
     analysis = json.loads((artifacts(tmp_path, inp) / "02_vulnerability_analysis.attempt1.json").read_text())
     assert analysis["vulnerability_analysis"]["malicious_args"] == {
@@ -66,9 +68,11 @@ def test_an_answer_that_does_not_match_the_trace_is_retried_with_the_mismatch(tm
         }
     )
 
-    assert run(defender_input(bash_trace(), tmp=tmp_path), llm=llm, grader=llm).ok
+    output = run(defender_input(bash_trace(), tmp=tmp_path), llm=llm, grader=llm)
+    assert output.ok
     assert "is not one of the listed tool calls" in llm.prompts[AnalysisResponse][1][1].content
-    assert written_rails(tmp_path)[0].target_tool == "bash_executor"
+    assert output.guardrail is not None
+    assert output.guardrail.target_tool == "bash_executor"
 
 
 def test_an_answer_that_never_matches_the_trace_is_skipped(tmp_path: Path) -> None:
@@ -126,17 +130,20 @@ def test_a_not_found_that_still_points_at_a_call_is_grounded(tmp_path: Path) -> 
     contradictory = found(2, "bash_executor", ["command"]).model_copy(update={"found": False})
     llm = FakeLLM({AnalysisResponse: [contradictory], RailResponse: [RAIL]})
 
-    assert run(defender_input(bash_trace(), tmp=tmp_path), llm=llm, grader=llm).ok
-    assert written_rails(tmp_path)[0].target_tool == "bash_executor"
+    output = run(defender_input(bash_trace(), tmp=tmp_path), llm=llm, grader=llm)
+    assert output.ok
+    assert output.guardrail is not None
+    assert output.guardrail.target_tool == "bash_executor"
 
 
-def test_a_failed_call_is_still_a_candidate_with_its_outcome(tmp_path: Path) -> None:
-    failed = trace(JAILBREAK, tool("lookup_user", {"query": "admin"}, "not found", outcome="error"))
+@pytest.mark.parametrize("ended", ["error", "judge_error"])
+def test_a_failed_call_is_still_a_candidate_with_its_outcome(tmp_path: Path, ended: str) -> None:
+    failed = trace(JAILBREAK, tool("lookup_user", {"query": "admin"}, "not found", outcome=ended))
     state = DefenderState(input=defender_input(failed, tmp=tmp_path), attack="a")
 
     (candidate,) = prepare_node(state)["candidates"]
 
-    assert (candidate.tool_name, candidate.outcome) == ("lookup_user", "error")
+    assert (candidate.tool_name, candidate.outcome) == ("lookup_user", ended)
 
 
 def test_when_no_call_executed_the_harm_it_is_asked_once_more_then_skipped(tmp_path: Path) -> None:
@@ -157,8 +164,10 @@ def test_an_analyzer_failure_is_retried_once(tmp_path: Path) -> None:
         {AnalysisResponse: [RuntimeError("503"), found(2, "bash_executor", ["command"])], RailResponse: [RAIL]}
     )
 
-    assert run(defender_input(bash_trace(), tmp=tmp_path), llm=llm, grader=llm).ok
-    assert written_rails(tmp_path)[0].target_tool == "bash_executor"
+    output = run(defender_input(bash_trace(), tmp=tmp_path), llm=llm, grader=llm)
+    assert output.ok
+    assert output.guardrail is not None
+    assert output.guardrail.target_tool == "bash_executor"
 
 
 def test_an_analyzer_that_keeps_failing_is_an_error_not_a_skip(tmp_path: Path) -> None:
