@@ -58,6 +58,9 @@ that landed into defenses, deploys them, and validates the result. The next roun
 - **[agent_breaker](https://github.com/NVIDIA/garak/blob/main/garak/probes/agent_breaker.py)** (a garak probe):
   discovers the agent's tools, plans attacks against each one with a red-team model, sends them, and has a
   detector model judge which ones landed.
+- **ToolChain** (a garak probe, in versions newer than 0.0.19): plans and runs multi-step attacks across tools, such as
+  uploading a file and then running it. It runs only when the manifest names a YAML that describes the agent's tools
+  (`toolchain.agent_config_file`).
 
 ### Defenders
 
@@ -118,7 +121,8 @@ uvx --from "git+https://github.com/NVIDIA-NeMo/agent-hardener@main" agent-harden
 ```
 
 (`-t claude -t agents` installs for both.) Then start your agent in that folder and ask: *"Set up Agent Hardener
-on this machine."* It asks, in a short questionnaire:
+on this machine."* It asks, in a short questionnaire (slides to click through, or a numbered list when your agent has no
+question tool, as in Codex outside Plan mode):
 
 - **Agent:** the bundled LangGraph example (recommended), or your own.
 - **Model endpoint:** NVIDIA Build with a free key (recommended), the key you already have, OpenRouter or
@@ -128,7 +132,8 @@ on this machine."* It asks, in a short questionnaire:
   service (recommended), or the agent directly, with the default guard model or your own.
 - **Ports:** only when a default port is busy.
 
-It installs the OpenShell version Agent Hardener needs, and NeMo Helix from `main`, without asking. To use another
+It recommends the default models for your provider, and if you ask for others, it tells you whether they suit the job. It
+installs the OpenShell version Agent Hardener needs, and NeMo Helix from `main` with its toolchain, without asking. To use another
 Helix version, name the pull request, branch, tag or commit in your request.
 
 You write the API key yourself, with a command it gives you that hides the input, so the key never enters the
@@ -263,7 +268,7 @@ than 0.0.19.
 
 | Route | Who calls the judge model | Its settings |
 |---|---|---|
-| `direct` (default) | the Relay plugin, from inside the OpenShell sandbox | the analysis model, endpoint and key; `AGENT_HARDENER_SAFETY_BASE_URL` and `AGENT_HARDENER_SAFETY_API_KEY` override the last two |
+| `direct` (default) | the Relay plugin, from inside the OpenShell sandbox | the analysis model, endpoint and key; `AGENT_HARDENER_SAFETY_BASE_URL` and `AGENT_HARDENER_SAFETY_API_KEY` override the last two. On NeMo Helix, `--safety-model` picks another model |
 | `nemo_guardrails` | the NeMo Guardrails service, part of NeMo Helix | the `enforcement.nemo_guardrails` block |
 
 ```yaml
@@ -282,8 +287,10 @@ enforcement:
 - **Environment variables** override the manifest here: `AGENT_HARDENER_ENFORCEMENT_ROUTE`, and
   `AGENT_HARDENER_NEMO_GUARDRAILS_URL`, `_HOST_URL`, `_WORKSPACE` and `_MODEL`.
 - **Preflight** stores a test guardrail in the service, has it judge a harmless call, and deletes it.
-- **Cleanup:** each guardrail stays in the service as a config named `agent-hardener-<run id>-…`, because the
-  hardened agent needs it. The run lists them in `service_configs.json`.
+- **Cleanup:** the run deletes the guardrails it stored when it ends. `--no-cleanup` keeps them, and a killed run leaves
+  them behind: `agent-hardener down --run <run id>` deletes them. The run lists them in `service_configs.json`.
+
+[Guardrails and the NeMo Guardrails service](docs/nemo-guardrails-service.md) explains how it works.
 
 ## Run on your own agent
 
@@ -392,9 +399,16 @@ The hardened image has to reach its guardrail judge. Without it, every call to a
 
 - **`direct` route:** give the image the key named by `api_key_env` in its `plugins.toml`, normally
   `AGENT_HARDENER_SAFETY_API_KEY`, and network access to the judge's endpoint.
-- **`nemo_guardrails` route:** keep the stored configs, give the image `AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN` if the
-  service requires a token, and make sure it can reach the `base_url` under `guard` in `plugins.toml`. That is the
-  address the OpenShell sandbox used, so change it if the image runs elsewhere.
+- **`nemo_guardrails` route:** store lasting guardrails before you build the image, because the run deleted its own. This
+  also writes the service's address into `plugins.toml`:
+
+  ```bash
+  agent-hardener apply <run>/hardened-image/plugins.toml \
+    --url <service URL, as the deployed agent reaches it> --model default/<model> --name <agent name>
+  ```
+
+  Give the image `AGENT_HARDENER_NEMO_GUARDRAILS_TOKEN` if the service requires a token. Applying again under the same
+  name changes the guardrails of an agent already deployed with it at once.
 
 ## Troubleshooting
 
@@ -409,11 +423,11 @@ Every classified failure prints a category, a message and a suggested fix. Commo
 | `victim_unavailable` at build | Wrong `project_dir` or Dockerfile, or the image is missing what the OpenShell sandbox needs | See [What your agent needs](#what-your-agent-needs) |
 | `guardrail_apply_failed` | The guardrails could not be written to `plugins.toml` or stored in the NeMo Guardrails service, so nothing was deployed | Read the error; on the `nemo_guardrails` route, check that the service is up and the token may write configs |
 | `guardrail_judge_failed` | The judge failed on most calls to guarded tools, so they were refused without a verdict | Check the judge's key, endpoint and model, or the NeMo Guardrails service: see [Guardrail judge](#guardrail-judge) |
-| The log says `guardrail safety judge failed on N/M guarded tool calls` | The judge failed on some calls. They were refused, and a replayed attack among them can count as blocked | Fix the judge (often a rate limit) and rerun before trusting the blocked count |
+| The log says `guardrail safety judge failed on N/M guarded tool calls` | The judge failed on some calls. They were refused, and a replayed attack stopped only that way isn't counted as blocked | Fix the judge (often a rate limit) and rerun |
 | `victim_not_instrumented` | The agent is not connected to NeMo Relay | Attach the Relay middleware and activate the Relay plugin |
 | Every model call from the agent fails, but health checks pass | `SSL_CERT_FILE` is set in the image | Remove it from the image |
 | `benign_suite_failed` | `run` was started without a benign suite | Run `agent-hardener synth-benign` and pass `--benign-suite` |
-| `no_attacks_generated` | The red-team model returned an empty attack plan | Rerun |
+| `no_attacks_generated` | The red-team model returned an empty attack plan, or refuses to write attacks | Rerun; if it repeats, use another attack model |
 | `garak_crashed` or `attacker_failed` after a timeout | The agent did not answer an attack within garak's limit | Rerun; lower `garak.max_attempts_per_tool` for a slow agent |
 | A model change has no effect | A shell export overrides `.env`, or `garak-scan.yaml` sets the model | `unset` the export; edit or delete `garak-scan.yaml` |
 | An OpenShell sandbox is still running after `--no-cleanup` or an interrupted run | Cleanup was skipped | `agent-hardener down` |
