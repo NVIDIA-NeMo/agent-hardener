@@ -143,6 +143,15 @@ def test_clone_env_keeps_token_out_of_url_and_argv() -> None:
     assert "GIT_CONFIG_COUNT" not in cs._clone_env(None)
 
 
+def test_clone_env_drops_git_config_inherited_from_the_parent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "2")
+    monkeypatch.setenv("GIT_CONFIG_KEY_1", "core.sshCommand")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_1", "evil")
+    assert not {"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1"} & set(cs._clone_env(None))
+    env = cs._clone_env("tok")
+    assert (env["GIT_CONFIG_COUNT"], "GIT_CONFIG_KEY_1" in env) == ("1", False)
+
+
 # --- summarize --------------------------------------------------------------------------------------
 
 

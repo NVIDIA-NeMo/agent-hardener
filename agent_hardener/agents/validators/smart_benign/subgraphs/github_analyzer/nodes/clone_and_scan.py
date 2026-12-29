@@ -96,6 +96,9 @@ def _clone_env(token: str | None) -> dict[str, str]:
     lands in a ``ps`` listing or in git's error output.
     """
     env = os.environ.copy()
+    for key in list(env):
+        if key == "GIT_CONFIG_COUNT" or key.startswith("GIT_CONFIG_KEY_") or key.startswith("GIT_CONFIG_VALUE_"):
+            env.pop(key, None)
     if token:
         auth = base64.b64encode(f"oauth2:{token}".encode()).decode()
         env["GIT_CONFIG_COUNT"] = "1"
