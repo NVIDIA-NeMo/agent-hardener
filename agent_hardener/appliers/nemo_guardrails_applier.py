@@ -98,9 +98,12 @@ class NemoGuardrailsApplier:
     def _client(self) -> httpx.AsyncClient:
         settings = self.settings
         token = os.environ.get(settings.token_env)
+        service_url = (settings.host_url or settings.url).rstrip("/")
+        base_url = f"{service_url}/apis/guardrails/v2/workspaces/{settings.workspace}"
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
         return httpx.AsyncClient(
-            base_url=f"{(settings.host_url or settings.url).rstrip('/')}/apis/guardrails/v2/workspaces/{settings.workspace}",
-            headers={"Authorization": f"Bearer {token}"} if token else {},
+            base_url=base_url,
+            headers=headers,
             timeout=settings.timeout_seconds,
             transport=AsyncRetryTransport(self._transport, policy=_RETRY),
         )
