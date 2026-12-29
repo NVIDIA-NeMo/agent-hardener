@@ -53,7 +53,7 @@ case "$KEY" in
     sk-or-*) KIND="an OpenRouter key (sk-or-)" ;;
     sk-ant-*) KIND="an Anthropic key (sk-ant-)" ;;
     sk-proj-*|sk-svcacct-*) KIND="an OpenAI key" ;;
-    sk-*) KIND="an sk- key (an older OpenAI key, or another provider's)" ;;
+    sk-*) KIND="an sk- key (NVIDIA Inference, or an older OpenAI key)" ;;
     AIza*) KIND="a Google AI Studio / Gemini key (AIza)" ;;
     *) KIND="a key with no recognised prefix" ;;
 esac

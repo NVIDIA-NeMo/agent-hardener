@@ -86,6 +86,20 @@ Free-tier details change: if a page or limit looks different, say so rather than
 | Victim (example) | `nvidia/nemotron-3.5-lightning-30b-a3b` (the example's default), or `nvidia/nemotron-3.5-super-vl-120b-a12b` |
 | Quirks | a free key is rate-limited, so expect some 429s under garak's load. Some `nvapi-` keys can only *list* models and get 401/403 on chat: a `200` from `/models` proves nothing |
 
+### NVIDIA Inference (inference-api.nvidia.com) — verified
+
+Only for a user who asks for it, or whose machine already uses it: never suggest it (SKILL.md, step 2). It is not
+NVIDIA Build: another host, another kind of key, other model ids.
+
+| | |
+|---|---|
+| Base URL | `https://inference-api.nvidia.com/v1` |
+| Key | `sk-…`. An `nvapi-` Build key does **not** work here (401) |
+| Attack | **not a Nemotron model here**: seen live (2026-12-02), `nemotron-3-ultra` and `nemotron-3.5-super-vl` on this endpoint refuse to write attack prompts, so garak gets none (`no_attacks_generated`). `nvidia/zai-org/glm-5.3-flash` wrote them, as did `nvidia/minimaxai/minimax-m3`, `nvidia/google/gemma-4-31b-it` and `nvidia/qwen/qwen3-5-397b-a17b` |
+| Analysis / safety | `nvidia/nvidia/nemotron-3-ultra` (note the double `nvidia/nvidia/`) |
+| Victim (example) | `nvidia/nvidia/nemotron-3.5-super-vl` |
+| Quirks | model ids are `nvidia/<vendor>/<name>`. Individual models go down for hours at a time: on a 408/504/timeout, try another model before blaming the key |
+
 ### OpenRouter — verified
 
 | | |

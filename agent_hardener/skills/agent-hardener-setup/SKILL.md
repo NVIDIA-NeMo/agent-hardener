@@ -149,6 +149,11 @@ order:
    - "Keep the current key": only when the probe found one; name its endpoint, never its value.
    - "OpenRouter": "Paid credit avoids the free models' limits."
 
+   **NVIDIA Inference** (`inference-api.nvidia.com`) is supported but never suggested: not as an option, in an option's
+   text, or as a way around a rate limit. Use it when the user types it under "Other", asks for it, or already has it
+   configured ("Keep the current key"). Then follow its section in providers.md: the attack model there must not be a
+   Nemotron one. If they only say "NVIDIA", they mean NVIDIA Build.
+
    OpenAI, Anthropic and Gemini come in through "Other". No key yet? Give the steps in providers.md, "Getting a key".
 3. **Path** (header `Install`): "How should Agent Hardener run?"
    - "NeMo Helix (Recommended)": "With Studio, jobs and a secrets store. Setup installs it when it's missing."
@@ -194,7 +199,8 @@ Then a second call, only for what those answers opened up:
   - "Direct call, my own guard": "No service in between: the agent calls a guard model you name. I'll ask for its model
     id, endpoint and key."
 
-  With OpenAI, Anthropic or Gemini, the default guard is the Agent Hardener model picked for that provider: name that one.
+  With OpenAI, Anthropic or Gemini, the default guard is the Agent Hardener model picked for that provider: name that
+  one. With NVIDIA Inference it is that provider's safety model (providers.md).
   For their own guard, follow providers.md, "A guard model of your own, called directly". On the standalone path don't
   ask; if the user wants the service, providers.md, "The NeMo Guardrails service as the judge", covers both paths.
 - **Workspace** (Helix path with a saved remote context, helix.md §0): which one to use.

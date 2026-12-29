@@ -218,6 +218,7 @@ the key from the environment. Load it from the env file in the same command, so 
 | Provider | Variables `nemo setup --auto` reads |
 |---|---|
 | NVIDIA Build | `NEMO_DEFAULT_INFERENCE_KEY`, `NEMO_DEFAULT_INFERENCE_BASE_URL=https://integrate.api.nvidia.com` (no `/v1`: that is Helix's form, as its own setup guide writes it; Agent Hardener's model groups take the `/v1` URL from providers.md) |
+| NVIDIA Inference (only when the user asked for it) | `NEMO_DEFAULT_INFERENCE_KEY`, plus `--inference-base-url https://inference-api.nvidia.com/v1` *instead of* `NEMO_DEFAULT_INFERENCE_BASE_URL` |
 | OpenRouter | `OPENROUTER_API_KEY` |
 | OpenAI | `OPENAI_API_KEY` |
 | Anthropic | `ANTHROPIC_API_KEY` |
@@ -232,6 +233,9 @@ bash -c 'set -a; . ~/.agent-hardener/.env; set +a;
 # → Registered provider '…', Default model: …, Setup complete!
 script/uv run --frozen nemo inference providers list    # status READY
 ```
+
+For NVIDIA Inference, the same wrapped command as above, with `NEMO_DEFAULT_INFERENCE_BASE_URL=…` removed and
+`--inference-base-url https://inference-api.nvidia.com/v1` added.
 
 For OpenRouter, OpenAI, Anthropic or Gemini, the same wrapped command with that provider's variable from the table
 set from the file's key, and its base URL: for example Anthropic,
