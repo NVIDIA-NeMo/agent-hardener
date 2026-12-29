@@ -1,6 +1,6 @@
 ---
 name: agent-hardener
-description: Use when the user wants to harden, red-team or war-game their agent (LangChain, LangGraph, custom image, or a registered Fabric agent) with the agent-hardener CLI or NeMo Helix (`nemo agent-hardener`, Studio) — manifest, benign suite, attack/defend/validate runs, models, results and the hardened image.
+description: Attack an AI agent in a sandbox, block what gets through, and check that normal requests still work. Use to harden, red-team or war-game an agent (LangGraph, LangChain, custom image, Fabric) with Agent Hardener, standalone or on NeMo Helix, change its models, or read results. Starts with an example agent.
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
