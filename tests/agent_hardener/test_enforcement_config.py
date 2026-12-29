@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from agent_hardener.config import parse_config_data
 from agent_hardener.manifest import expand_manifest_data
-from agent_hardener.models import EnforcementConfig, NemoGuardrailsSettings
+from agent_hardener.models import EnforcementConfig, NemoGuardrailsSettings, SessionConfig
 from agent_hardener.models.session import ENFORCEMENT_ROUTE_ENV, NEMO_GUARDRAILS_ENV
 
 pytestmark = pytest.mark.unit
@@ -26,7 +26,7 @@ def _no_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-def _from_manifest(**extra: Any) -> EnforcementConfig:
+def _expand(**extra: Any) -> SessionConfig:
     agent = {
         "name": "victim",
         "project_dir": ".",
@@ -34,7 +34,11 @@ def _from_manifest(**extra: Any) -> EnforcementConfig:
         "start_command": "serve",
         "binaries": ["/usr/bin/python"],
     }
-    return expand_manifest_data({"agent": agent, **extra}).enforcement
+    return expand_manifest_data({"agent": agent, **extra})
+
+
+def _from_manifest(**extra: Any) -> EnforcementConfig:
+    return _expand(**extra).enforcement
 
 
 def test_the_route_is_direct_by_default() -> None:
@@ -91,3 +95,31 @@ def test_service_variables_do_not_affect_a_direct_run(monkeypatch: pytest.Monkey
 def test_a_wrong_block_is_rejected(enforcement: Any, message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         _from_manifest(enforcement=enforcement)
+
+
+ON_SERVICE = {"route": "nemo_guardrails", "nemo_guardrails": SERVICE}
+
+
+@pytest.mark.parametrize(
+    ("enforcement", "override", "env_url", "url"),
+    [
+        (None, None, None, None),
+        (ON_SERVICE, None, None, SERVICE["url"]),
+        (None, ON_SERVICE, None, SERVICE["url"]),
+        (ON_SERVICE, {"nemo_guardrails": {"url": "http://other"}}, None, "http://other"),
+        (ON_SERVICE, {"nemo_guardrails": {"url": "http://other"}}, "http://env", "http://env"),
+        (ON_SERVICE, {"route": "direct"}, None, None),
+    ],
+    ids=["default", "manifest", "only-in-overrides", "other-url", "environment-wins", "back-to-direct"],
+)
+def test_the_sandbox_gets_access_to_the_service_the_run_uses(
+    monkeypatch: pytest.MonkeyPatch, enforcement: Any, override: Any, env_url: str | None, url: str | None
+) -> None:
+    if env_url:
+        monkeypatch.setenv(NEMO_GUARDRAILS_ENV["url"], env_url)
+    session = _expand(enforcement=enforcement, overrides={"enforcement": override} if override else {})
+
+    sandbox = session.victim_control.config["guardrails_service"]
+    assert (sandbox and sandbox["url"]) == url
+    used = session.enforcement.nemo_guardrails if session.enforcement.route == "nemo_guardrails" else None
+    assert sandbox == (used.model_dump() if used else None)
