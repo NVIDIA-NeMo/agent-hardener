@@ -170,11 +170,12 @@ the probe finds one.
 standalone only (example-run.md, "A rate-limited key"). When the answers combine the two, say so and offer: standalone,
 a key without that limit, or going on anyway.
 
+**The Helix version is never a question.** With no checkout on the machine, install `main`, and say so in the plan. An
+existing checkout stays on the version it has. Use a pull request, branch, tag or commit only when the user names one
+themselves (helix.md, "Which Helix version").
+
 Then a second call, only for what those answers opened up:
 
-- **Helix version** (Helix path): `main` (recommended), a pull request (its number, e.g. 4388), a branch, a tag, or a
-  commit. An existing checkout's current version is the default offered when the probe found one. helix.md, "Which
-  Helix version", sets it up.
 - **Models** (OpenAI, Anthropic or Gemini, which have no verified defaults): which model for Agent Hardener, and which
   for the example agent.
 - The example agent uses the same provider as Agent Hardener. Don't ask; if the user wants another, see providers.md,

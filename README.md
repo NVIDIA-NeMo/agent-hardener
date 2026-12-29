@@ -124,10 +124,10 @@ on this machine."* It asks, in a short questionnaire:
 - **Model endpoint:** NVIDIA Build with a free key (recommended), the key you already have, OpenRouter or
   another provider. A free key is rate-limited, so a full war-game is slower and can time out.
 - **Path:** NeMo Helix (recommended) or standalone.
-- **Helix version** (Helix only): `main`, a pull request number, a branch, a tag or a commit.
 - **Ports:** only when a default port is busy.
 
-It installs the OpenShell version Agent Hardener needs without asking.
+It installs the OpenShell version Agent Hardener needs, and NeMo Helix from `main`, without asking. To use another
+Helix version, name the pull request, branch, tag or commit in your request.
 
 You write the API key yourself, with a command it gives you that hides the input, so the key never enters the
 chat. When everything checks out, it runs the example war-game (about 20–40 minutes, on your model key), or

@@ -83,7 +83,7 @@ where they keep code), and remember the path: every later `nemo` command runs fr
 ```bash
 git clone https://github.com/NVIDIA-NeMo/nemo-helix.git ~/nemo-helix
 cd ~/nemo-helix
-git checkout <version>        # only when the user chose one other than main ("Which Helix version" below)
+git checkout <version>        # only when the user named one other than main ("Which Helix version" below)
 mise trust                    # a fresh checkout's mise.toml is untrusted until this
 make BOOTSTRAP_SHELL=0 bootstrap   # macOS: gmake. Several minutes; ends with "bootstrap completed"
 script/uv run --frozen nemo agent-hardener --help
@@ -108,7 +108,9 @@ the key file; read every `nemo` as `script/uv run --frozen nemo` from your tool.
 
 ### Which Helix version
 
-The interview asks for it (SKILL.md, step 2). Turn the answer into something `git checkout` takes, in the checkout:
+Don't ask. A new checkout is `main`; an existing one stays on the version it has, unless its plugin is missing: then
+propose switching it to `main` (below). When the user names another version themselves, turn it into something
+`git checkout` takes, in the checkout:
 
 | The user said | Command (from `~/nemo-helix`) |
 |---|---|
