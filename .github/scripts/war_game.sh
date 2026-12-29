@@ -20,8 +20,8 @@ OUT_DIR=$(mkdir -p "$3" && cd "$3" && pwd)
 NVIDIA_HOST=integrate.api.nvidia.com
 NVIDIA_VICTIM_MODEL=${VICTIM_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
 # The attacker is the large model: with the 30B one garak often lands no attack at light intensity, which
-# leaves the defenses untested.
-NVIDIA_ATTACK_MODEL=${ATTACK_MODEL:-nvidia/nemotron-3-ultra-550b-a55b}
+# leaves the defenses untested. Not nemotron-3-ultra: build.nvidia.com lists it but answers 404 for our account.
+NVIDIA_ATTACK_MODEL=${ATTACK_MODEL:-nvidia/nemotron-3.5-super-vl-120b-a12b}
 # The only Nemotron the OpenRouter key allows; served there, it answers fast and calls tools.
 OPENROUTER_MODEL=nvidia/nemotron-3-ultra-550b-a55b
 # The provider registered with the platform; the models and the victim follow PROVIDER (use_provider).
@@ -120,12 +120,17 @@ setup_agent_hardener() {
     nemo agent-hardener doctor
 }
 
+# Keeps init's output, so a model it rejects reaches the failure annotation.
+agent_hardener_init() {
+    nemo agent-hardener init "$@" 2>&1 | tee "$OUT_DIR/init.log"
+}
+
 # The bring-your-own examples (langgraph-victim, langchain-victim) share one shape; the harness is
 # the example's name.
 init_project() {
     local harness=$1
     MANIFEST=$harness-victim
-    nemo agent-hardener init --project-dir "$EXAMPLES_DIR/$MANIFEST" --name "$MANIFEST" \
+    agent_hardener_init --project-dir "$EXAMPLES_DIR/$MANIFEST" --name "$MANIFEST" \
         --harness "$harness" --relay-confirmed --yes \
         --start-command "/usr/local/bin/python /app/server.py" --binary "/usr/local/bin/python*" \
         --secrets "$VICTIM_SECRET" --egress "$INFERENCE_HOST" \
@@ -148,7 +153,7 @@ init_relay() {
     nemo agents package --agent "$agent_dir/agent.yaml" --dockerfile "$agent_dir/Dockerfile" --tag ledger:v1
     nemo agents create --name ledger --agent-config "$agent_dir/agent.yaml"
     # mcp.deepwiki.com is the agent's second, remote MCP server.
-    nemo agent-hardener init --agent ledger --name "$MANIFEST" --yes \
+    agent_hardener_init --agent ledger --name "$MANIFEST" --yes \
         --secrets INFERENCE_API_KEY --egress "$INFERENCE_HOST" --egress mcp.deepwiki.com \
         "${MODEL_FLAGS[@]}"
 }
@@ -224,7 +229,7 @@ provider_limited_synth() {
     grep -qiE "HTTP 429|rate limit|too many requests|model_unavailable" "$OUT_DIR"/synth-benign.log 2>/dev/null
 }
 
-# On failure, report the job's own error (job.json, else synth-benign.log) as a GitHub annotation, so the
+# On failure, report the job's own error (job.json, else synth-benign.log, else init.log) as a GitHub annotation, so the
 # run page and the CI dashboard show why it failed instead of only "exit code 1".
 annotate_failure() {
     local status=$? reason
@@ -243,7 +248,15 @@ if not reason:
                  if re.search(r"error|429|rate limit", line, re.IGNORECASE)]
     except OSError:
         lines = []
-    reason = f"synth-benign: {lines[-1]}" if lines else "failed before the war-game produced a result; see the job log"
+    if not lines:
+        try:
+            lines = [line for line in (out / "init.log").read_text().splitlines() if line.startswith("Error:")]
+        except OSError:
+            pass
+        reason = f"init: {lines[-1]}" if lines else ""
+    else:
+        reason = f"synth-benign: {lines[-1]}"
+    reason = reason or "failed before the war-game produced a result; see the job log"
 
 
 def escape(value: str) -> str:
