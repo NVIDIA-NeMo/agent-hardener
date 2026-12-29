@@ -179,7 +179,7 @@ script/uv run --frozen nemo agent-hardener run --manifest-id langgraph-victim
 script/uv run --frozen nemo agent-hardener status --limit 5     # the run, and its state
 ```
 
-Studio is at `http://localhost:8080/studio/` → Governance → Agent Hardening. A run started with
+Studio is at `http://localhost:8080/studio/` → Safety → Agent Hardening. A run started with
 `nemo agent-hardener run` runs in that process, and current Helix doesn't list it in Studio: read its results
 from the run directory it prints. A run started from Studio (below) shows there. On a VM reached
 over SSH, the user opens it through a tunnel from their laptop: `ssh -L 8080:localhost:8080 <vm>`.
@@ -190,7 +190,7 @@ over SSH, the user opens it through a tunnel from their laptop: `ssh -L 8080:loc
    `tar -czf ~/langgraph-victim.tar.gz -C ~/nemo-helix/plugins/nemo-agent-hardener/examples langgraph-victim`.
    The browser that uploads it runs on the user's laptop, so on a VM they copy it there first:
    `scp <vm>:langgraph-victim.tar.gz .` [you].
-3. In Studio: Governance → Agent Hardening → Manifests → **New manifest** → *Bring your own*. Upload the archive
+3. In Studio: Safety → Agent Hardening → Manifests → **New manifest** → *Bring your own*. Upload the archive
    and fill the same values as the `init` command above: name, harness `langgraph`, start command, binary,
    egress host, env `INFERENCE_BASE_URL` and `INFERENCE_MODEL`, and the secret `INFERENCE_API_KEY` taken from
    `provider-key`.

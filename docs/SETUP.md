@@ -465,7 +465,7 @@ with their key secret:
 A safety model is used only with the defenders selected, which `init` doesn't take:
 `nemo agent-hardener manifest set langgraph-victim --defender guardrails --defender openshell`.
 
-Studio is at `http://localhost:8080/studio/` → Governance → Agent Hardening. A run started with
+Studio is at `http://localhost:8080/studio/` → Safety → Agent Hardening. A run started with
 `nemo agent-hardener run` isn't listed there in current Helix: read its results from the run directory it
 prints. Runs started from Studio show there.
 

@@ -143,7 +143,7 @@ Ask which the user prefers.
 **Studio:**
 1. Store each secret the agent needs: `nemo secrets create <name> --from-file -` (pipe the value in; never pass
    it as an argument).
-2. Open `<helix-url>/studio/`, pick the workspace, then **Governance → Agent Hardening**.
+2. Open `<helix-url>/studio/`, pick the workspace, then **Safety → Agent Hardening**.
 3. **Manifests → New manifest**. The source toggle offers *Registered agent* and *Bring your own* (a project
    archive upload).
 4. Open the manifest → **Run war-game** → fill in the env vars → submit.
@@ -228,7 +228,7 @@ The run directory (printed at the end, under the manifest's `.agent-hardener/` s
 - `mitigations.json`: machine-readable mitigation records;
 - the hardened image or bundle: the user's image with the guardrails delivered into it.
 
-Runs started from Studio show there too: **Governance → Agent Hardening** has the attack graph, the recommended
+Runs started from Studio show there too: **Safety → Agent Hardening** has the attack graph, the recommended
 defenses and what each one blocks. A run started with `nemo agent-hardener run` runs in that process: check
 Studio before telling the user it appears there, since current Helix doesn't record CLI runs as jobs.
 
