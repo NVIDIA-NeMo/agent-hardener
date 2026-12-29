@@ -19,33 +19,12 @@ Two ways to run it:
   It also takes registered Fabric agents. Follow [references/helix.md](references/helix.md); the Relay wiring,
   models and results sections here still apply.
 
-Machine not set up yet (no Docker, OpenShell, Helix or key), or `doctor` / `preflight` failing? Use the
-`agent-hardener-setup` skill first, then come back.
+**Always in this order:** preflight (Step 0), then the setup and a war-game on the bundled example agent, then the
+user's own agent. The `agent-hardener-setup` skill does the setup and the example run, and fixes a machine whose
+`doctor` or `preflight` fails.
 
 **Only war-game agents the user owns or is authorised to test**, and point the agent's tools at test
 backends: the run sends real attacks and the agent may call its tools in ways nobody intended.
-
-## Interview first
-
-Before running anything, ask the user — one short round, not one question at a time:
-
-0. Standalone or NeMo Helix? Skip it when the request or the machine already says (`nemo agent-hardener --help`
-   works, or only `agent-hardener` is installed).
-1. Which agent? Framework (LangGraph, LangChain, DeepAgents, Hermes, other) and where its project lives. On Helix,
-   also offer the bundled examples (references/helix.md, step 2) and say whether it is a registered Fabric agent
-   (an `agent.yaml`) or the user's own Dockerfile project. A `claude` or `codex` gateway agent can't be guarded:
-   say so and stop (references/helix.md, Route C).
-2. Does it already build into a Docker image? Which Dockerfile, and what command starts it?
-3. Is it connected to NeMo Relay (see Step 2)? If not, that is the first job.
-4. Which model key do they have (`INFERENCE_API_KEY`), and for which endpoint?
-5. Which hosts and local services does the agent call (egress, backends)?
-
-**Never choose the agent for the user.** Even when the request sounds concrete ("harden an example agent"),
-ask which one before any command that changes state (`init`, `nemo agents register`, `nemo agents package`).
-Picking one yourself, because it is the default, the first listed or the one you just built, is the most common
-way this skill goes wrong.
-
-Confirm before anything destructive: `agent-hardener down`, deleting `.agent-hardener/`, `init --force`.
 
 ## Step 0: Preflight
 
@@ -59,6 +38,60 @@ Confirm before anything destructive: `agent-hardener down`, deleting `.agent-har
 Install OpenShell with its native installer, not `uv tool install openshell` — that installs the CLI only,
 with no gateway service. See [references/troubleshooting.md](references/troubleshooting.md) for the
 installer line and the 0.0.x upgrade.
+
+These checks only read state, so run them straight away, before asking the user anything. Then look for an earlier
+war-game on this machine:
+
+```bash
+find .agent-hardener/run-logs ~/agent-hardener-example/.agent-hardener/run-logs -name report.json 2>/dev/null
+nemo agent-hardener status --limit 5     # Helix only
+```
+
+A `report.json` means a round finished, passed or not, so that run counts; a crash writes none. On Helix, a run
+counts when it succeeded or ended in `validation_failed`.
+
+## First time: set up, then run the example agent
+
+**No run that counts? Don't ask which agent to use, and don't start the interview below.** Show the preflight
+result in a few lines, then suggest one plan:
+
+1. **Set up** whatever preflight found missing (Docker, OpenShell, the CLI or Helix, a model key).
+2. **Run a war-game on the bundled LangGraph example agent.** It is ready made: Relay-connected, with a
+   Dockerfile, and no backends. It takes about 20 to 40 minutes and spends tokens on the user's model key.
+3. **Then their own agent**, on a machine that is known to work.
+
+End with one question: "Shall I set this up and run the example agent first?" After a yes, follow the
+`agent-hardener-setup` skill. It asks the few setup questions (path, model provider, ports) and runs the example.
+When everything in preflight is already green, step 1 drops out: go to that skill's "Already set up, and only want
+the example run?".
+
+- Suggest the same plan when the request already names the user's agent, and say why: a failure on the example is a
+  setup problem, and one on their agent could be either. Keep what they said about their agent for later. If they
+  decline the example, do the setup and go on to the interview.
+- Ask nothing about their own agent (framework, Dockerfile, Relay, egress) until the example is done or declined.
+- After the example, report its result, then offer their own agent as the next step.
+
+## Interview: the user's own agent
+
+Only once the example has run or was declined, or when an earlier run counts. Ask in one short round, not one
+question at a time, and leave out what the request, the machine or the setup already answered:
+
+0. Standalone or NeMo Helix? Skip it when the request or the machine already says (`nemo agent-hardener --help`
+   works, or only `agent-hardener` is installed).
+1. Which agent? Framework (LangGraph, LangChain, DeepAgents, Hermes, other) and where its project lives. On Helix,
+   also say whether it is a registered Fabric agent (an `agent.yaml`) or the user's own Dockerfile project. A
+   `claude` or `codex` gateway agent can't be guarded: say so and stop (references/helix.md, Route C).
+2. Does it already build into a Docker image? Which Dockerfile, and what command starts it?
+3. Is it connected to NeMo Relay (see Step 2)? If not, that is the first job.
+4. Which model key do they have (`INFERENCE_API_KEY`), and for which endpoint?
+5. Which hosts and local services does the agent call (egress, backends)?
+
+**Don't guess which of the user's agents to test.** The bundled `langgraph-victim` is the default for the example
+run and needs no question. For anything else, know which agent it is before any command that changes state (`init`,
+`nemo agents register`, `nemo agents package`): don't pick a project because it is the first listed or the one you
+just built.
+
+Confirm before anything destructive: `agent-hardener down`, deleting `.agent-hardener/`, `init --force`.
 
 ## Step 1: Install
 

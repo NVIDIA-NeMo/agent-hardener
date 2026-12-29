@@ -125,9 +125,11 @@ on this machine."* It asks:
 - **Model provider:** NVIDIA Build, OpenRouter, OpenAI, Anthropic or Gemini.
 - **Ports:** keep the defaults, or the free ones it suggests.
 
+It doesn't ask about your own agent yet: the first war-game is on the bundled LangGraph example agent.
+
 You write the API key yourself, with a command it gives you that hides the input, so the key never enters the
-chat. When everything checks out, it offers a first war-game on the example agent. The same skill repairs,
-upgrades or removes an existing install: ask it to.
+chat. When everything checks out, it runs that first war-game, unless you decline it: about 20–40 minutes, on
+your model key. Your own agent comes next. The same skill repairs, upgrades or removes an existing install: ask it to.
 
 ### Set up manually
 

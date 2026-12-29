@@ -1,6 +1,6 @@
 ---
 name: agent-hardener-setup
-description: Install, set up, upgrade, uninstall or repair Agent Hardener on a laptop or VM, via NeMo Helix or standalone (Docker, OpenShell, Helix services, API keys, ports). Use for doctor failures, unreachable services or rejected keys; offers a war-game on the example agent. Not for writing manifests or reading results.
+description: Install, set up, upgrade, uninstall or repair Agent Hardener on a laptop or VM, via NeMo Helix or standalone (Docker, OpenShell, Helix services, API keys, ports). Use for doctor failures, unreachable services or rejected keys; then runs a war-game on the example agent. Not for writing manifests or reading results.
 ---
 
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
@@ -8,16 +8,17 @@ description: Install, set up, upgrade, uninstall or repair Agent Hardener on a l
 
 # Agent Hardener setup
 
-Take a machine from nothing to a working Agent Hardener, then offer a first war-game on the bundled example
-agent. Two paths, and the user picks one:
+Take a machine from nothing to a working Agent Hardener, then prove it with a first war-game on the bundled
+LangGraph example agent. The user's own agent comes after that: don't ask about it during setup. Two paths, and
+the user picks one:
 
 - **NeMo Helix**: Agent Hardener as a Helix plugin (`nemo agent-hardener …`), with Studio, jobs and a secrets store.
 - **Standalone**: the `agent-hardener` CLI on its own.
 
 Both need Docker and OpenShell. Helix also needs a source checkout of NeMo Helix and its services running.
 
-**Done** means every check in step 5 shows its expected output, and, on a new install, the user has been asked
-about the example run.
+**Done** means every check in step 5 shows its expected output, and, on a new install, the example
+war-game has finished or the user declined it.
 Done does not mean "the commands ran". A command that exits 0 with a disconnected gateway is not done.
 
 **Resuming** ("continue the Agent Hardener setup" after a logout or restart)? Probe again, confirm the earlier
@@ -132,7 +133,8 @@ containers; WSL2; and a remote Docker context. The minimums:
 
 Ask in one round (your question tool, such as AskUserQuestion in Claude Code; otherwise a short numbered list),
 and offer a recommended option for each. Leave out what the request or the
-probe already answered:
+probe already answered. These are the only questions: don't ask which agent to test, or about its framework,
+Dockerfile, Relay wiring or egress. The first war-game is always on the bundled example.
 
 1. **Path:** NeMo Helix (recommended) or standalone. Always offer NeMo Helix as the recommended option, first in
    the list, even when its services aren't running yet or there is no checkout: setup bootstraps it and starts
@@ -192,8 +194,14 @@ Leave out steps that are already green. Act on what the probe already shows, ins
 - disk below 10 GB (below 50 GB: warn and go on), or a Docker VM below 8 GB: plan those [you] steps first. For
   disk, show where the space went and what can safely go (environments.md, "Freeing disk space").
 
+On a new install, the plan's last step is the war-game on the bundled example agent (step 7), tagged [needs OK]
+because it spends model tokens. Suggest it as part of the plan, not as an extra.
+
 Tell the user roughly how long it takes. A first install is about 10–20 minutes, most of it the attacker's
-environment and, on the Helix path, `make bootstrap`.
+environment and, on the Helix path, `make bootstrap`. The example war-game adds about 20–40 minutes and a few
+hundred model calls on their key. Then ask once for the whole plan: "Shall I set this up and run the example
+agent?" That yes covers step 7 too, but not the other [needs OK] steps, which still get their own. If the user
+already said yes to this in the `agent-hardener` skill, show the plan and start: don't ask a second time.
 
 ## 4. Execute
 
@@ -245,7 +253,7 @@ both share one check), and only the status is printed:
 bash <skill-dir>/scripts/check_model.sh --base-url <url> --model <id> --key-var INFERENCE_API_KEY --env-file ~/.agent-hardener/.env
 ```
 
-Check the example agent's model here too, even before the user decides about the example run. It costs one
+Check the example agent's model here too, unless the user declined the example run. It costs one
 request, and a model that's down is the most common first failure of that run. A repair or an upgrade that didn't
 touch keys or providers can skip it.
 
@@ -294,8 +302,8 @@ If any row isn't green, go back to the step that owns it. Don't move on. If you 
 
 ## 6. Hand-off
 
-Give a short summary. Every claim in it rests on an output seen in this session; list the rest under "not
-checked" (a repair's hand-off too):
+Give a short summary, then go on to step 7 in the same turn when the example run is agreed. Every claim in the
+summary rests on an output seen in this session; list the rest under "not checked" (a repair's hand-off too):
 - what was installed or changed, with versions;
 - where keys live (file and variable names only);
 - the provider and models for each group, and who judges the guardrails when it is the NeMo Guardrails service (not
@@ -307,24 +315,28 @@ checked" (a repair's hand-off too):
 - on the Helix path with a provider other than NVIDIA Build: the exact `--attack-*`/`--analysis-*`/`--safety-*`
   flags to pass to `nemo agent-hardener init`, and the `--defender` selection for `manifest set` (providers.md). Setup has nowhere to store them
   until a manifest exists;
-- the command that starts a war-game on their own agent. Standalone, that begins with
+- once the example has run or was declined, not before: the command that starts a war-game on their own agent. Standalone, that begins with
   `agent-hardener init --project-dir <agent> --secrets-file ~/.agent-hardener/.env …` and later runs with
   `--env-file ~/.agent-hardener/.env` (or the user's own key file, in both places), so both readers use the one
   key file. The agent itself needs an HTTP
   endpoint, NeMo Relay wiring and a Dockerfile (or, on Helix, a registered Fabric agent); the `agent-hardener`
   skill takes it from there, on both paths. A request like "setup is done, now my own agent" belongs to that skill.
 
-## 7. Offer the example war-game
+## 7. Run the example war-game
 
-Always ask once a setup is green, unless the request already asked for the example run: then only confirm the
-time and cost. After a repair or an upgrade, don't offer it unless the user asks or wants proof the fix works. The question: "Run Agent Hardener on the bundled example agent now? It takes about 20–40
-minutes and spends model tokens on your key." Then follow their answer:
+On a new install, start it as soon as step 5 is green. The user agreed to it with the plan, so don't ask again:
+say it is starting, how long it takes and that it spends tokens on their key. Ask first only when they haven't
+agreed yet: "Run Agent Hardener on the bundled example agent now? It takes about 20–40 minutes and spends model
+tokens on your key." After a repair or an upgrade, don't suggest it unless the user asks or wants proof the fix
+works.
 
-- **Yes:** follow [references/example-run.md](references/example-run.md) for their path. It checks disk, the
+- **Agreed:** follow [references/example-run.md](references/example-run.md) for their path. It checks disk, the
   example agent's model and the supervisor image, builds the example LangGraph agent, generates a benign suite,
   runs one round, and reads the scorecard.
-- **No:** finish with the next steps for their own agent. Point at the `agent-hardener` skill, for both paths
-  (installed with `agent-hardener skills install`, `--target agents` for Codex or Cursor).
+- **Declined:** skip it, and say that the setup hasn't been proven by a full run.
+
+Then offer their own agent as the next step. The `agent-hardener` skill takes it from there, on both paths
+(installed with `agent-hardener skills install`, `--target agents` for Codex or Cursor), and asks about the agent.
 
 ## When something fails
 
