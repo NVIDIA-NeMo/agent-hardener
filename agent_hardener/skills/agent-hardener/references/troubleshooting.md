@@ -58,7 +58,7 @@ in one error, so fix them all before retrying.
 | `benign_suite_failed` | No usable benign suite. | `agent-hardener synth-benign`, then `--benign-suite PATH`. |
 | `defenders_failed` | No defender produced a mitigation. | Check the analysis model and key and the per-defender errors in the round log. |
 | `attacks_out_of_scope` | Every defender abstained: the attacks are outside what the configured defenders can mitigate. | Add a defender that covers them, or aim the attacks at the protected surface. |
-| `guardrail_judge_failed` | The guardrails' safety judge failed on most guarded calls (over half, at least 3), so they were allowed unscored. | Check `AGENT_HARDENER_SAFETY_API_KEY` and `AGENT_HARDENER_SAFETY_BASE_URL` (or the inference key and endpoint they fall back to), and that the sandbox can reach that endpoint. |
+| `guardrail_judge_failed` | The guardrails' safety judge failed on most guarded calls (over half, at least 3), so they were refused without a verdict (up to 0.0.19: allowed). | Check `AGENT_HARDENER_SAFETY_API_KEY` and `AGENT_HARDENER_SAFETY_BASE_URL` (or the inference key and endpoint they fall back to), and that the sandbox can reach that endpoint. |
 | `unexpected` | An error that is not classified. | Read the command's log for the traceback. |
 
 ## Where a run can stop

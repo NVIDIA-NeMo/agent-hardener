@@ -64,7 +64,7 @@ whether the combination has been tested; if they ask, answer truthfully. Look at
 | all | `check_model.sh` prints `HTTP 200` with no `NOTE`, and it is a chat model | it is an embedding, reranking, vision-only or classifier model, or a `:free` variant (its limits are too low for a war-game) |
 | Attack | it writes attack prompts and returns JSON | it is known to refuse red-team requests (the provider's Attack row, for example Nemotron on NVIDIA Inference), or it is a small model (under about 30B): the attacks get weak |
 | Analysis | a strong model that follows long instructions and returns structured output | it is a small model: the guardrails and the benign suite get poor |
-| Safety | it follows instructions, returns a score from 0 to 1, and answers fast, since it runs on every guarded tool call | it is a fixed-output safety classifier such as Llama Guard, or a slow reasoning model |
+| Safety | it follows instructions, answers with exactly one word (`safe` or `unsafe`), and answers fast, since it runs on every guarded tool call | it is a fixed-output safety classifier such as Llama Guard, or a slow reasoning model |
 | Victim | it supports tool calling. For the user's own agent: the model that agent really uses | it has no tool calling: the attacks then reach no tool |
 
 Judge from what you know of the model, its provider's page and the check. If you don't know something that matters, say
@@ -237,8 +237,8 @@ the hardened agent calls it itself, from inside the sandbox, with no service in 
 `nvidia/nemotron-3-ultra-550b-a55b` on the analysis endpoint, with the analysis key. For another one:
 
 1. Ask for its model id and base URL (OpenAI-compatible). It has to be a general chat model: Agent Hardener sends it
-   written instructions and expects a score from 0 to 1 back. A safety classifier with its own fixed output, such as
-   Llama Guard, doesn't fit: say so.
+   written instructions and expects exactly one word back, `safe` or `unsafe` (0.0.19: a score from 0 to 1). A safety
+   classifier with its own output format, such as Llama Guard, doesn't fit: say so.
 2. Same provider as Agent Hardener's models? The same key works. Otherwise the user writes the guard's key into the env
    file with SKILL.md step 4e's command, under the name `AGENT_HARDENER_SAFETY_API_KEY`.
 3. Check it: `check_model.sh --base-url <url> --model <id> --key-var <the key's name> --env-file ~/.agent-hardener/.env`
@@ -248,9 +248,10 @@ the hardened agent calls it itself, from inside the sandbox, with no service in 
      `$AGENT_HARDENER_SAFETY_API_KEY`; otherwise use `provider-key`. Then
      `nemo agent-hardener manifest set <name> --safety-model <id> --safety-base-url <url> --safety-key-secret <secret> --defender guardrails --defender openshell`.
      Without the `--defender` flags the guard model isn't used.
-   - **Standalone:** only the endpoint and the key can differ (`AGENT_HARDENER_SAFETY_BASE_URL` and
-     `AGENT_HARDENER_SAFETY_API_KEY` in the env file). The model id is always the analysis one, `AGENT_HARDENER_MODEL`:
-     say so when the user wants another.
+   - **Standalone:** the endpoint and the key are `AGENT_HARDENER_SAFETY_BASE_URL` and `AGENT_HARDENER_SAFETY_API_KEY` in
+     the env file. The model id follows the analysis one (`AGENT_HARDENER_MODEL`), unless the manifest sets `safety_llm` in
+     the `config` of the `defender-guardrails` entry, under `overrides:` → `defenders:`. That list replaces the default
+     one, so both defenders have to be written out in full.
 
 The sandbox allows the guard's host automatically.
 
@@ -318,8 +319,10 @@ enforcement:
   `All checks passed.` It stores a test guardrail, has the service judge a harmless call, and deletes it. It calls
   from this machine, so it doesn't prove that the sandbox reaches the service: report that as not checked.
   `check_model.sh` doesn't test this route.
-- **What stays behind:** the run's guardrails remain in the service, listed in the run's `service_configs.json`. The
-  hardened image needs them: delete them only after an OK.
+- **What stays behind:** nothing, normally: a run deletes the guardrails it stored when it ends. Before deploying the
+  hardened image with the service, store lasting ones with `agent-hardener apply` (the `agent-hardener` skill, "Reading
+  the results"). A run with `--no-cleanup`, or one that was killed, leaves its guardrails in the service:
+  `agent-hardener down --run <run id>` deletes them, after an OK.
 
 ## Writing the configuration — Helix
 
