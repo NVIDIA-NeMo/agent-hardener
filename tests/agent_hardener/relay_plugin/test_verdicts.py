@@ -91,8 +91,8 @@ def _service(answer: str | Exception) -> tuple[NemoGuardrailsJudge, list[Any]]:
     [
         ("allow", True, False, ("ok", None), None),
         ("block", False, True, ("guardrail_refused", "custom_guardrail_1"), None),
-        ("odd", False, False, ("error", None), "NoVerdictError"),
-        (TimeoutError("slow"), False, False, ("error", None), "TimeoutError: slow"),
+        ("odd", False, False, ("judge_error", None), "NoVerdictError"),
+        (TimeoutError("slow"), False, False, ("judge_error", None), "TimeoutError: slow"),
     ],
     ids=["allow", "block", "unusable-answer", "judge-down"],
 )

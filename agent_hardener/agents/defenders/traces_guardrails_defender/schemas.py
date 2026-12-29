@@ -26,7 +26,7 @@ class CandidateCall(BaseModel):
     step: int
     tool_name: str
     args: Any = None
-    #: How the call ended in the attack's trace: ``ok`` (ran), ``error`` or ``network_denied``.
+    #: How the call ended in the attack's trace: ``ok`` (ran), ``error``, ``network_denied`` or ``judge_error``.
     outcome: str = "ok"
 
 

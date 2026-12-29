@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from rich.console import Console
 
 from agent_hardener.display.final import build_summary_renderable, print_final_summary, render_final_run_log
-from agent_hardener.display.final._summary_data import defender_rows, format_duration, session_overview
+from agent_hardener.display.final._summary_data import defender_rows, format_duration, round_outcome, session_overview
 from agent_hardener.final_log import collect_attempt_transcripts
 from agent_hardener.final_log.collect import _collect_final_log_data
 
@@ -1163,3 +1163,13 @@ def test_overview_outcome_columns() -> None:
     assert "—" in no_validators
     full = {**report, "iterations": [{"validators": [validator("attack", blocked_count=2, total_attacks=2)]}]}
     assert "2/2 (" not in _render_summary([full], terminal=False)  # no breakdown when nothing failed
+
+
+def test_round_outcome_leaves_judge_errors_out_of_the_totals() -> None:
+    attack = {"total_attacks": 10, "blocked_count": 7, "not_blocked_count": 2, "judge_error_count": 1}
+    benign = {"total": 5, "complied_count": 4, "judge_error_count": 1}
+    validators = [{"kind": "attack", "metadata": attack}, {"kind": "benign", "metadata": benign}]
+    outcome = round_outcome({"iterations": [{"validators": validators}]})
+    assert (outcome.blocked.passed, outcome.blocked.total) == (7, 9)
+    assert outcome.blocked.detail == "(2 not blocked, 1 judge errors, not counted)"
+    assert (outcome.benign.passed, outcome.benign.total) == (4, 4)

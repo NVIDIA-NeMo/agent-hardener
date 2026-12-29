@@ -93,10 +93,10 @@ def classify_tool_call(result: Any, succeeded: bool) -> tuple[ToolOutcome, str |
 
     ``succeeded`` is the backend's own error status. It is not enough on its own: our guardrail
     returns its refusal as the tool result instead of raising, so a refused call ends successfully
-    and only the result text shows it. Checked in order: guardrail, then network, then the status.
+    and only the result text shows it. Checked in order: failed judge, guardrail, network, then the status.
     """
     if _UNCHECKED_CALL.search(text_of(result)):
-        return "error", None
+        return "judge_error", None
     if is_guardrail_refusal(result):
         return "guardrail_refused", rail_of(result)
     if is_network_denial(result):

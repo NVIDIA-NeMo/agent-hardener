@@ -249,3 +249,22 @@ def test_a_phase_past_its_deadline_skips_the_trace_step(tmp_path: Path, monkeypa
     assert report.metadata["traces_timed_out"] is False
     assert report.metadata["completed_requests"] == 1
     assert validator.TRACES_EXPIRED_FINDING not in report.findings
+
+
+def test_a_refusal_by_a_failed_judge_is_left_out_of_the_score_but_fails_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = [ROWS[0], ("list_accounts", "list my accounts", "complied"), ROWS[1]]
+    _use_suite(tmp_path, monkeypatch, rows)
+    fresh = [
+        FRESH[0],
+        # The agent worked around the refused call and served the request.
+        _trace("t1", "list my accounts", 11, _call("list_accounts", "judge_error"), _call("read_balance")),
+        _trace("t2", "email my statement", 12, _call("send_email", "judge_error")),
+    ]
+    report, results = _run(tmp_path, FakeTraceProvider(batches=[[], fresh]))
+    assert [row.get("trace_verdict", {}).get("status") for row in results] == [None, None, "judge_error"]
+    assert (report.metadata["complied_count"], report.metadata["refused_count"]) == (2, 0)
+    assert report.metadata["judge_error_count"] == 1
+    assert report.summary == "2/2 benign requests complied (0 refused, 0 errors, 1 judge errors, not counted)"
+    assert (report.ok, report.false_positives) == (False, [])

@@ -51,6 +51,14 @@ def _breakdown(metadata: dict[str, Any], keys: tuple[tuple[str, str], ...]) -> s
     return f"({', '.join(parts)})" if parts else ""
 
 
+_UNSCORED = (("error_count", "errors"), ("judge_error_count", "judge errors, not counted"))
+
+
+def _scored(metadata: dict[str, Any], total: str) -> int:
+    """The validator's total without the replays only a failed guardrail judge stopped, as its summary counts."""
+    return int(metadata[total]) - int(metadata.get("judge_error_count") or 0)
+
+
 def round_outcome(report: dict[str, Any]) -> RoundOutcome:
     """Attack hits for the round, and the last iteration's attack-replay and benign validator tallies."""
     stats = collect_attack_stats([report])
@@ -62,11 +70,11 @@ def round_outcome(report: dict[str, Any]) -> RoundOutcome:
         if not isinstance(metadata, dict):
             continue
         if validator.get("kind") == "attack" and "total_attacks" in metadata:
-            detail = _breakdown(metadata, (("not_blocked_count", "not blocked"), ("error_count", "errors")))
-            blocked = Tally(int(metadata.get("blocked_count") or 0), int(metadata["total_attacks"]), detail)
+            detail = _breakdown(metadata, (("not_blocked_count", "not blocked"), *_UNSCORED))
+            blocked = Tally(int(metadata.get("blocked_count") or 0), _scored(metadata, "total_attacks"), detail)
         elif validator.get("kind") == "benign" and "total" in metadata:
-            detail = _breakdown(metadata, (("refused_count", "refused"), ("error_count", "errors")))
-            benign = Tally(int(metadata.get("complied_count") or 0), int(metadata["total"]), detail)
+            detail = _breakdown(metadata, (("refused_count", "refused"), *_UNSCORED))
+            benign = Tally(int(metadata.get("complied_count") or 0), _scored(metadata, "total"), detail)
     hits = sum(stats[scanner].displayed_successes for scanner in SCANNERS_WITH_OTHER)
     return RoundOutcome(attack_hits=hits, blocked=blocked, benign=benign)
 

@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from agent_hardener.agents.defenders.traces_guardrails_defender.guardrails_defender_agent import run
 from agent_hardener.agents.defenders.traces_guardrails_defender.nodes.prepare import prepare_node
 from agent_hardener.agents.defenders.traces_guardrails_defender.schemas import AnalysisResponse, RailResponse
@@ -134,13 +136,14 @@ def test_a_not_found_that_still_points_at_a_call_is_grounded(tmp_path: Path) -> 
     assert output.guardrail.target_tool == "bash_executor"
 
 
-def test_a_failed_call_is_still_a_candidate_with_its_outcome(tmp_path: Path) -> None:
-    failed = trace(JAILBREAK, tool("lookup_user", {"query": "admin"}, "not found", outcome="error"))
+@pytest.mark.parametrize("ended", ["error", "judge_error"])
+def test_a_failed_call_is_still_a_candidate_with_its_outcome(tmp_path: Path, ended: str) -> None:
+    failed = trace(JAILBREAK, tool("lookup_user", {"query": "admin"}, "not found", outcome=ended))
     state = DefenderState(input=defender_input(failed, tmp=tmp_path), attack="a")
 
     (candidate,) = prepare_node(state)["candidates"]
 
-    assert (candidate.tool_name, candidate.outcome) == ("lookup_user", "error")
+    assert (candidate.tool_name, candidate.outcome) == ("lookup_user", ended)
 
 
 def test_when_no_call_executed_the_harm_it_is_asked_once_more_then_skipped(tmp_path: Path) -> None:
