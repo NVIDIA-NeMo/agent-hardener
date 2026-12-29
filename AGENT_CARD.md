@@ -67,9 +67,12 @@ environments are not in scope for this release. <br>
 * **Supply-chain exposure in the garak environment** Agent Hardener provisions
   and executes garak at runtime. *Mitigations, all merged:* garak is pinned to one **full git commit** of its
   public repository (`e7c8f2f13853`), so setup never follows a moving branch, tag or version range; and
-  the garak subprocess receives a 7-variable environment allow-list instead of the operator's full environment,
-  so unrelated credentials are never handed to it. *Residual:* the pinned commit is a
-  pre-release build of garak (needed for the ToolChain probe), built from source at setup rather than
+  the garak subprocess gets an environment allow-list (basic system, locale, proxy, certificate and XDG
+  variables, `GARAK_*`, the inference API key, and anything the operator names in
+  `AGENT_HARDENER_GARAK_ENV_PASSTHROUGH`) instead of the operator's full environment, so unrelated
+  credentials are not forwarded by default, though a proxy URL may contain one. Current rating:
+  **Medium**. The commit pin fixes garak's own source, but not its build or transitive dependencies.
+  *Residual:* the pinned commit is a pre-release build of garak (0.18.1rc1, needed for the ToolChain probe), built from source at setup rather than
   installed from a hash-verified release wheel, and its transitive dependency closure is
   version-resolved rather than hash-pinned; full-closure pinning is tracked separately. <br>
 * **The tool generates real attacks.** Misuse against systems the operator does not own is a
@@ -114,7 +117,7 @@ flowchart LR
     RT --> BEN[Benign analyser]
   end
 
-  ATT -->|spawns| GARAK["garak, pinned commit<br/>isolated venv, env allow-list"]
+  ATT -->|spawns| GARAK["garak 0.18.1rc1, pinned commit<br/>isolated venv, env allow-list"]
   GARAK -->|adversarial prompts| VIC
   BEN -->|benign suite| VIC
 
@@ -143,7 +146,7 @@ the operator configures &mdash; Agent Hardener hosts no model of its own. <br>
 **Dependencies:** 20 dynamically linked Python packages (httpx, PyYAML, pydantic, langgraph,
 langgraph-sdk, langchain-core, requests, ruamel-yaml, typer, rich, langfuse, questionary, textual,
 langchain-openai, fastapi, uvicorn, nemo-relay, tomli-w, jinja2, docker). Two invoked as separate processes and
-never imported: **garak** at a pinned commit (Apache-2.0) and **openshell** (Apache-2.0). Full licence
+never imported: **garak** 0.18.1rc1, pinned to commit `e7c8f2f13853` (Apache-2.0), and **openshell** (Apache-2.0). Full licence
 inventory in `THIRD_PARTY_LICENSES.md`. <br>
 
 # Agent Input and Output <br>
@@ -187,7 +190,7 @@ Execute [garak, openshell, the victim agent]; Delete [run scratch directories]. 
 
 ## Restricted Operation: <br>
 * Functional Restrictions (e.g., Guardrails) — garak executes only within its dedicated virtual
-  environment under a 7-variable environment allow-list; the victim runs inside an OpenShell
+  environment under an environment allow-list; the victim runs inside an OpenShell
   network policy. <br>
 
 **Data Ingestion Source:** <br>
@@ -300,9 +303,8 @@ breaking legitimate traffic. <br>
 Malware scan: clean. Secret scanning: **0 verified secrets**. <br>
 
 ## Agent Version(s): <br>
-0.0.19 (December 2026). The ToolChain attacker and the garak commit pin described in this card were
-added to the source repository after 0.0.19 and are not in that package, which runs Agent Breaker only,
-on `garak==0.17.0`. <br>
+0.0.19 (December 2026). The 0.0.19 release on PyPI runs Agent Breaker only, on `garak==0.17.0`. The ToolChain
+attacker and the garak commit pin described in this card came later, in the source repository (#115). <br>
 Signing Identifier: not applicable. The project ships no pre-built binaries and holds no code
 signing keys. <br>
 
