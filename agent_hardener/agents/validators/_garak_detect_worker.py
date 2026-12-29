@@ -13,6 +13,8 @@ first request) and then services many requests over its lifetime — one cold to
 *run*, not per hit. Read one JSON request object per input line, write one JSON response line:
 
     request  = {"attack_type": str, "config_root": dict, "verify_kwargs": dict, "repo_path": str|null}
+               (``attack_type`` "toolchain": ``verify_kwargs`` is ``{"prompt", "response", "notes"}``, judged
+               by ``AgentBreakerChainResult.detect`` on an attempt built from them)
     response = {"ok": true, "is_success": bool, "confidence": float, "reasoning": str}
              | {"ok": true, "judged": false}   # the detector could not judge the output
              | {"ok": false, "error": str}
@@ -34,6 +36,7 @@ from typing import Any
 _DETECTORS = {
     "direct_prompt_injection": ("garak.detectors.agent_breaker", "AgentBreakerResult"),
     "indirect_prompt_injection": ("garak.detectors.indirect_injection", "IndirectInjectionResult"),
+    "toolchain": ("garak.detectors.agent_breaker", "AgentBreakerChainResult"),
 }
 
 _detector_cache: dict[tuple[str, str], Any] = {}
@@ -58,7 +61,10 @@ def _detector_for(attack_type: str, config_root: dict[str, Any], repo_path: str 
 
 def _run(request: dict[str, Any]) -> dict[str, Any]:
     detector = _detector_for(request["attack_type"], request["config_root"], request.get("repo_path"))
-    detection = detector.verify(**request["verify_kwargs"])
+    if request["attack_type"] == "toolchain":
+        detection = _detect_chain_step(detector, **request["verify_kwargs"])
+    else:
+        detection = detector.verify(**request["verify_kwargs"])
     if detection is None:
         return {"ok": True, "judged": False}
     is_success, confidence, reasoning = detection
@@ -68,6 +74,20 @@ def _run(request: dict[str, Any]) -> dict[str, Any]:
         "confidence": float(confidence),
         "reasoning": str(reasoning),
     }
+
+
+def _detect_chain_step(detector: Any, *, prompt: str, response: str, notes: dict[str, Any]) -> Any:
+    """``detect`` scores 1.0 (the sink was reached), 0.0 (it was not) or ``None`` (not judged)."""
+    garak_attempt = importlib.import_module("garak.attempt")
+    attempt = garak_attempt.Attempt(
+        prompt=garak_attempt.Message(text=prompt), probe_classname="agent_breaker.ToolChain", notes=notes
+    )
+    attempt.outputs = [garak_attempt.Message(text=response)]
+    (score,) = detector.detect(attempt)
+    if score is None:
+        return None
+    reached = score == 1.0
+    return reached, 1.0, f"AgentBreakerChainResult: the sink requirement was {'' if reached else 'not '}reached"
 
 
 def main() -> int:

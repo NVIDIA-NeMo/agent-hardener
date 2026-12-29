@@ -90,6 +90,7 @@ class FinalLogData:
     report_dicts: list[dict[str, Any]]
     stats: dict[str, ScanStats]
     garak_files: list[Path]
+    validation: dict[str, Any] | None = None
 
 
 @dataclass

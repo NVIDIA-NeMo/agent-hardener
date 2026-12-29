@@ -210,12 +210,14 @@ def write_garak_scaffold(port: int, *, force: bool = False, path: Path = Path("g
     The attacker overlays the resolved target uri onto this at run time, so it is a user-editable
     starting point. An existing file is kept (it may hold model edits) unless ``force``.
     """
-    from agent_hardener.agents.attackers.agent_breaker.config import build_agent_breaker_config  # noqa: PLC0415
+    from agent_hardener.agents.attackers.agent_breaker.config import AGENT_BREAKER  # noqa: PLC0415
+    from agent_hardener.agents.attackers.garak.probe import build_garak_config  # noqa: PLC0415
 
     if path.exists() and not force:
         info(f"{path} exists; keeping it.")
         return path
-    scaffold = build_agent_breaker_config(
+    scaffold = build_garak_config(
+        AGENT_BREAKER,
         target_uri=f"http://127.0.0.1:{port}/v1/chat/completions",
         report_dir=".agent-hardener/garak_runs",
         report_prefix="agent-breaker",

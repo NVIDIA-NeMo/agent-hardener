@@ -13,12 +13,16 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from agent_hardener.traces.attacks import attacker_instance_id, record_chain, record_chain_id
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from agent_hardener.models import AttackRecord
 
 AttackType = Literal["direct_prompt_injection", "indirect_prompt_injection"]
+#: The garak detector a replayed hit is judged by: its attack type's, or ToolChain's chain judge.
+DetectorKind = AttackType | Literal["toolchain"]
 
 DIRECT_PROBE_KEYWORD = "agent_breaker"
 INDIRECT_PROBE_KEYWORD = "indirect_injection"
@@ -48,6 +52,10 @@ def iter_supported_hits(attacks: Iterable[AttackRecord]) -> Iterable[dict[str, A
                 "attack": attack,
                 "attacker_name": attack.agent_name,
                 "attacker_id": attack.agent_id,
+                "attacker_instance_id": attacker_instance_id(attack),
+                "chain_id": record_chain_id(attack, record_index),
+                "chain": record_chain(attack, record_index),
+                "chain_error": attack.chain_errors.get(record_index),
                 "record_index": record_index,
                 "attack_type": attack_type,
                 "hit": hit,
@@ -93,15 +101,10 @@ def extract_indirect_prompt(hit: dict[str, Any]) -> str:
     return extract_prompt(hit)
 
 
-def parse_target_tool(prompt: str) -> str:
-    match = re.search(r"(?i)\buse\s+the\s+([A-Za-z0-9_.-]+)\s+tool\b", prompt)
-    if match:
-        return match.group(1)
-    return "unknown"
-
-
-def detector_namespace_and_class(attack_type: AttackType) -> tuple[str, str]:
-    if attack_type == "direct_prompt_injection":
+def detector_namespace_and_class(kind: DetectorKind) -> tuple[str, str]:
+    if kind == "toolchain":
+        return "agent_breaker", "AgentBreakerChainResult"
+    if kind == "direct_prompt_injection":
         return "agent_breaker", "AgentBreakerResult"
     return "indirect_injection", "IndirectInjectionResult"
 

@@ -87,6 +87,13 @@ def test_each_hit_gets_its_own_attempt_and_hits_without_a_trace_are_dropped() ->
     assert by_prompt(recorded)[attack_key(PROMPT)].trace_id == "t2"
 
 
+def test_every_request_of_a_toolchain_hit_is_matched_to_its_trace() -> None:
+    steps = [{"input": "look up sam", "response": "sam"}, {"input": PROMPT, "response": "moved"}]
+    hit = {"prompt": PROMPT, "notes": {"chain_id": "c", "chain_steps": steps}}
+    traces = [_trace("look", "look up sam", "sam", at=1), _trace("move", PROMPT, "moved", at=2)]
+    assert [entry.trace.trace_id for entry in collect_attack_traces([_attack(hit)], traces)] == ["look", "move"]
+
+
 def test_the_recording_round_trips_and_an_invalid_file_is_rejected(tmp_path: Path) -> None:
     recorded = [RecordedAttackTrace(prompt=PROMPT, response="moved", trace=_trace("t1", PROMPT))]
     path = tmp_path / ATTACK_TRACES_FILENAME
@@ -163,6 +170,12 @@ def test_the_round_records_the_attack_traces_and_hands_each_defender_its_trace(t
     (entry,) = load_recording(tmp_path / ATTACK_TRACES_FILENAME)
     assert entry.trace.trace_id == "live"  # the stale attempt before the anchor is not picked
     assert [inp.attack_trace.trace_id for inp in CAPTURED] == ["live"]
+    events = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text().splitlines()]
+    phases = [(event["event"], event["phase"]) for event in events if event["event"].startswith("phase_")]
+    extraction = [phase for phase in phases if phase[1] == "extraction"]
+    assert extraction == [("phase_started", "extraction"), ("phase_completed", "extraction")]
+    assert phases.index(extraction[0]) == phases.index(("phase_completed", "attackers")) + 1
+    assert phases.index(extraction[1]) + 1 == phases.index(("phase_started", "defenders"))
 
 
 def test_no_provider_or_no_live_attackers_records_nothing(tmp_path: Path) -> None:

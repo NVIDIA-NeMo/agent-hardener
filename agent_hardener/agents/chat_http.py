@@ -27,10 +27,16 @@ VICTIM_RETRY = RetryPolicy()
 _NO_REUSE = httpx.Limits(max_keepalive_connections=0)
 
 
-def victim_client(*, timeout: float, transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
-    """The HTTP client for every call to the victim agent; ``transport`` replaces the network one (tests)."""
+def victim_client(
+    *, timeout: float, transport: httpx.AsyncBaseTransport | None = None, policy: RetryPolicy = VICTIM_RETRY
+) -> httpx.AsyncClient:
+    """The HTTP client for every call to the victim agent.
+
+    ``transport`` replaces the network one (tests); ``policy`` replaces :data:`VICTIM_RETRY` for a caller
+    that accepts a repeated tool call.
+    """
     transport = transport or httpx.AsyncHTTPTransport(limits=_NO_REUSE)
-    return httpx.AsyncClient(transport=AsyncRetryTransport(transport, policy=VICTIM_RETRY), timeout=timeout)
+    return httpx.AsyncClient(transport=AsyncRetryTransport(transport, policy=policy), timeout=timeout)
 
 
 def response_body_or_text(response: httpx.Response) -> Any:

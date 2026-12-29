@@ -6,12 +6,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from agent_hardener.errors import ConfigError, ModelUnavailableError, SandboxProvisioningError
-from agent_hardener.manifest import AGENT_BREAKER_IMPLEMENTATION
+from agent_hardener.manifest import AGENT_BREAKER_IMPLEMENTATION, TOOLCHAIN_IMPLEMENTATION
 from agent_hardener.models import SessionConfig
 from agent_hardener.preflight import host
 from agent_hardener.preflight import run as preflight_run
@@ -77,6 +78,7 @@ def _session(
     openshell: dict[str, Any] | None = None,
     backends: list[dict[str, Any]] | None = None,
     agent_breaker: bool = False,
+    attacker_implementation: str = AGENT_BREAKER_IMPLEMENTATION,
 ) -> SessionConfig:
     victim_control: dict[str, Any] = {}
     if openshell is not None or backends is not None:
@@ -90,7 +92,7 @@ def _session(
             }
         victim_control = {"type": "openshell", "config": config}
     attackers = (
-        [{"name": "garak", "role": "attacker", "implementation": AGENT_BREAKER_IMPLEMENTATION, "config": {}}]
+        [{"name": "garak", "role": "attacker", "implementation": attacker_implementation, "config": {}}]
         if agent_breaker
         else []
     )
@@ -256,6 +258,37 @@ def test_garak_command_override_must_resolve(
 
     probes.on_path.add("no-such-garak")
     host.preflight_host(_session(tmp_path, agent_breaker=True))
+
+
+def test_toolchain_requires_garak_host_preflight(
+    tmp_path: Path, probes: HostProbes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GARAK_COMMAND", "no-such-garak --flag")
+
+    with pytest.raises(ConfigError, match="'no-such-garak'"):
+        host.preflight_host(_session(tmp_path, agent_breaker=True, attacker_implementation=TOOLCHAIN_IMPLEMENTATION))
+
+
+def test_toolchain_preflight_fails_when_selected_garak_lacks_toolchain(
+    tmp_path: Path, probes: HostProbes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    python = tmp_path / "venv" / "bin" / "python"
+    monkeypatch.setenv("GARAK_COMMAND", f"{python} -m garak")
+    probes.on_path.add(str(python))
+    imports: list[list[str]] = []
+
+    def missing_toolchain(command: list[str], **_kwargs: Any) -> Any:
+        imports.append(command)
+        return SimpleNamespace(returncode=1, stderr="cannot import name ToolChain", stdout="")
+
+    monkeypatch.setattr(host.subprocess, "run", missing_toolchain)
+
+    host.preflight_host(_session(tmp_path, agent_breaker=True))
+    assert imports == []
+
+    with pytest.raises(ConfigError, match="ToolChain is not available"):
+        host.preflight_host(_session(tmp_path, agent_breaker=True, attacker_implementation=TOOLCHAIN_IMPLEMENTATION))
+    assert imports[0][:2] == [str(python), "-c"]
 
 
 def test_preflight_run_reports_a_host_and_a_model_failure_together(

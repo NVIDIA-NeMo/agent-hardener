@@ -279,7 +279,7 @@ def diagnose_crash(stdout_text: str, *, return_code: int, attempts: int) -> Scan
 def _model_auth_failure(lines: list[str], target_uri: str) -> ScanFailure | None:
     """Every call to some model host was refused for credentials.
 
-    The backstop to the pre-scan model check (:mod:`agent_hardener.agents.attackers.agent_breaker.preflight`),
+    The backstop to the pre-scan model check (:mod:`agent_hardener.agents.attackers.garak.preflight`),
     which only covers NIM models and only before the scan: a key revoked or out of quota mid-scan, or a
     non-NIM model, still ends here, under the same failure code.
 

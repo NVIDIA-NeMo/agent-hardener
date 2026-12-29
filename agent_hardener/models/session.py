@@ -13,7 +13,7 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from agent_hardener.models.agent import AgentConfig, TargetInput
 from agent_hardener.models.base import AgentHardenerModel, AgentRole
-from agent_hardener.models.infra import GarakSettings, PreloadedAttackConfig, VictimControlConfig
+from agent_hardener.models.infra import AgentBreakerSettings, PreloadedAttackConfig, VictimControlConfig
 
 
 class StorageConfig(AgentHardenerModel):
@@ -138,7 +138,7 @@ class SessionConfig(AgentHardenerModel):
     victim_control: VictimControlConfig = Field(default_factory=VictimControlConfig)
     traces: TracesConfig = Field(default_factory=TracesConfig)
     enforcement: EnforcementConfig = Field(default_factory=EnforcementConfig)
-    garak: GarakSettings | None = None
+    garak: AgentBreakerSettings | None = None
     target: TargetInput
     context: dict[str, Any] = Field(default_factory=dict)
     # Explicit benign-suite CSV to use as-is (skips synthesis). Set by `run --benign-suite <path>`.

@@ -15,6 +15,7 @@ from unittest.mock import Mock
 import pytest
 
 from agent_hardener.models import (
+    ATTACKER_INSTANCE_ID_KEY,
     GUARDRAIL_NUMBERS_KEY,
     AgentConfig,
     AttackRecord,
@@ -26,6 +27,7 @@ from agent_hardener.models import (
     TargetInput,
 )
 from agent_hardener.runtime.stages import DefenseResult, DefenseStage, IterationContext
+from agent_hardener.runtime.stages.extraction import extract_chains
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -70,7 +72,8 @@ def stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DefenseStage:
 
 def _run(stage: DefenseStage, run_dir: Path | None, *prompts: str, feedback: Any = None) -> DefenseResult:
     records = [{"prompt": prompt} for prompt in prompts]
-    attacks = [AttackRecord(agent_id="a", agent_name="garak", records=records)]
+    attack = AttackRecord(agent_id="a", agent_name="garak", records=records, metadata={ATTACKER_INSTANCE_ID_KEY: "a"})
+    attacks = extract_chains([attack], {})
     ctx = IterationContext(Mock(round_id="round-0001"), Mock(), 1, attacks, None, run_dir, feedback)
     return asyncio.run(stage.run(ctx))
 

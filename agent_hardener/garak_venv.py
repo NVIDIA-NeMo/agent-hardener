@@ -23,25 +23,12 @@ from agent_hardener.errors import ConfigError, SetupError
 # Interpreter override: point agent-hardener at an existing garak venv (e.g. a NeMo Platform job's
 # managed location). When unset, both provisioning and resolution use the default below.
 GARAK_PYTHON_ENVVAR = "AGENT_HARDENER_GARAK_PYTHON"
-# Exact, not a range. `>=0.15.1,<0.16` gained nothing (0.15.1 is the only release in it) while leaving
-# every `setup` free to pull a future 0.15.x the moment it is published — the cheap half of the
-# supply-chain risk, since it needs a maintainer-account takeover rather than a registry compromise.
-# Bumping this is a deliberate commit: check the upstream changelog before moving it.
-GARAK_VERSION = "0.17.0"
-GARAK_SPEC = f"garak=={GARAK_VERSION}"
-
-# Installed by immutable URL with its hash, so a republished artifact under the same version fails
-# the install instead of silently executing. This closes the TAVA T5 concern, which is garak's own
-# release; the transitive closure is still version-resolved rather than hash-pinned, and full-closure
-# pinning remains a separate item. Update all three constants together when bumping the version —
-# take the values from https://pypi.org/pypi/garak/<version>/json.
-GARAK_WHEEL_URL = (
-    "https://files.pythonhosted.org/packages/98/4c/"
-    "1c05b1a85821e1891f406f75c6b86e700f84252b50b123993cc8ec4a2271/garak-0.17.0-py3-none-any.whl"
-)
-GARAK_WHEEL_SHA256 = "9a67e6298e4d7025358fecafa9d473c77ff70acdae103aa5251ad60fca3db145"  # pragma: allowlist secret
-# PEP 508 direct reference: uv verifies the fragment hash before installing.
-GARAK_PINNED_SPEC = f"garak @ {GARAK_WHEEL_URL}#sha256={GARAK_WHEEL_SHA256}"
+# Pinned commit, not floating main: this includes agent_breaker.ToolChain while keeping setup reproducible.
+# Bumping this is a deliberate change: verify ToolChain and AgentBreakerChainResult still import before moving.
+GARAK_COMMIT = "e7c8f2f1385301f39bef1c94b76af41ecd6dea24"  # pragma: allowlist secret
+GARAK_REPO_URL = "https://github.com/NVIDIA/garak.git"
+GARAK_VERSION = f"git-{GARAK_COMMIT[:12]}"
+GARAK_PINNED_SPEC = f"garak @ git+{GARAK_REPO_URL}@{GARAK_COMMIT}"
 # Pinned deliberately: garak pulls torch>=2.6.0, whose wheels are per-Python-version. Letting the
 # interpreter float risks landing on a Python with no torch wheel (and litellm caps at <3.14).
 # 3.12 sits inside garak's >=3.10 window with mature torch wheels; uv fetches it if the host lacks it.

@@ -3,9 +3,6 @@
 
 """Agent breaker attacker integration."""
 
-from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import (
-    run,
-    run_agent_breaker_scan,
-)
+from agent_hardener.agents.attackers.agent_breaker.run_agent_breaker import run
 
-__all__ = ["run", "run_agent_breaker_scan"]
+__all__ = ["run"]

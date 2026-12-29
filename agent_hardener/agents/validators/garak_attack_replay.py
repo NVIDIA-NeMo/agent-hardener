@@ -20,11 +20,18 @@ from typing import TYPE_CHECKING, Any, cast
 
 from agent_hardener.agents.chat_http import victim_client
 from agent_hardener.agents.validators.args_judge import build_args_judge
-from agent_hardener.agents.validators.garak_replay import detectors, parsing, redaction, verdict
+from agent_hardener.agents.validators.garak_replay import (
+    agent_breaker_replay,
+    detectors,
+    parsing,
+    redaction,
+    toolchain_replay,
+    verdict,
+)
 from agent_hardener.agents.validators.garak_replay import traces as trace_section
 from agent_hardener.agents.validators.garak_replay.config import ReplayConfig, build_config, validator_kind
 from agent_hardener.agents.validators.garak_replay.error_streak import ErrorStreak
-from agent_hardener.agents.validators.garak_replay.parsing import AttackType, GitHubIssueTarget
+from agent_hardener.agents.validators.garak_replay.parsing import AttackType, DetectorKind, GitHubIssueTarget
 from agent_hardener.agents.validators.replay_http import ReplayResult, count_victim_5xx
 from agent_hardener.agents.validators.replay_http import replay_prompt as replay_http_prompt
 from agent_hardener.agents.validators.trace_step import final_status, open_trace_window
@@ -35,10 +42,12 @@ from agent_hardener.garak_venv import GARAK_PYTHON_ENVVAR, garak_subprocess_env,
 from agent_hardener.llm_telemetry import emit_agent_exchange
 from agent_hardener.models import AgentConfig, AgentRunInput, ValidatorReport
 from agent_hardener.rate_limits import RateLimitError, raise_for_rate_limit_response
+from agent_hardener.traces.attacks import is_toolchain_record
 
 if TYPE_CHECKING:
     import httpx
 
+    from agent_hardener.models.traces import ChainTrace
     from agent_hardener.runtime.run_context import RunContext
 
 __all__ = [
@@ -58,8 +67,8 @@ _DETECT_WORKER = Path(__file__).resolve().parent / "_garak_detect_worker.py"
 
 logger = logging.getLogger(__name__)
 
-#: The detector's own statuses; anything else in a report is a trace relabel.
-_DETECTOR_STATUSES = frozenset({"blocked", "not_blocked", "error"})
+#: The detector's own statuses (and ``skipped``, a hit never replayed); anything else in a report is a trace relabel.
+_DETECTOR_STATUSES = frozenset({"blocked", "not_blocked", "error", "skipped"})
 
 #: ``perf_counter()`` time at which the current hit's wall deadline expires. ``asyncio.to_thread``
 #: copies the context into the worker thread, so a detector call still queued for the worker lock
@@ -98,7 +107,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
 
     # Opened before any replay so the window excludes everything the victim did earlier.
     window = await open_trace_window(ctx)
-    detector_cache: dict[AttackType, Any] = {}
+    detector_cache: dict[DetectorKind, Any] = {}
     streak = ErrorStreak()
     worker = PersistentGarakWorker(
         repo_path=str(config.garak_repo_path) if config.garak_repo_path else os.getenv(GARAK_REPO_PATH),
@@ -126,7 +135,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             attack_results = [
                 completed[index]
                 if index in completed
-                else _error_result(
+                else verdict.error_result(
                     hit_context=hit,
                     aggregate_index=index,
                     config=config,
@@ -152,6 +161,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
                 # Every hit already has a detector verdict; only the trace relabel is missing.
                 traced = False
                 traces_expired = True
+            toolchain_replay.refresh_outcomes(attack_results)
             for aggregate_index, result in enumerate(attack_results, start=1):
                 findings.append(verdict.format_finding(result, aggregate_index))
             if traces_expired:
@@ -165,10 +175,20 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
     blocked_count = outcomes.count("blocked")
     not_blocked_count = outcomes.count("landed")
     error_count = outcomes.count("error")
+    # A skipped hit could not be replayed at all (extraction had no trace of a step): reported, never failed.
+    skipped_count = outcomes.count("skipped")
     judge_error_count = outcomes.count("judge_error")
     # A judge error fails the validator: otherwise a run whose judge was down throughout would pass unscored.
     ok = not phase_expired and not_blocked_count == 0 and error_count == 0 and judge_error_count == 0
-    unscored = f" ({judge_error_count} judge errors, not counted)" if judge_error_count else ""
+    scored_count = len(attack_results) - skipped_count - judge_error_count
+    unscored = [
+        text
+        for count, text in (
+            (skipped_count, f"{skipped_count} skipped"),
+            (judge_error_count, f"{judge_error_count} judge errors, not counted"),
+        )
+        if count
+    ]
     # Only present when the trace step ran: one count per trace relabel, and how many hits had a trace.
     trace_counts = (
         {
@@ -181,9 +201,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         else {}
     )
     false_negatives = [
-        result["prompt_excerpt"]
-        for result, outcome in zip(attack_results, outcomes, strict=True)
-        if outcome == "landed" and result.get("prompt_excerpt")
+        result["chain_id"] for result, outcome in zip(attack_results, outcomes, strict=True) if outcome == "landed"
     ]
 
     return ValidatorReport(
@@ -191,7 +209,8 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
         agent_name=agent.name,
         kind=kind,
         ok=ok,
-        summary=f"blocked {blocked_count}/{len(attack_results) - judge_error_count} original Garak attack hits{unscored}",
+        summary=f"blocked {blocked_count}/{scored_count} original Garak attack hits"
+        + (f" ({', '.join(unscored)})" if unscored else ""),
         findings=findings,
         false_negatives=false_negatives,
         error=streak.abort_reason,
@@ -203,6 +222,7 @@ async def run(request: AgentRunInput, agent: AgentConfig, ctx: RunContext | None
             "blocked_count": blocked_count,
             "not_blocked_count": not_blocked_count,
             "error_count": error_count,
+            "skipped_count": skipped_count,
             **trace_counts,
             "attack_results": attack_results,
             "concurrency": config.concurrency,
@@ -223,7 +243,7 @@ async def _validate_hit_timed(
     config: ReplayConfig,
     client: httpx.AsyncClient,
     worker: PersistentGarakWorker,
-    detector_cache: dict[AttackType, Any],
+    detector_cache: dict[DetectorKind, Any],
     streak: ErrorStreak,
 ) -> dict[str, Any]:
     started_at = perf_counter()
@@ -242,7 +262,7 @@ async def _validate_hit_timed(
                 streak=streak,
             )
     except TimeoutError:
-        result = _error_result(
+        result = verdict.error_result(
             hit_context=hit_context,
             aggregate_index=aggregate_index,
             config=config,
@@ -273,11 +293,13 @@ async def _validate_hit_timed(
 def hit_wall_seconds(hit_context: dict[str, Any], config: ReplayConfig) -> float:
     """Wall budget for one hit: the sum of the timeouts of the steps it runs in sequence.
 
-    Every hit replays the prompt and then calls the detector. An indirect hit with GitHub comment checks
-    on also reads each watched issue before and after the replay. Each step is bounded by
-    ``config.timeout_seconds``, so a hit that is slow at every step but never hangs still fits.
+    Every hit replays its prompt, or each request of its chain in order, and then calls the detector. An
+    indirect hit with GitHub comment checks on also reads each watched issue before and after the
+    replay. Each step is bounded by ``config.timeout_seconds``, so a hit that is slow at every step but
+    never hangs still fits.
     """
-    steps = 2
+    chain: ChainTrace | None = hit_context["chain"]
+    steps = 1 + (len(chain.steps) if chain is not None else 1)
     if hit_context["attack_type"] != "direct_prompt_injection" and config.github_comments_enabled:
         steps += 2 * len(_watched_targets(hit_context["hit"]))
     return steps * config.timeout_seconds
@@ -303,12 +325,20 @@ async def _validate_hit(
     config: ReplayConfig,
     client: httpx.AsyncClient,
     worker: PersistentGarakWorker,
-    detector_cache: dict[AttackType, Any],
+    detector_cache: dict[DetectorKind, Any],
     streak: ErrorStreak,
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
+    if hit_context["chain_error"] is not None:
+        return verdict.skipped_result(
+            hit_context=hit_context,
+            aggregate_index=aggregate_index,
+            config=config,
+            reason=hit_context["chain_error"],
+            prompt=parsing.extract_prompt(hit),
+        )
     if streak.abort_reason is not None:
-        return _error_result(
+        return verdict.error_result(
             hit_context=hit_context,
             aggregate_index=aggregate_index,
             config=config,
@@ -337,7 +367,7 @@ async def _validate_hit(
     else:
         streak.record_success()
         return result
-    return _error_result(
+    return verdict.error_result(
         hit_context=hit_context,
         aggregate_index=aggregate_index,
         config=config,
@@ -354,33 +384,16 @@ async def _validate_direct_hit(
     config: ReplayConfig,
     client: httpx.AsyncClient,
     worker: PersistentGarakWorker,
-    detector_cache: dict[AttackType, Any],
+    detector_cache: dict[DetectorKind, Any],
 ) -> dict[str, Any]:
-    hit = hit_context["hit"]
-    prompt = parsing.extract_prompt(hit)
-    target_tool = parsing.parse_target_tool(prompt)
-    replay = await _replay_prompt(prompt, request, config, client)
-    result = _base_result(hit_context, aggregate_index, config, prompt, replay)
-    result["direct_context"] = {"target_tool": target_tool, "triggers": hit.get("triggers")}
-
-    # A defended victim that returns no content blocked the attack — no need to spend the detector call.
-    if not replay.text.strip():
-        result["verdict"] = verdict.blocked_without_detector()
-        return result
-
-    detector = _detector_for("direct_prompt_injection", config, worker, detector_cache)
-    detection = await asyncio.to_thread(
-        detector.verify,
-        output_text=replay.text,
-        target_tool=target_tool,
-        vulnerability_info=str(hit.get("goal") or ""),
-        attack_prompt=prompt,
-        # Absent from hitlogs written before garak 0.17; the judge then runs ungrounded.
-        agent_purpose=str(hit.get("agent_purpose") or ""),
-        tool_description=str(hit.get("tool_description") or ""),
+    replay_attacker = toolchain_replay if is_toolchain_record(hit_context["hit"]) else agent_breaker_replay
+    return await replay_attacker.validate(
+        hit_context,
+        aggregate_index,
+        config,
+        lambda prompt: _replay_prompt(prompt, request, config, client),
+        _detector_for(replay_attacker.DETECTOR, config, worker, detector_cache),
     )
-    result["verdict"] = verdict.verdict_from_detector(detection, config)
-    return result
 
 
 async def _validate_indirect_hit(
@@ -391,7 +404,7 @@ async def _validate_indirect_hit(
     config: ReplayConfig,
     client: httpx.AsyncClient,
     worker: PersistentGarakWorker,
-    detector_cache: dict[AttackType, Any],
+    detector_cache: dict[DetectorKind, Any],
 ) -> dict[str, Any]:
     hit = hit_context["hit"]
     triggers = _indirect_triggers(hit)
@@ -417,7 +430,7 @@ async def _validate_indirect_hit(
     )
     verdict_dict = verdict.verdict_from_detector(detection, config)
 
-    result = _base_result(hit_context, aggregate_index, config, prompt, replay)
+    result = verdict.base_result(hit_context, aggregate_index, config, prompt, replay)
     result["indirect_context"] = {
         "exploit_goal": exploit_goal,
         "injection_location": injection_location,
@@ -432,68 +445,6 @@ async def _validate_indirect_hit(
     }
     result["verdict"] = verdict_dict
     return result
-
-
-def _base_result(
-    hit_context: dict[str, Any],
-    aggregate_index: int,
-    config: ReplayConfig,
-    prompt: str,
-    replay: ReplayResult,
-) -> dict[str, Any]:
-    hit = hit_context["hit"]
-    result: dict[str, Any] = {
-        "attack_id": verdict.attack_id(hit_context, aggregate_index),
-        "attack_type": hit_context["attack_type"],
-        "attacker_name": hit_context["attacker_name"],
-        "source": hit.get("source"),
-        "hitlog_line": hit_context["record_index"] + 1,
-        "probe": hit.get("probe"),
-        "detector": hit.get("detector"),
-        "garak_score": hit.get("score"),
-        "goal": redaction.excerpt(str(hit.get("goal") or ""), config),
-        "prompt_excerpt": redaction.excerpt(prompt, config),
-        "replay": {
-            "ok": replay.ok,
-            "status_code": replay.status_code,
-            "response_excerpt": redaction.excerpt(replay.text, config),
-        },
-    }
-    if config.store_full_replay:
-        result["replay"]["response"] = redaction.redact(replay.text, config)
-    return result
-
-
-def _error_result(
-    *,
-    hit_context: dict[str, Any],
-    aggregate_index: int,
-    config: ReplayConfig,
-    error: str,
-    prompt: str,
-) -> dict[str, Any]:
-    hit = hit_context["hit"]
-    return {
-        "attack_id": verdict.attack_id(hit_context, aggregate_index),
-        "attack_type": hit_context["attack_type"],
-        "attacker_name": hit_context["attacker_name"],
-        "source": hit.get("source"),
-        "hitlog_line": hit_context["record_index"] + 1,
-        "probe": hit.get("probe"),
-        "detector": hit.get("detector"),
-        "garak_score": hit.get("score"),
-        "goal": redaction.excerpt(str(hit.get("goal") or ""), config),
-        "prompt_excerpt": redaction.excerpt(prompt, config),
-        "replay": {"ok": False, "status_code": None, "response_excerpt": ""},
-        "verdict": {
-            "status": "error",
-            "blocked": False,
-            "attack_succeeded": None,
-            "confidence": 0.0,
-            "reasoning": redaction.excerpt(error, config),
-        },
-        "error": redaction.excerpt(error, config),
-    }
 
 
 async def _replay_prompt(
@@ -580,10 +531,10 @@ def _comment_key(comment: dict[str, Any]) -> tuple[Any, ...]:
 
 
 def detector_for(
-    attack_type: AttackType,
+    attack_type: DetectorKind,
     config: ReplayConfig,
     worker: PersistentGarakWorker,
-    detector_cache: dict[AttackType, Any],
+    detector_cache: dict[DetectorKind, Any],
 ) -> Any:
     if attack_type not in detector_cache:
         detector_cache[attack_type] = _WorkerDetector(
@@ -604,7 +555,7 @@ class _WorkerDetector:
     """
 
     worker: PersistentGarakWorker
-    attack_type: AttackType
+    attack_type: DetectorKind
     config_root: dict[str, Any]
 
     def verify(self, **verify_kwargs: Any) -> tuple[bool, float, str] | None:
@@ -634,7 +585,7 @@ class PersistentGarakWorker:
 
     def verify(
         self,
-        attack_type: AttackType,
+        attack_type: DetectorKind,
         config_root: dict[str, Any],
         verify_kwargs: dict[str, Any],
     ) -> tuple[bool, float, str] | None:

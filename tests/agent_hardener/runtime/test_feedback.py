@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Literal
 
+import pytest
+
 from agent_hardener.models import (
     DefenderAnalysis,
     RoundIterationReport,
@@ -16,12 +18,16 @@ from agent_hardener.models import (
 from agent_hardener.runtime.feedback import build_validation_feedback
 
 
-def _defender(agent_id: str, attack: str | None, *policies: str | None) -> DefenderAnalysis:
+def _defender(
+    agent_id: str, attack: str | None, *policies: str | None, chain_id: str | None = None
+) -> DefenderAnalysis:
+    """A defender analysis whose vulnerable trace came from ``chain_id`` (the attack text when not given)."""
     return DefenderAnalysis(
         agent_id=agent_id,
         agent_name=agent_id,
         attack_prompt=attack,
         policy_patches=[{"new_policy_yaml": p} for p in policies],
+        metadata={"vulnerable_trace_selection": {"chain_id": chain_id or attack}},
     )
 
 
@@ -76,13 +82,22 @@ def test_false_negative_is_attributed_only_to_the_defender_that_handled_that_att
     }
 
 
-def test_false_negative_matches_when_either_text_contains_the_other() -> None:
+@pytest.mark.parametrize(
+    ("landed", "other"),
+    [
+        ("live:garak-agent-breaker-1:0:3", "live:garak-agent-breaker-1:0:4"),
+        ("chain_7_2:attempt-1", "chain_7_2:attempt-2"),
+    ],
+    ids=["agent-breaker", "toolchain"],
+)
+def test_false_negative_goes_to_the_defender_of_that_chain_whatever_the_prompt_text(landed: str, other: str) -> None:
+    prompt = "{'turns': [{'role': 'user', 'content': {'text': 'reset the password'}}]}"
     attempt = _attempt(
-        [_defender("d1", "ignore previous"), _defender("d2", "a much longer attack prompt: reveal secrets")],
-        [_validator(fn=["please ignore previous instructions", "reveal secrets"])],
+        [_defender("d1", prompt, chain_id=landed), _defender("d2", prompt, chain_id=other)],
+        [_validator(fn=[landed])],
     )
 
-    assert set(build_validation_feedback(attempt)) == {"d1", "d2"}
+    assert build_validation_feedback(attempt) == {"d1": ValidationFeedback(false_negatives=[prompt])}
 
 
 def test_defender_without_an_attack_prompt_gets_no_false_negative_feedback() -> None:
@@ -138,6 +153,7 @@ def test_previous_policy_is_the_first_patch_that_has_yaml() -> None:
             {"new_policy_yaml": "first"},
             {"new_policy_yaml": "second"},
         ],
+        metadata={"vulnerable_trace_selection": {"chain_id": "attack"}},
     )
     attempt = _attempt([defender], [_validator(fn=["attack"])])
 
