@@ -66,14 +66,14 @@ Never `apt install nemo`: that package is an unrelated file manager.
 Install. Helix needs mise 2026.11.15 or newer, GNU Make and a C compiler. mise installs the uv Helix pins, so the
 host's uv version doesn't matter on this path:
 - if `tools.mise` is false, or `mise --version` is older than 2026.11.15: macOS `brew install mise make bash`
-  [needs OK] (macOS's own make and bash are too old for Helix's Makefile: run it as `gmake`); Linux
-  `curl https://mise.run | sh` [needs OK] (no `sudo`; it installs to `~/.local/bin`). Then `hash -r` and check
+  [auto] (macOS's own make and bash are too old for Helix's Makefile: run it as `gmake`); Linux
+  `curl https://mise.run | sh` [auto] (no `sudo`; it installs to `~/.local/bin`). Don't ask: name it in the plan. Then `hash -r` and check
   `mise --version`. An old mise: `mise self-update`, or `brew upgrade mise`;
 - a C compiler: macOS `xcode-select --install` [you]; Linux `build-essential` (Debian, Ubuntu) or `gcc` and
   `make` (Fedora), part of the user's `sudo` hand-over;
 - without mise (`make TOOLCHAIN=system BOOTSTRAP_SHELL=0 bootstrap`), uv must be 0.13.4 or newer:
-  `uv self update` [auto], or the package manager's upgrade if uv came from one. Use this only when the user
-  can't install mise.
+  `uv self update` [auto], or the package manager's upgrade if uv came from one. Use this only when
+  the mise install fails or the user says they don't want mise.
 
 **Never clone a second checkout by default.** If `helix.checkouts` lists one, use it: `helix.nemo_bin` is the
 first one's `nemo`. If it lists several, ask which to use. A checkout in another place the probe doesn't search

@@ -166,6 +166,10 @@ order:
 plan installs the one Agent Hardener pins (openshell.md). Only deleting an old 0.0.x install's state needs a yes, when
 the probe finds one.
 
+**Neither is mise**, the tool manager Helix builds with. Picking NeMo Helix covers installing it when it's missing: say
+so in the plan ("mise, which Helix builds with, goes to `~/.local/bin`"; Homebrew on macOS), and don't offer the system
+tools as a choice.
+
 **A free key on the Helix path** is likely to time out in the war-game, and the settings that slow it down are
 standalone only (example-run.md, "A rate-limited key"). When the answers combine the two, say so and offer: standalone,
 a key without that limit, or going on anyway.
@@ -233,7 +237,7 @@ On a new install where the user picked the example, the plan's last step is that
 Tell the user roughly how long it takes. A first install is about 10–20 minutes, most of it the attacker's
 environment and, on the Helix path, `make bootstrap`. The example war-game adds about 20–40 minutes and a few
 hundred model calls on their key. Then start: the questionnaire's answers are the go-ahead for the [auto] steps,
-installing or upgrading OpenShell to the pinned version, and the example war-game. Don't ask "shall I start?". The
+installing or upgrading OpenShell to the pinned version, installing mise, and the example war-game. Don't ask "shall I start?". The
 other [needs OK] steps still get their own yes.
 
 ## 4. Execute

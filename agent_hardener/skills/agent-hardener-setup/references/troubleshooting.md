@@ -73,7 +73,7 @@ it.
 
 | Symptom | Class | Cause | Fix |
 |---|---|---|---|
-| `Install Mise, or use TOOLCHAIN=system` in `make bootstrap` | B | mise missing, or not on `PATH` | install it (helix.md step 1), `hash -r`, `mise trust`, then `make BOOTSTRAP_SHELL=0 bootstrap` again |
+| `Install Mise, or use TOOLCHAIN=system` in `make bootstrap` | A | mise missing, or not on `PATH` | install it (helix.md step 1), `hash -r`, `mise trust`, then `make BOOTSTRAP_SHELL=0 bootstrap` again |
 | mise refuses the checkout's `mise.toml` ("not trusted") | A | a fresh checkout isn't trusted yet | `mise trust` in the checkout, then bootstrap again |
 | `make bootstrap` fails on macOS with Makefile syntax errors or an old bash | A | macOS's own make (3.81) and bash (3.2) | `brew install make bash` [needs OK], then `gmake BOOTSTRAP_SHELL=0 bootstrap` |
 | `nemo agent-hardener doctor`: "host tools: the installed … has no `preflight` command", and re-running setup doesn't fix it | D | the plugin needs Agent Hardener 0.0.19 or newer (its `preflight` command), but the plugin's environment still holds 0.0.18 from an earlier setup: setup asks for `nvidia-agent-hardener>=0.0.18` and doesn't upgrade an existing install | [needs OK] `uv pip install --python ~/.agent-hardener/venv/bin/python -U "nvidia-agent-hardener>=0.0.19"`, then doctor again |
